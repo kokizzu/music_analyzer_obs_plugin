@@ -12,7 +12,7 @@ The source used for native analyzer replays was verified primary `master` at `2d
 
 On development recordings 1–3, native replay moved 27 cells and safely refused 58 because the Keyboard slot was full. It recovered 1.031 seconds of key-held MIDI duration and removed 1.35 seconds of Guitar/Voice display over three 60-second clips. Aggregate note coverage, matched attacks, unsupported time, unrelated snapshot bytes, and visible surviving cells did not regress. The refreshed transfer replay measured 6.06–7.40 μs p99 per frame, with a 15.17 μs maximum. This is an offline projection measurement, not a live-worker latency qualification.
 
-The fixed policy then ran on MAPS training-4 for calibration and four recording-disjoint MAPS `other` tracks. All five audio-only admission masks were stored before MIDI scoring. Basic Pitch produced 1,161 causal snapshots per recording; every requested evaluation completed. Single-core p99 inference times were 32.6–34.8 ms.
+The fixed policy then ran on internal recordings `training-4` and `heldout-1` through `heldout-4`. These labels do not correspond to official MAPS splits: all five are MAPS `test` recordings. In addition, `heldout-1` and `heldout-2` share the source MIDI family `MIDI-Unprocessed_SMF_05_R1_2004_01_ORIG_MID`; this set was not fully source-family-disjoint. Treat those results as exploratory, not held-out qualification. All five audio-only admission masks were stored before MIDI scoring. Basic Pitch produced 1,161 causal snapshots per recording; every requested evaluation completed. Single-core p99 inference times were 32.6–34.8 ms.
 
 | Recording | Cells moved / refused | Key-held seconds recovered | Foreign-row seconds removed | Isolated additions |
 | --- | ---: | ---: | ---: | ---: |
@@ -39,3 +39,5 @@ A temporary primary-source copy increased `kNoteRowCount` from three to four. It
 Reproducible inputs and compressed captures are in `build/detection_validation.sqlite3` under `temporal-piano-routing-*`. The existing command targets live in `make/temporal_piano_routing.mk`.
 
 The routing candidate is not ready for the 1,154-case non-piano control suite or production integration. A future candidate must be fixed on calibration data first, then evaluated on a new recording set because these four held-out MAPS clips have now been examined. The active goal also still needs a duration-focused analyzer change that improves onset, key-release, and pedal-supported timing without extra isolated notes, plus live-worker latency and audio-drop checks.
+
+The follow-up duration candidate screen and its source-family-disjoint reserved set are documented in [temporal duration experiment results](temporal_duration_experiment_results.md). No duration behavior was promoted.

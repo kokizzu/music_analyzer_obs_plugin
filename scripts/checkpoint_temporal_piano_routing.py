@@ -41,18 +41,22 @@ def verify_makefile_scope():
     current = (ROOT / 'Makefile').read_text()
     include = 'include make/temporal_piano_routing.mk'
     anchor = 'include make/sections/rules-11.mk\n'
-    assert original.count(include) == 0 and original.count(anchor) == 1
-    assert current.count(include) == 1
-    lines = current.splitlines()
-    index = lines.index('include make/sections/rules-11.mk')
-    assert lines[index + 1] == include, 'Keep the new include directly after the last tracked Makefile section'
+    for source_name, source in (('HEAD', original), ('worktree', current)):
+        assert source.count(include) == 1, f'{source_name} must contain exactly one temporal study include'
+        assert source.count(anchor) == 1, f'{source_name} must contain the rules-11 anchor exactly once'
+        lines = source.splitlines()
+        index = lines.index('include make/sections/rules-11.mk')
+        assert lines[index + 1] == include, f'Keep the include directly after the rules-11 section in {source_name}'
 
 
 def expected_makefile_content():
     original = git('show', 'HEAD:Makefile')
     anchor = 'include make/sections/rules-11.mk\n'
     include = 'include make/temporal_piano_routing.mk\n'
-    assert original.count(anchor) == 1 and include not in original
+    if include.strip() in original.splitlines():
+        assert original.count(include.strip()) == 1
+        return original
+    assert original.count(anchor) == 1 and include.strip() not in original.splitlines()
     return original.replace(anchor, anchor + include, 1)
 
 
@@ -158,6 +162,8 @@ def inspect():
 
 
 def stage():
+    if 'include make/temporal_piano_routing.mk' in git('show', 'HEAD:Makefile'):
+        raise RuntimeError('The initial study is already committed; use the duration checkpoint for follow-up evidence')
     run_tests()
     summary = verify_evidence()
     branch, remote, primary, tip = identity()
