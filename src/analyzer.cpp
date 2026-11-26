@@ -37649,8 +37649,16 @@ AnalysisSnapshot AnalysisEngine::analyze(const float *samples, std::size_t count
 	// each analysis hop re-evaluates only the latest Kick/Bass/Snare crests.
 	// Do not gate it on the longer phase tracker, otherwise a song change can
 	// hold an old result until that independent tracker re-locks.
-	snapshot.estimated_bpm = immediate_source_bpm;
-	snapshot.bpm_confidence = immediate_source_bpm > 0.0f ? kBpmDisplayConfidenceThreshold : 0.0f;
+	float display_confidence = std::min(bpm_confidence_, display_source.confidence);
+	if (used_extended_source && display_source.confidence >= kBpmDisplayConfidenceThreshold)
+		display_confidence = std::max(display_confidence,
+					      std::min(kBpmDisplayConfidenceThreshold, display_source.confidence));
+	const float stable_display_bpm = bpm_display_stability_.update(
+		display_source.bpm, display_source.confidence, interval_seconds,
+		used_phase_candidate || used_extended_source, display_confidence);
+	snapshot.estimated_bpm = stable_display_bpm;
+	snapshot.bpm_confidence = stable_display_bpm > 0.0f ?
+		std::min(kBpmDisplayConfidenceThreshold, bpm_display_stability_.displayed_confidence) : 0.0f;
 	snapshot.phase_estimated_bpm = estimated_bpm_;
 	snapshot.phase_bpm_confidence = bpm_confidence_;
 	const float permissive_bpm = permissive_beat_tracker_ ?
