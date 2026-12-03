@@ -1,78 +1,120 @@
 
-$(PHILHARMONIA_DETECTED_ATTRIBUTE_ROWS): $(PHILHARMONIA_ATTRIBUTE_TSV) scripts/inspect_real_note_attribute_buckets.py | $(BUILD_DIR)
-	$(PYTHON) scripts/inspect_real_note_attribute_buckets.py "$(PHILHARMONIA_ATTRIBUTE_TSV)" --dump-rows --include-empty-debug > "$@"
+prepare-29k-drums-samples: inspect-29k-drums-archive scripts/prepare_29k_samples_drums.py
+	$(PYTHON) scripts/prepare_29k_samples_drums.py --archive "$(SAMPLES29K_DRUMS_ARCHIVE)" --output "$(SAMPLES29K_DRUMS_SAMPLE_DIR)" --limit-per-category "$(SAMPLES29K_DRUMS_LIMIT_PER_CATEGORY)" --min-per-category "$(SAMPLES29K_DRUMS_MIN_PER_CATEGORY)"
 
-$(PHILHARMONIA_MISS_ATTRIBUTE_ROWS): $(PHILHARMONIA_ATTRIBUTE_TSV) scripts/inspect_real_note_attribute_buckets.py | $(BUILD_DIR)
-	$(PYTHON) scripts/inspect_real_note_attribute_buckets.py "$(PHILHARMONIA_ATTRIBUTE_TSV)" --dump-rows --include-empty-debug --status miss > "$@"
+measure-29k-drums: $(BUILD_DIR)/analyzer_drum_samples prepare-29k-drums-samples | $(BUILD_DIR)
+	env MUSIC_ANALYZER_DRUM_SAMPLES_REQUIRED=1 MUSIC_ANALYZER_DRUM_SAMPLE_REQUIRED_CATEGORIES="tom,ride" MUSIC_ANALYZER_DRUM_SAMPLE_VERBOSE_ALL=1 MUSIC_ANALYZER_DRUM_SAMPLE_VERBOSE_PRIMARY=1 MUSIC_ANALYZER_DRUM_SAMPLE_VERBOSE_PRIMARY_LIMIT=4000 MUSIC_ANALYZER_DRUM_SAMPLES_DIR="$(SAMPLES29K_DRUMS_SAMPLE_DIR)" MUSIC_ANALYZER_DRUM_SAMPLE_MIN_RECALL_PERCENT=0 MUSIC_ANALYZER_DRUM_SAMPLE_MIN_PRECISION_PERCENT=0 MUSIC_ANALYZER_DRUM_SAMPLE_MIN_PRIMARY_RECALL_PERCENT=0 MUSIC_ANALYZER_DRUM_SAMPLE_MAX_TOM_FALSE_PERCENT=100 $(BUILD_DIR)/analyzer_drum_samples > "$(SAMPLES29K_DRUMS_MEASUREMENT)" 2>&1
+	cat "$(SAMPLES29K_DRUMS_MEASUREMENT)"
+	+$(MAKE) update-detection-accuracy-report-cached
 
-analyze-philharmonia-attributes: $(PHILHARMONIA_DETECTED_ATTRIBUTE_ROWS) $(PHILHARMONIA_MISS_ATTRIBUTE_ROWS)
-	@printf '%s\n' "Philharmonia attribute rows:"
-	@printf '%s\n' "  $(PHILHARMONIA_DETECTED_ATTRIBUTE_ROWS)"
-	@printf '%s\n' "  $(PHILHARMONIA_MISS_ATTRIBUTE_ROWS)"
+$(SAMPLES29K_DRUMS_PRIMARY_ATTRIBUTE_ROWS): $(SAMPLES29K_DRUMS_MEASUREMENT) scripts/analyze_drum_primary_debug.py | $(BUILD_DIR)
+	$(PYTHON) scripts/analyze_drum_primary_debug.py --dump-rows --include-debug-rows "$(SAMPLES29K_DRUMS_MEASUREMENT)" > "$(SAMPLES29K_DRUMS_PRIMARY_ATTRIBUTE_ROWS)"
 
-prepare-philharmonia-samples-full: scripts/prepare_philharmonia_samples.py download-philharmonia-samples | $(BUILD_DIR)
-	PHILHARMONIA_SOURCE_DIR="$(PHILHARMONIA_SOURCE_DIR)" PHILHARMONIA_SAMPLE_DIR="$(PHILHARMONIA_FULL_SAMPLE_DIR)" PHILHARMONIA_SAMPLE_LIMIT="$(PHILHARMONIA_FULL_SAMPLE_LIMIT)" FFMPEG="$(FFMPEG)" $(PYTHON) scripts/prepare_philharmonia_samples.py --source "$(PHILHARMONIA_SOURCE_DIR)" --output "$(PHILHARMONIA_FULL_SAMPLE_DIR)" --limit "$(PHILHARMONIA_FULL_SAMPLE_LIMIT)" --min-samples "$(PHILHARMONIA_FULL_MIN_SAMPLES)" --progress-every "$(PHILHARMONIA_FULL_PROGRESS_EVERY)" --ffmpeg "$(FFMPEG)"
+analyze-29k-drums-primary-attribute-rows: measure-29k-drums
+	+$(MAKE) "$(SAMPLES29K_DRUMS_PRIMARY_ATTRIBUTE_ROWS)"
+	+$(MAKE) update-detection-accuracy-report-cached
+	@printf '%s\n' "29k drum primary attribute TSV: $(SAMPLES29K_DRUMS_PRIMARY_ATTRIBUTE_ROWS)"
 
-$(PHILHARMONIA_FULL_SAMPLE_DIR)/manifest.tsv: scripts/prepare_philharmonia_samples.py download-philharmonia-samples | $(BUILD_DIR)
-	+$(MAKE) prepare-philharmonia-samples-full
-	@test -f "$(PHILHARMONIA_FULL_SAMPLE_DIR)/manifest.tsv"
+find-29k-drum-primary-attribute-patterns: $(SAMPLES29K_DRUMS_PRIMARY_ATTRIBUTE_ROWS) scripts/find_drum_attribute_patterns.py
+	$(PYTHON) scripts/find_drum_attribute_patterns.py "$(SAMPLES29K_DRUMS_PRIMARY_ATTRIBUTE_ROWS)" $(if $(PATTERN_ROUTE),--route "$(PATTERN_ROUTE)") --jobs "$(DRUM_PATTERN_JOBS)" $(PATTERN_ARGS)
 
-test-philharmonia-samples-full test-philharmonia-samples-full-parallel: REAL_NOTE_SAMPLE_TAG := philharmonia_full
-test-philharmonia-samples-full test-philharmonia-samples-full-parallel: REAL_NOTE_SAMPLE_ROOT := $(PHILHARMONIA_FULL_SAMPLE_DIR)
-test-philharmonia-samples-full test-philharmonia-samples-full-parallel: REAL_NOTE_SAMPLE_REQUIRED_SAMPLES := $(PHILHARMONIA_FULL_MIN_SAMPLES)
-test-philharmonia-samples-full test-philharmonia-samples-full-parallel: REAL_NOTE_SAMPLE_MIN_BASS := $(PHILHARMONIA_FULL_MIN_BASS)
-test-philharmonia-samples-full test-philharmonia-samples-full-parallel: REAL_NOTE_SAMPLE_MIN_GUITAR := $(PHILHARMONIA_FULL_MIN_GUITAR)
-test-philharmonia-samples-full test-philharmonia-samples-full-parallel: REAL_NOTE_SAMPLE_MIN_OTHER := $(PHILHARMONIA_FULL_MIN_OTHER)
-test-philharmonia-samples-full test-philharmonia-samples-full-parallel: REAL_NOTE_SAMPLE_MAX_FAILURES := $(PHILHARMONIA_FULL_MAX_FAILURES)
-test-philharmonia-samples-full: test-philharmonia-samples-full-parallel
+find-cached-protected-drum-primary-attribute-patterns: scripts/find_drum_attribute_patterns.py
+	@set --; for path in $(DRUM_PROTECTED_PRIMARY_ATTRIBUTE_INPUTS); do if [ -f "$$path" ]; then set -- "$$@" "$$path"; fi; done; if [ "$$#" -eq 0 ]; then printf '%s\n' "cached protected drum primary pattern candidates: skipped; no attribute rows"; else $(PYTHON) scripts/find_drum_attribute_patterns.py "$$@" $(if $(PATTERN_ROUTE),--route "$(PATTERN_ROUTE)") --jobs "$(DRUM_PATTERN_JOBS)" $(PATTERN_ARGS) > "$(CACHED_PROTECTED_DRUM_PRIMARY_PATTERN_REPORT)"; printf '%s\n' "cached protected drum primary patterns: $(CACHED_PROTECTED_DRUM_PRIMARY_PATTERN_REPORT)"; fi
 
-test-philharmonia-samples-full-parallel: $(BUILD_DIR)/analyzer_real_note_samples prepare-philharmonia-samples-full scripts/run_with_duration.sh scripts/check_real_note_sample_shards.py
-	+$(RUN_REAL_NOTE_SAMPLE_SHARDS)
+test-download-29k-drums-script: scripts/download_29k_samples_drums.sh
+	sh -n scripts/download_29k_samples_drums.sh
 
-$(PHILHARMONIA_FULL_ATTRIBUTE_TSV): FORCE $(BUILD_DIR)/analyzer_real_note_samples $(PHILHARMONIA_FULL_SAMPLE_DIR)/manifest.tsv scripts/build_sharded_tsv.sh scripts/run_with_lock.sh | $(BUILD_DIR)
-	# The sample drive can retain objects with future timestamps; force the
-	# analyzer link before measuring so this report always reflects source.
-	+$(MAKE) -B $(BUILD_DIR)/analyzer_real_note_samples
-	+$(SHELL) scripts/run_with_lock.sh "$(PHILHARMONIA_FULL_ATTRIBUTE_LOCK_DIR)" -- "$(SHELL)" scripts/build_sharded_tsv.sh "$@" "$(MAKE)" "$(REAL_NOTE_SAMPLE_TEST_MAKE_JOBS)" $(PHILHARMONIA_FULL_ATTRIBUTE_PARTS)
+test-inspect-29k-drums-download: tests/test_inspect_29k_samples_drums_download.py scripts/inspect_29k_samples_drums_download.py
+	$(PYTHON) tests/test_inspect_29k_samples_drums_download.py
 
-$(BUILD_DIR)/philharmonia_full_attributes.shard-%.tsv: FORCE $(BUILD_DIR)/analyzer_real_note_samples $(PHILHARMONIA_FULL_SAMPLE_DIR)/manifest.tsv scripts/run_with_duration.sh | $(BUILD_DIR)
-	$(RUN_WITH_DURATION) analyzer_philharmonia_full_attributes_shard_$* env MUSIC_ANALYZER_REAL_NOTE_SAMPLES_REQUIRED=1 MUSIC_ANALYZER_REAL_NOTE_REQUIRED_SAMPLES="$(PHILHARMONIA_FULL_MIN_SAMPLES)" MUSIC_ANALYZER_REAL_NOTE_SAMPLE_ROOT="$(PHILHARMONIA_FULL_SAMPLE_DIR)" MUSIC_ANALYZER_REAL_NOTE_MIN_BASS=0 MUSIC_ANALYZER_REAL_NOTE_MIN_GUITAR=0 MUSIC_ANALYZER_REAL_NOTE_MIN_PIANO=0 MUSIC_ANALYZER_REAL_NOTE_MIN_VOCALS=0 MUSIC_ANALYZER_REAL_NOTE_MIN_OTHER=0 MUSIC_ANALYZER_REAL_NOTE_MAX_FAILURES=999999 MUSIC_ANALYZER_REAL_NOTE_MAX_FAILURE_LINES=120 MUSIC_ANALYZER_REAL_NOTE_SHARD_COUNT="$(REAL_NOTE_SAMPLE_SHARDS)" MUSIC_ANALYZER_REAL_NOTE_SHARD_INDEX="$*" MUSIC_ANALYZER_REAL_NOTE_ATTRIBUTE_TSV="$@" $(BUILD_DIR)/analyzer_real_note_samples > "$(BUILD_DIR)/philharmonia_full_attributes.shard-$*.out" 2> "$(BUILD_DIR)/philharmonia_full_attributes.shard-$*.err"
+test-prepare-29k-drums-samples: tests/test_prepare_29k_samples_drums.py scripts/prepare_29k_samples_drums.py
+	$(PYTHON) tests/test_prepare_29k_samples_drums.py
 
-$(PHILHARMONIA_FULL_DETECTED_ATTRIBUTE_ROWS): $(PHILHARMONIA_FULL_ATTRIBUTE_TSV) scripts/inspect_real_note_attribute_buckets.py | $(BUILD_DIR)
-	$(PYTHON) scripts/inspect_real_note_attribute_buckets.py "$(PHILHARMONIA_FULL_ATTRIBUTE_TSV)" --dump-rows --include-empty-debug > "$@"
+test-measure-29k-drums-makefile: tests/test_measure_29k_drums_makefile.py Makefile
+	$(PYTHON) tests/test_measure_29k_drums_makefile.py
 
-$(PHILHARMONIA_FULL_MISS_ATTRIBUTE_ROWS): $(PHILHARMONIA_FULL_ATTRIBUTE_TSV) scripts/inspect_real_note_attribute_buckets.py | $(BUILD_DIR)
-	$(PYTHON) scripts/inspect_real_note_attribute_buckets.py "$(PHILHARMONIA_FULL_ATTRIBUTE_TSV)" --dump-rows --include-empty-debug --status miss > "$@"
+test-inspect-29k-drums-archive: tests/test_inspect_29k_samples_drums.py scripts/inspect_29k_samples_drums.py
+	$(PYTHON) tests/test_inspect_29k_samples_drums.py
 
-analyze-philharmonia-full-attributes: $(PHILHARMONIA_FULL_DETECTED_ATTRIBUTE_ROWS) $(PHILHARMONIA_FULL_MISS_ATTRIBUTE_ROWS)
-	@printf '%s\n' "Philharmonia full attribute rows:"
-	@printf '%s\n' "  $(PHILHARMONIA_FULL_DETECTED_ATTRIBUTE_ROWS)"
-	@printf '%s\n' "  $(PHILHARMONIA_FULL_MISS_ATTRIBUTE_ROWS)"
+download-babyslakh: scripts/download_babyslakh.sh
+	$(SHELL) scripts/download_babyslakh.sh "$(BABYSLAKH_ARCHIVE)" "$(BABYSLAKH_ARCHIVE_URL)" "$(BABYSLAKH_ARCHIVE_MD5)" "$(BABYSLAKH_DOWNLOAD_CONNECTIONS)"
 
-analyze-philharmonia-full-exact-midi-misses: scripts/analyze_exact_midi_misses.py
-	@test -f "$(PHILHARMONIA_FULL_ATTRIBUTE_TSV)" || { printf '%s\n' "missing $(PHILHARMONIA_FULL_ATTRIBUTE_TSV); run make test-philharmonia-samples-full first"; exit 2; }
-	$(PYTHON) scripts/analyze_exact_midi_misses.py "$(PHILHARMONIA_FULL_ATTRIBUTE_TSV)" $(if $(EXACT_MIDI_SAMPLE_ID),--sample-id "$(EXACT_MIDI_SAMPLE_ID)") $(if $(EXACT_MIDI_PRE_OFFSET),--pre-offset "$(EXACT_MIDI_PRE_OFFSET)") $(if $(EXACT_MIDI_SAME_PC_OFFSET),--same-pc-offset "$(EXACT_MIDI_SAME_PC_OFFSET)") $(if $(EXACT_MIDI_SOURCE),--source "$(EXACT_MIDI_SOURCE)") $(if $(EXACT_MIDI_RAW_OFFSET),--raw-offset "$(EXACT_MIDI_RAW_OFFSET)")
+probe-babyslakh-download: scripts/probe_babyslakh_download.sh
+	$(SHELL) scripts/probe_babyslakh_download.sh "$(BABYSLAKH_ARCHIVE_URL)"
 
-# Silent one-sample runtime trace for measured Philharmonia octave/error clusters.
-inspect-philharmonia-full-debug-cached: $(BUILD_DIR)/analyzer_real_note_samples
-	@test -n "$(PHILHARMONIA_FULL_DEBUG_SAMPLE_ID)" || { printf '%s\n' "set PHILHARMONIA_FULL_DEBUG_SAMPLE_ID to a manifest sample id"; exit 2; }
-	@test -s "$(PHILHARMONIA_FULL_SAMPLE_DIR)/manifest.tsv" || { printf '%s\n' "missing $(PHILHARMONIA_FULL_SAMPLE_DIR)/manifest.tsv; prepare samples separately before inspecting"; exit 2; }
-	@rm -f "$(PHILHARMONIA_FULL_DEBUG_ATTRIBUTE_TSV)"
-	env MUSIC_ANALYZER_REAL_NOTE_SAMPLES_REQUIRED=1 MUSIC_ANALYZER_REAL_NOTE_SAMPLE_ROOT="$(PHILHARMONIA_FULL_SAMPLE_DIR)" MUSIC_ANALYZER_REAL_NOTE_REQUIRED_SAMPLES=1 MUSIC_ANALYZER_REAL_NOTE_MIN_ANY_HIT_PERCENT=0 MUSIC_ANALYZER_REAL_NOTE_MIN_EXPECTED_ROW_PERCENT=0 MUSIC_ANALYZER_REAL_NOTE_MIN_FIRST_ROW_PERCENT=0 MUSIC_ANALYZER_REAL_NOTE_MIN_BASS_EXPECTED_ROW_PERCENT=0 MUSIC_ANALYZER_REAL_NOTE_MIN_GUITAR_EXPECTED_ROW_PERCENT=0 MUSIC_ANALYZER_REAL_NOTE_MIN_PIANO_EXPECTED_ROW_PERCENT=0 MUSIC_ANALYZER_REAL_NOTE_MIN_VOCALS_EXPECTED_ROW_PERCENT=0 MUSIC_ANALYZER_REAL_NOTE_MIN_OTHER_EXPECTED_ROW_PERCENT=0 MUSIC_ANALYZER_REAL_NOTE_MAX_DRUM_ACTIVE_PERCENT=100 MUSIC_ANALYZER_REAL_NOTE_MAX_FAILURES=999999 MUSIC_ANALYZER_REAL_NOTE_DEBUG_SAMPLE_ID="$(PHILHARMONIA_FULL_DEBUG_SAMPLE_ID)" MUSIC_ANALYZER_REAL_NOTE_ATTRIBUTE_TSV="$(PHILHARMONIA_FULL_DEBUG_ATTRIBUTE_TSV)" $(BUILD_DIR)/analyzer_real_note_samples
-	$(PYTHON) scripts/inspect_real_note_attribute_buckets.py "$(PHILHARMONIA_FULL_DEBUG_ATTRIBUTE_TSV)" --sample-id "$(PHILHARMONIA_FULL_DEBUG_SAMPLE_ID)" $(REAL_NOTE_ATTRIBUTE_SUMMARY_ARGS)
+test-download-babyslakh-script: scripts/download_babyslakh.sh
+	sh -n scripts/download_babyslakh.sh
 
-test-analyze-exact-midi-misses: tests/test_analyze_exact_midi_misses.py scripts/analyze_exact_midi_misses.py
-	$(PYTHON) tests/test_analyze_exact_midi_misses.py
+download-babyslakh-background: scripts/start_babyslakh_background_download.sh scripts/download_babyslakh_background_worker.sh
+	$(SHELL) scripts/start_babyslakh_background_download.sh "$(BABYSLAKH_ARCHIVE)" "$(BABYSLAKH_ARCHIVE_URL)" "$(BABYSLAKH_ARCHIVE_MD5)" "$(CURDIR)/scripts/download_babyslakh_background_worker.sh" "$(BABYSLAKH_DOWNLOAD_CONNECTIONS)"
 
-# These are explicitly derived samples: real Philharmonia violin recordings
-# shifted down one octave for coverage of sample-playback/pitch-shifted timbres.
-# They are intentionally kept out of aggregate real-world accuracy dashboards.
-prepare-pitch-shifted-violin-samples: scripts/prepare_pitch_shifted_violin_samples.py $(PITCH_SHIFTED_VIOLIN_SOURCE_MANIFEST) | $(BUILD_DIR)
-	+$(MAKE) ensure-build-sample-storage-link BUILD_SAMPLE_STORAGE_DIR="$(notdir $(PITCH_SHIFTED_VIOLIN_SAMPLE_DIR))"
-	$(PYTHON) scripts/prepare_pitch_shifted_violin_samples.py --source-manifest "$(PITCH_SHIFTED_VIOLIN_SOURCE_MANIFEST)" --output "$(PITCH_SHIFTED_VIOLIN_SAMPLE_DIR)" --per-midi "$(PITCH_SHIFTED_VIOLIN_PER_MIDI)" --ffmpeg "$(FFMPEG)"
+stop-babyslakh-background: scripts/stop_babyslakh_background_download.sh
+	$(SHELL) scripts/stop_babyslakh_background_download.sh
 
-$(PITCH_SHIFTED_VIOLIN_SAMPLE_DIR)/manifest.tsv: scripts/prepare_pitch_shifted_violin_samples.py $(PITCH_SHIFTED_VIOLIN_SOURCE_MANIFEST) | $(BUILD_DIR)
-	+$(MAKE) prepare-pitch-shifted-violin-samples
+reset-babyslakh-download-control: scripts/reset_babyslakh_download_control.sh
+	$(SHELL) scripts/reset_babyslakh_download_control.sh "$(BABYSLAKH_ARCHIVE)"
 
-test-pitch-shifted-violin-samples test-pitch-shifted-violin-samples-parallel: REAL_NOTE_SAMPLE_TAG := pitchshifted_violin
-test-pitch-shifted-violin-samples test-pitch-shifted-violin-samples-parallel: REAL_NOTE_SAMPLE_ROOT := $(PITCH_SHIFTED_VIOLIN_SAMPLE_DIR)
+finalize-babyslakh-download: scripts/finalize_babyslakh_partial.sh
+	$(SHELL) scripts/finalize_babyslakh_partial.sh "$(BABYSLAKH_ARCHIVE)" "$(BABYSLAKH_ARCHIVE_MD5)"
+
+discard-babyslakh-corrupt-partial: scripts/discard_babyslakh_corrupt_partial.sh
+	$(SHELL) scripts/discard_babyslakh_corrupt_partial.sh "$(BABYSLAKH_ARCHIVE)" "$(BABYSLAKH_ARCHIVE_MD5)"
+
+inspect-babyslakh-download: scripts/inspect_babyslakh_download.py
+	$(PYTHON) scripts/inspect_babyslakh_download.py "$(BABYSLAKH_ARCHIVE)"
+
+inspect-babyslakh-downloader: scripts/inspect_download_accelerator.py
+	$(PYTHON) scripts/inspect_download_accelerator.py
+
+test-download-babyslakh-background-scripts: scripts/start_babyslakh_background_download.sh scripts/stop_babyslakh_background_download.sh scripts/reset_babyslakh_download_control.sh scripts/finalize_babyslakh_partial.sh scripts/discard_babyslakh_corrupt_partial.sh scripts/download_babyslakh_background_worker.sh scripts/inspect_babyslakh_download.py
+	sh -n scripts/start_babyslakh_background_download.sh
+	sh -n scripts/stop_babyslakh_background_download.sh
+	sh -n scripts/reset_babyslakh_download_control.sh
+	sh -n scripts/finalize_babyslakh_partial.sh
+	sh -n scripts/discard_babyslakh_corrupt_partial.sh
+	sh -n scripts/download_babyslakh_background_worker.sh
+	$(PYTHON) -m py_compile scripts/inspect_babyslakh_download.py
+
+test-babyslakh-background-extraction-scripts: scripts/start_babyslakh_background_extraction.sh scripts/extract_babyslakh_background_worker.sh scripts/inspect_babyslakh_extraction.py
+	sh -n scripts/start_babyslakh_background_extraction.sh
+	sh -n scripts/extract_babyslakh_background_worker.sh
+	$(PYTHON) -m py_compile scripts/inspect_babyslakh_extraction.py
+
+test-inspect-babyslakh-archive: tests/test_inspect_babyslakh_archive.py scripts/inspect_babyslakh_archive.py
+	$(PYTHON) tests/test_inspect_babyslakh_archive.py
+
+test-extract-babyslakh-archive: tests/test_extract_babyslakh_archive.py scripts/extract_babyslakh_archive.py
+	$(PYTHON) tests/test_extract_babyslakh_archive.py
+
+test-prepare-babyslakh-drums: tests/test_prepare_babyslakh_drums.py scripts/prepare_babyslakh_drums.py tests/inspect_slakh_dataset.py
+	$(PYTHON) tests/test_prepare_babyslakh_drums.py
+
+inspect-babyslakh-archive: download-babyslakh scripts/inspect_babyslakh_archive.py
+	$(PYTHON) scripts/inspect_babyslakh_archive.py "$(BABYSLAKH_ARCHIVE)"
+
+
+inspect-babyslakh-archive-existing: scripts/inspect_babyslakh_archive.py
+	$(PYTHON) scripts/inspect_babyslakh_archive.py "$(BABYSLAKH_ARCHIVE)"
+
+extract-babyslakh: inspect-babyslakh-archive scripts/extract_babyslakh_archive.py
+	$(PYTHON) scripts/extract_babyslakh_archive.py "$(BABYSLAKH_ARCHIVE)" "$(BABYSLAKH_EXTRACTED_DIR)"
+
+extract-babyslakh-background: inspect-babyslakh-archive-existing scripts/start_babyslakh_background_extraction.sh scripts/extract_babyslakh_background_worker.sh scripts/extract_babyslakh_archive.py
+	$(SHELL) scripts/start_babyslakh_background_extraction.sh "$(BABYSLAKH_ARCHIVE)" "$(BABYSLAKH_EXTRACTED_DIR)" "$(PYTHON)" "$(CURDIR)/scripts/extract_babyslakh_archive.py" "$(CURDIR)/scripts/extract_babyslakh_background_worker.sh"
+
+inspect-babyslakh-extraction: scripts/inspect_babyslakh_extraction.py
+	$(PYTHON) scripts/inspect_babyslakh_extraction.py "$(BABYSLAKH_EXTRACTED_DIR)"
+
+inspect-babyslakh: extract-babyslakh tests/inspect_slakh_dataset.py
+	MUSIC_ANALYZER_SLAKH_ROOT="$(BABYSLAKH_EXTRACTED_DIR)" MUSIC_ANALYZER_SLAKH_REQUIRED_TRACKS="$(BABYSLAKH_REQUIRED_TRACKS)" $(PYTHON) tests/inspect_slakh_dataset.py
+
+prepare-babyslakh-drums: inspect-babyslakh-archive-existing scripts/prepare_babyslakh_drums.py tests/inspect_slakh_dataset.py
+	$(PYTHON) scripts/prepare_babyslakh_drums.py --root "$(BABYSLAKH_EXTRACTED_DIR)" --output "$(BABYSLAKH_DRUMS_SAMPLE_DIR)" --min-recordings "$(BABYSLAKH_DRUMS_MIN_RECORDINGS)"
+
+measure-babyslakh-drums: $(BUILD_DIR)/analyzer_egmd prepare-babyslakh-drums | $(BUILD_DIR)
+	env MUSIC_ANALYZER_EGMD_ROOT="$(BABYSLAKH_DRUMS_SAMPLE_DIR)" MUSIC_ANALYZER_EGMD_SOURCE_NAME="BabySlakh drums" MUSIC_ANALYZER_EGMD_REQUIRED_RECORDINGS="$(BABYSLAKH_DRUMS_MIN_RECORDINGS)" MUSIC_ANALYZER_EGMD_REQUIRED_WINDOWS=1 MUSIC_ANALYZER_EGMD_MIN_RECALL_PERCENT=0 MUSIC_ANALYZER_EGMD_MIN_PRECISION_PERCENT=0 MUSIC_ANALYZER_EGMD_MAX_FALSE_POSITIVE_WINDOWS_PERCENT=100 $(BUILD_DIR)/analyzer_egmd > "$(BABYSLAKH_DRUMS_LOG)" 2>&1
+	cat "$(BABYSLAKH_DRUMS_LOG)"
+
+.PHONY: test-audit-babyslakh-drum-calibration audit-babyslakh-drum-calibration
+test-audit-babyslakh-drum-calibration: tests/test_audit_babyslakh_drum_calibration.py scripts/audit_babyslakh_drum_calibration.py
+	$(PYTHON) tests/test_audit_babyslakh_drum_calibration.py

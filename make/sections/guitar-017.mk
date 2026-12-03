@@ -1,125 +1,155 @@
 
-analyze-detector-improvement-routes: scripts/run_with_duration.sh
-	+$(RUN_WITH_DURATION) detector_improvement_routes_parallel $(MAKE) $(PARALLEL_TEST_MAKE_JOBS) REAL_NOTE_PATTERN_EXTRA_CANDIDATE_PATHS="$(DETECTOR_REAL_NOTE_PATTERN_EXTRA_CANDIDATE_PATHS)" REAL_NOTE_PATTERN_EXTRA_PROTECTED_PATHS="$(DETECTOR_REAL_NOTE_PATTERN_EXTRA_PROTECTED_PATHS)" $(DETECTOR_IMPROVEMENT_ROUTE_SCAN_TARGETS)
 
-detector-improvement-route-report: $(DETECTOR_IMPROVEMENT_ROUTE_REPORT)
-	@printf '%s\n' "detector improvement route report: $(DETECTOR_IMPROVEMENT_ROUTE_REPORT)"
+test-synthsod-inspector: tests/test_inspect_synthsod_dataset.py tests/inspect_synthsod_dataset.py tests/generate_synthsod_fixture.py
+	$(PYTHON) tests/test_inspect_synthsod_dataset.py
 
-detector-improvement-route-report-refresh: FORCE
-	+$(MAKE) --always-make $(DETECTOR_IMPROVEMENT_ROUTE_REPORT)
-	@printf '%s\n' "detector improvement route report: $(DETECTOR_IMPROVEMENT_ROUTE_REPORT)"
+test-synthsod-prepare: tests/test_prepare_synthsod_musicnet_fixture.py tests/prepare_synthsod_musicnet_fixture.py tests/inspect_synthsod_dataset.py tests/generate_synthsod_fixture.py
+	$(PYTHON) tests/test_prepare_synthsod_musicnet_fixture.py
 
-$(DETECTOR_IMPROVEMENT_ROUTE_REPORT): Makefile src/analyzer.cpp src/analyzer.hpp tests/analyzer_guitarset.cpp tests/analyzer_real_note_samples.cpp tests/analyzer_instrument_samples.cpp tests/analyzer_drum_samples.cpp scripts/run_with_duration.sh scripts/find_real_note_attribute_patterns.py scripts/find_guitarset_attribute_patterns.py scripts/inspect_guitarset_attribute_buckets.py scripts/evaluate_real_note_display_shadow.py scripts/evaluate_real_note_vocal_display_fallback.py scripts/find_instrument_owner_patterns.py scripts/find_drum_attribute_patterns.py | $(BUILD_DIR)
-	+@tmp="$@.$$$$.tmp"; $(RUN_WITH_DURATION) detector_improvement_routes_parallel $(MAKE) $(PARALLEL_TEST_MAKE_JOBS) REAL_NOTE_PATTERN_EXTRA_CANDIDATE_PATHS="$(DETECTOR_REAL_NOTE_PATTERN_EXTRA_CANDIDATE_PATHS)" REAL_NOTE_PATTERN_EXTRA_PROTECTED_PATHS="$(DETECTOR_REAL_NOTE_PATTERN_EXTRA_PROTECTED_PATHS)" $(DETECTOR_IMPROVEMENT_ROUTE_SCAN_TARGETS) > "$$tmp" 2>&1; status="$$?"; if [ "$$status" -eq 0 ]; then mv "$$tmp" "$@"; tail -n 1 "$@"; else cat "$$tmp"; exit "$$status"; fi
+test-polyvocal-inspector: tests/test_inspect_polyvocal_dataset.py tests/inspect_polyvocal_dataset.py tests/generate_polyvocal_fixture.py
+	$(PYTHON) tests/test_inspect_polyvocal_dataset.py
 
-detector-improvement-route-summary: $(DETECTOR_IMPROVEMENT_ROUTE_SUMMARY)
-	@printf '%s\n' "detector improvement route summary: $(DETECTOR_IMPROVEMENT_ROUTE_SUMMARY)"
+test-polyvocal-prepare: tests/test_prepare_polyvocal_musicnet_fixture.py tests/prepare_polyvocal_musicnet_fixture.py tests/inspect_polyvocal_dataset.py tests/generate_polyvocal_fixture.py
+	$(PYTHON) tests/test_prepare_polyvocal_musicnet_fixture.py
 
-detector-improvement-route-summary-cached:
-	@test -f "$(DETECTOR_IMPROVEMENT_ROUTE_SUMMARY)" || { printf '%s\n' "missing $(DETECTOR_IMPROVEMENT_ROUTE_SUMMARY); run make detector-improvement-route-summary-refresh"; exit 2; }
-	@cat "$(DETECTOR_IMPROVEMENT_ROUTE_SUMMARY)"
+test-prepared-multitrack-inspector: tests/test_inspect_prepared_multitrack_dataset.py tests/inspect_prepared_multitrack_dataset.py tests/generate_prepared_multitrack_fixture.py
+	$(PYTHON) tests/test_inspect_prepared_multitrack_dataset.py
 
-# Reformat an already measured scan without rebuilding its expensive audio-analysis prerequisites.
-detector-improvement-route-summary-from-cached-report: scripts/summarize_detector_route_report.py
-	@test -s "$(DETECTOR_IMPROVEMENT_ROUTE_REPORT)" || { printf '%s\n' "missing $(DETECTOR_IMPROVEMENT_ROUTE_REPORT); run make detector-improvement-route-report first"; exit 2; }
-	@tmp="$(DETECTOR_IMPROVEMENT_ROUTE_SUMMARY).$$$$.tmp"; $(PYTHON) scripts/summarize_detector_route_report.py "$(DETECTOR_IMPROVEMENT_ROUTE_REPORT)" $(DETECTOR_IMPROVEMENT_ROUTE_SUMMARY_ARGS) > "$$tmp" && mv "$$tmp" "$(DETECTOR_IMPROVEMENT_ROUTE_SUMMARY)" && cat "$(DETECTOR_IMPROVEMENT_ROUTE_SUMMARY)"
+test-prepared-multitrack-prepare: tests/test_prepare_prepared_multitrack_musicnet_fixture.py tests/prepare_prepared_multitrack_musicnet_fixture.py tests/inspect_prepared_multitrack_dataset.py tests/generate_prepared_multitrack_fixture.py
+	$(PYTHON) tests/test_prepare_prepared_multitrack_musicnet_fixture.py
 
-detector-improvement-route-summary-refresh: FORCE
-	+$(MAKE) --always-make $(DETECTOR_IMPROVEMENT_ROUTE_REPORT)
-	+$(MAKE) --always-make $(DETECTOR_IMPROVEMENT_ROUTE_SUMMARY)
-	@printf '%s\n' "detector improvement route summary: $(DETECTOR_IMPROVEMENT_ROUTE_SUMMARY)"
+test-multtipop-inspector: tests/test_inspect_multtipop_dataset.py tests/inspect_multtipop_dataset.py tests/generate_multtipop_fixture.py
+	$(PYTHON) tests/test_inspect_multtipop_dataset.py
 
-$(DETECTOR_IMPROVEMENT_ROUTE_SUMMARY): $(DETECTOR_IMPROVEMENT_ROUTE_REPORT) scripts/summarize_detector_route_report.py | $(BUILD_DIR)
-	@tmp="$@.$$$$.tmp"; $(PYTHON) scripts/summarize_detector_route_report.py "$(DETECTOR_IMPROVEMENT_ROUTE_REPORT)" $(DETECTOR_IMPROVEMENT_ROUTE_SUMMARY_ARGS) > "$$tmp" && mv "$$tmp" "$@" && cat "$@"
+test-spheres-inspector: tests/test_inspect_spheres_dataset.py tests/inspect_spheres_dataset.py
+	$(PYTHON) tests/test_inspect_spheres_dataset.py
 
-analyze-detector-improvements-full: scripts/run_with_duration.sh
-	+$(RUN_WITH_DURATION) detector_improvements_full_parallel $(MAKE) $(PARALLEL_TEST_MAKE_JOBS) detector-improvement-samples-full detector-improvement-patterns-full
+test-guitarset-inspector: tests/test_inspect_guitarset_dataset.py tests/inspect_guitarset_dataset.py tests/generate_guitarset_fixture.py
+	$(PYTHON) tests/test_inspect_guitarset_dataset.py
 
-detector-improvement-audit: scripts/run_with_duration.sh
-	+$(RUN_WITH_DURATION) detector_improvement_audit_parallel $(MAKE) $(PARALLEL_TEST_MAKE_JOBS) $(DETECTOR_IMPROVEMENT_AUDIT_TARGETS)
+test-urmp-inspector: tests/test_inspect_urmp_dataset.py tests/inspect_urmp_dataset.py
+	$(PYTHON) tests/test_inspect_urmp_dataset.py
 
-detector-improvement-audit-cached: detector-improvement-route-summary-cached detector-improvement-audit-report-cached
-	@true
+test-drum-sample-prepare: tests/test_prepare_drum_samples.py scripts/prepare_drum_samples.py
+	$(PYTHON) tests/test_prepare_drum_samples.py
 
-detector-improvement-status-cached: detector-improvement-coverage-cached detector-improvement-audit-cached
-	@true
 
-detector-improvement-audit-report: $(DETECTOR_IMPROVEMENT_AUDIT_REPORT)
-	@printf '%s\n' "detector improvement audit report: $(DETECTOR_IMPROVEMENT_AUDIT_REPORT)"
 
-detector-improvement-audit-report-cached:
-	@test -f "$(DETECTOR_IMPROVEMENT_AUDIT_REPORT)" || { printf '%s\n' "missing $(DETECTOR_IMPROVEMENT_AUDIT_REPORT); run make detector-improvement-audit-report"; exit 2; }
-	@tail -n "$(DETECTOR_IMPROVEMENT_AUDIT_TAIL_LINES)" "$(DETECTOR_IMPROVEMENT_AUDIT_REPORT)"
-	@printf '%s\n' "detector improvement audit report: $(DETECTOR_IMPROVEMENT_AUDIT_REPORT)"
 
-$(DETECTOR_IMPROVEMENT_AUDIT_REPORT): FORCE Makefile scripts/run_with_duration.sh scripts/summarize_detector_route_report.py scripts/find_real_note_attribute_patterns.py scripts/evaluate_real_note_display_shadow.py scripts/find_drum_attribute_patterns.py scripts/find_drum_active_false_patterns.py | $(BUILD_DIR)
-	+@tmp="$@.$$$$.tmp"; $(RUN_WITH_DURATION) detector_improvement_audit_parallel $(MAKE) $(PARALLEL_TEST_MAKE_JOBS) $(DETECTOR_IMPROVEMENT_AUDIT_TARGETS) > "$$tmp" 2>&1; status="$$?"; if [ "$$status" -eq 0 ]; then mv "$$tmp" "$@"; tail -n "$(DETECTOR_IMPROVEMENT_AUDIT_TAIL_LINES)" "$@"; else cat "$$tmp"; exit "$$status"; fi
 
-test-midi-ranges: $(BUILD_DIR)/analyzer_midi_ranges scripts/run_with_duration.sh
-	$(RUN_WITH_DURATION) analyzer_midi_ranges $(BUILD_DIR)/analyzer_midi_ranges
 
-test-fret-control: $(BUILD_DIR)/fret_control_tests scripts/run_with_duration.sh
-	$(RUN_WITH_DURATION) fret_control_tests $(BUILD_DIR)/fret_control_tests
 
-test-visualizer-renderer: $(BUILD_DIR)/visualizer_renderer_tests scripts/run_with_duration.sh
-	$(RUN_WITH_DURATION) visualizer_renderer_tests $(BUILD_DIR)/visualizer_renderer_tests
 
-test-beat-this-sidecar-client: $(BUILD_DIR)/beat_this_sidecar_client_tests tests/fake_beat_this_sidecar.py scripts/run_with_duration.sh
-	$(RUN_WITH_DURATION) beat_this_sidecar_client_tests $(BUILD_DIR)/beat_this_sidecar_client_tests "$(CURDIR)/tests/fake_beat_this_sidecar.py"
+test-drum-sample-skip-patterns: tests/test_inspect_drum_sample_skip_patterns.py scripts/inspect_drum_sample_skip_patterns.py scripts/prepare_drum_samples.py
+	$(PYTHON) tests/test_inspect_drum_sample_skip_patterns.py
 
-test-analyzer-smoke: $(BUILD_DIR)/analyzer_smoke scripts/run_with_duration.sh
-	$(RUN_WITH_DURATION) analyzer_smoke $(BUILD_DIR)/analyzer_smoke
+test-hf-drum-kit-prepare: tests/test_prepare_hf_drum_kit_samples.py scripts/prepare_hf_drum_kit_samples.py
+	$(PYTHON) tests/test_prepare_hf_drum_kit_samples.py
 
-test-analyzer-internal: $(BUILD_DIR)/analyzer_internal scripts/run_with_duration.sh
-	$(RUN_WITH_DURATION) analyzer_internal $(BUILD_DIR)/analyzer_internal
+test-idmt-drums-prepare: tests/test_prepare_idmt_drums_samples.py scripts/prepare_idmt_drums_samples.py
+	$(PYTHON) tests/test_prepare_idmt_drums_samples.py
 
-test-analyzer-cases: $(BUILD_DIR)/analyzer_cases scripts/run_with_duration.sh
-	$(RUN_WITH_DURATION) analyzer_cases $(BUILD_DIR)/analyzer_cases
+test-mdb-drums-prepare: tests/test_prepare_mdb_drums_samples.py scripts/prepare_mdb_drums_samples.py
+	$(PYTHON) tests/test_prepare_mdb_drums_samples.py
 
-test-analyzer-midi-ranges: $(BUILD_DIR)/analyzer_midi_ranges scripts/run_with_duration.sh
-	$(RUN_WITH_DURATION) analyzer_midi_ranges $(BUILD_DIR)/analyzer_midi_ranges
+test-star-drums-prepare: tests/test_prepare_star_drums_samples.py scripts/prepare_star_drums_samples.py
+	$(PYTHON) tests/test_prepare_star_drums_samples.py
 
-test-analyzer-urmp: $(BUILD_DIR)/analyzer_urmp scripts/run_with_duration.sh
-	$(RUN_WITH_DURATION) analyzer_urmp $(BUILD_DIR)/analyzer_urmp
+test-medley-solos-prepare: tests/test_prepare_medley_solos_samples.py scripts/prepare_medley_solos_samples.py
+	$(PYTHON) tests/test_prepare_medley_solos_samples.py
 
-test-analyzer-musicnet: $(BUILD_DIR)/analyzer_musicnet scripts/run_with_duration.sh
-	$(RUN_WITH_DURATION) analyzer_musicnet $(BUILD_DIR)/analyzer_musicnet
+test-maps-piano-prepare: tests/test_prepare_maps_piano_samples.py scripts/prepare_maps_piano_samples.py
+	$(PYTHON) tests/test_prepare_maps_piano_samples.py
 
-test-analyzer-multtipop: $(BUILD_DIR)/analyzer_multtipop scripts/run_with_duration.sh
-	$(RUN_WITH_DURATION) analyzer_multtipop $(BUILD_DIR)/analyzer_multtipop
+test-bach10-mf0-synth-prepare: tests/test_prepare_bach10_mf0_synth_musicnet_fixture.py scripts/prepare_bach10_mf0_synth_musicnet_fixture.py
+	$(PYTHON) tests/test_prepare_bach10_mf0_synth_musicnet_fixture.py
 
-test-analyzer-guitarset: $(BUILD_DIR)/analyzer_guitarset scripts/run_with_duration.sh
-	$(RUN_WITH_DURATION) analyzer_guitarset $(BUILD_DIR)/analyzer_guitarset
+test-philharmonia-prepare: tests/test_prepare_philharmonia_samples.py scripts/prepare_philharmonia_samples.py
+	$(PYTHON) tests/test_prepare_philharmonia_samples.py
 
-test-analyzer-maestro: $(BUILD_DIR)/analyzer_maestro scripts/run_with_duration.sh
-	$(RUN_WITH_DURATION) analyzer_maestro $(BUILD_DIR)/analyzer_maestro
+test-pitch-shifted-violin-prepare: tests/test_prepare_pitch_shifted_violin_samples.py scripts/prepare_pitch_shifted_violin_samples.py
+	$(PYTHON) tests/test_prepare_pitch_shifted_violin_samples.py
 
-test-analyzer-egmd: $(BUILD_DIR)/analyzer_egmd scripts/run_with_duration.sh
-	$(RUN_WITH_DURATION) analyzer_egmd $(BUILD_DIR)/analyzer_egmd
+test-good-sounds-prepare: tests/test_prepare_good_sounds_samples.py scripts/prepare_good_sounds_samples.py
+	$(PYTHON) tests/test_prepare_good_sounds_samples.py
 
-.PHONY: test-bpm-moving-window-contract test-bpm-regression
-test-bpm-moving-window-contract:
-	$(PYTHON) tests/test_bpm_moving_window_contract.py
+test-iowa-piano-prepare: tests/test_prepare_iowa_piano_samples.py scripts/prepare_iowa_piano_samples.py
+	$(PYTHON) tests/test_prepare_iowa_piano_samples.py
 
-test-bpm-regression: test-analyzer-cases test-egmd-fixture test-bpm-moving-window-contract
+test-iowa-zip-prepare: tests/test_prepare_iowa_zip_samples.py scripts/prepare_iowa_zip_samples.py
+	$(PYTHON) tests/test_prepare_iowa_zip_samples.py
 
-.PHONY: start-agpt-guitar-preparation
-start-agpt-guitar-preparation: scripts/start_agpt_guitar_prepare.sh scripts/prepare_agpt_guitar_samples.py
-	$(SHELL) scripts/start_agpt_guitar_prepare.sh "$(CURDIR)/scripts/prepare_agpt_guitar_samples.py" "$(AGPT_GUITAR_EXTRACTED_DIR)" "$(AGPT_GUITAR_SAMPLE_DIR)" "$(AGPT_GUITAR_SAMPLE_LIMIT)" "$(AGPT_GUITAR_MIN_GUITAR)" "ffmpeg"
+test-idmt-bass-lines-prepare: tests/test_prepare_idmt_bass_lines_samples.py scripts/prepare_idmt_bass_lines_samples.py
+	$(PYTHON) tests/test_prepare_idmt_bass_lines_samples.py
 
-.PHONY: inspect-agpt-guitar-preparation
-inspect-agpt-guitar-preparation: scripts/inspect_agpt_guitar_preparation.sh
-	$(SHELL) scripts/inspect_agpt_guitar_preparation.sh "$(AGPT_GUITAR_SAMPLE_DIR)" "$(AGPT_GUITAR_MIN_GUITAR)"
+test-idmt-guitar-prepare: tests/test_prepare_idmt_guitar_samples.py scripts/prepare_idmt_guitar_samples.py scripts/prepare_guitar_techs_samples.py
+	$(PYTHON) tests/test_prepare_idmt_guitar_samples.py
 
-.PHONY: start-agpt-guitar-evaluation
-start-agpt-guitar-evaluation: scripts/start_agpt_guitar_evaluation.sh
-	$(SHELL) scripts/start_agpt_guitar_evaluation.sh "$(MAKE)" "$(AGPT_GUITAR_SAMPLE_DIR)" "$(AGPT_GUITAR_MIN_GUITAR)"
+test-tinysol-prepare: tests/test_prepare_tinysol_samples.py scripts/prepare_tinysol_samples.py
+	$(PYTHON) tests/test_prepare_tinysol_samples.py
 
-.PHONY: stop-agpt-guitar-evaluation
-stop-agpt-guitar-evaluation: scripts/stop_agpt_guitar_evaluation.sh
-	$(SHELL) scripts/stop_agpt_guitar_evaluation.sh "$(AGPT_GUITAR_SAMPLE_DIR)"
+test-vocadito-prepare: tests/test_prepare_vocadito_samples.py scripts/prepare_vocadito_samples.py
+	$(PYTHON) tests/test_prepare_vocadito_samples.py
 
-.PHONY: summarize-agpt-guitar-evaluation
-summarize-agpt-guitar-evaluation: scripts/summarize_agpt_guitar_evaluation.py
-	@set -- $(wildcard $(BUILD_DIR)/real_note_agpt_guitar_shard_*.out); test "$$1" != "" || { printf '%s\n' "missing AG-PT shard outputs; run test-agpt-guitar-samples first"; exit 2; }; $(PYTHON) scripts/summarize_agpt_guitar_evaluation.py --output "$(AGPT_GUITAR_MEASUREMENT)" --minimum-samples "$(AGPT_GUITAR_MIN_GUITAR)" "$$@"
-	@cat "$(AGPT_GUITAR_MEASUREMENT)"
+test-vocalset-prepare: tests/test_prepare_vocalset_samples.py scripts/prepare_vocalset_samples.py
+	$(PYTHON) tests/test_prepare_vocalset_samples.py
+
+test-guitar-fretboard-note-prepare: tests/test_prepare_guitar_fretboard_notes.py scripts/prepare_guitar_fretboard_notes.py
+	$(PYTHON) tests/test_prepare_guitar_fretboard_notes.py
+
+test-guitar-techs-prepare: tests/test_prepare_guitar_techs_samples.py scripts/prepare_guitar_techs_samples.py
+	$(PYTHON) tests/test_prepare_guitar_techs_samples.py
+
+test-guitar-techs-chord-prepare: tests/test_prepare_guitar_techs_chord_samples.py scripts/prepare_guitar_techs_chord_samples.py scripts/prepare_guitar_techs_samples.py
+	$(PYTHON) tests/test_prepare_guitar_techs_chord_samples.py
+
+test-guitar-chord-mix-prepare: tests/test_prepare_hf_guitar_chord_mix.py scripts/prepare_hf_guitar_chord_mix.py
+	$(PYTHON) tests/test_prepare_hf_guitar_chord_mix.py
+
+test-gaps-guitar-prepare: tests/test_prepare_gaps_guitar_samples.py scripts/prepare_gaps_guitar_samples.py
+	$(PYTHON) tests/test_prepare_gaps_guitar_samples.py
+
+test-guitarset-miss-analysis: tests/test_analyze_guitarset_misses.py scripts/analyze_guitarset_misses.py
+	$(PYTHON) tests/test_analyze_guitarset_misses.py
+
+test-guitarset-attribute-summary: tests/test_summarize_guitarset_attributes.py scripts/summarize_guitarset_attributes.py
+	$(PYTHON) tests/test_summarize_guitarset_attributes.py
+
+test-guitarset-attribute-buckets: tests/test_inspect_guitarset_attribute_buckets.py scripts/inspect_guitarset_attribute_buckets.py scripts/summarize_guitarset_attributes.py
+	$(PYTHON) tests/test_inspect_guitarset_attribute_buckets.py
+
+test-guitarset-attribute-patterns: tests/test_find_guitarset_attribute_patterns.py scripts/find_guitarset_attribute_patterns.py scripts/inspect_guitarset_attribute_buckets.py scripts/summarize_guitarset_attributes.py
+	$(PYTHON) tests/test_find_guitarset_attribute_patterns.py
+
+test-guitar-chord-recovery-analysis: tests/test_analyze_guitar_chord_recovery.py scripts/analyze_guitar_chord_recovery.py
+	$(PYTHON) tests/test_analyze_guitar_chord_recovery.py
+
+test-guitar-primary-order-analysis: tests/test_analyze_guitar_primary_order.py scripts/analyze_guitar_primary_order.py
+	$(PYTHON) tests/test_analyze_guitar_primary_order.py
+
+test-guitar-chord-extra-components-analysis: tests/test_analyze_guitar_chord_extra_components.py scripts/analyze_guitar_chord_extra_components.py
+	$(PYTHON) tests/test_analyze_guitar_chord_extra_components.py
+
+test-real-note-miss-analysis: tests/test_analyze_real_note_misses.py scripts/analyze_real_note_misses.py
+	$(PYTHON) tests/test_analyze_real_note_misses.py
+
+test-real-note-attribute-summary: tests/test_summarize_real_note_attributes.py scripts/summarize_real_note_attributes.py
+	$(PYTHON) tests/test_summarize_real_note_attributes.py
+
+test-good-sounds-bass-miss-inspector: tests/test_inspect_good_sounds_bass_misses.py scripts/inspect_good_sounds_bass_misses.py
+	$(PYTHON) tests/test_inspect_good_sounds_bass_misses.py
+
+test-real-note-attribute-buckets: tests/test_inspect_real_note_attribute_buckets.py scripts/inspect_real_note_attribute_buckets.py
+	$(PYTHON) tests/test_inspect_real_note_attribute_buckets.py
+
+test-real-note-attribute-patterns: tests/test_find_real_note_attribute_patterns.py scripts/find_real_note_attribute_patterns.py
+	$(PYTHON) tests/test_find_real_note_attribute_patterns.py
+
+test-real-note-attribute-rule: tests/test_measure_real_note_attribute_rule.py scripts/measure_real_note_attribute_rule.py
+	$(PYTHON) tests/test_measure_real_note_attribute_rule.py
+
+test-real-note-display-shadow-eval: tests/test_evaluate_real_note_display_shadow.py scripts/evaluate_real_note_display_shadow.py
+	$(PYTHON) tests/test_evaluate_real_note_display_shadow.py
+
+test-real-note-vocal-display-fallback-eval: tests/test_evaluate_real_note_vocal_display_fallback.py scripts/evaluate_real_note_vocal_display_fallback.py
+	$(PYTHON) tests/test_evaluate_real_note_vocal_display_fallback.py

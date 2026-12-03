@@ -1,3 +1,6 @@
+DRUM_FULL_EXACT_ATTRIBUTE_PARTS := $(addprefix $(BUILD_DIR)/drum_full_exact_attribute_rows_,$(addsuffix .tsv,$(DRUM_SAMPLE_FULL_SHARD_IDS)))
+DRUM_FULL_MERGED_EXPECTED_ATTRIBUTE_PARTS := $(addprefix $(BUILD_DIR)/drum_full_merged_expected_attribute_rows_,$(addsuffix .tsv,$(DRUM_SAMPLE_FULL_SHARD_IDS)))
+
 DRUM_SAMPLE_FULL_TEST_MAKE_JOBS = $(if $(filter -j%,$(MAKEFLAGS)),,-j$(words $(DRUM_SAMPLE_FULL_SHARD_IDS)))
 FULL_DRUM_DEBUG_ERRS ?= $(BUILD_DIR)/full_kick_debug.err $(BUILD_DIR)/full_snare_debug.err $(BUILD_DIR)/full_tom_debug.err $(BUILD_DIR)/full_rim_debug.err
 DRUM_MACHINE_SAMPLE_BUILD_DIR ?= $(BUILD_DIR)/drum_machine_samples
@@ -128,7 +131,3 @@ VIRTUOSITY_DRUMS_PRIMARY_ATTRIBUTE_ROWS ?= $(BUILD_DIR)/virtuosity_drums_primary
 SAMPLES29K_DRUMS_SOURCE_DIR ?= $(INSTRUMENT_SAMPLE_STORE_LINK)/29k_samples_drums
 SAMPLES29K_DRUMS_ARCHIVE ?= $(SAMPLES29K_DRUMS_SOURCE_DIR)/29kSamplesDrumsDataset.zip
 SAMPLES29K_DRUMS_ARCHIVE_URL ?= https://zenodo.org/records/4958592/files/29kSamplesDrumsDataset.zip?download=1
-SAMPLES29K_DRUMS_ARCHIVE_MD5 ?= 75784e5bdbd069af66bee91d25b3e984
-SAMPLES29K_DRUMS_INSPECTION ?= $(BUILD_DIR)/29k_samples_drums_inspection.txt
-SAMPLES29K_DRUMS_SAMPLE_DIR ?= $(INSTRUMENT_SAMPLE_STORE_LINK)/29k_samples_drums_samples
-SAMPLES29K_DRUMS_LIMIT_PER_CATEGORY ?= 500

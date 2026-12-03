@@ -1,14 +1,4 @@
 
-capture-analyzer-cases: $(BUILD_DIR)/analyzer_cases scripts/run_with_duration.sh | $(BUILD_DIR)
-	$(RUN_WITH_DURATION) analyzer_cases_capture $(BUILD_DIR)/analyzer_cases > "$(BUILD_DIR)/analyzer_cases_capture.out" 2>&1
-
-# Measure the prepared MAPS chord fixture without archive checks, preparation,
-# or downloading.  The regular test target remains the policy gate.
-measure-maps-piano-cached: $(BUILD_DIR)/analyzer_maestro scripts/check_maestro_shards.py scripts/run_with_duration.sh
-	@test -s "$(MAPS_PIANO_SAMPLE_DIR)/maestro-v3.0.0.csv" && test -d "$(MAPS_PIANO_SAMPLE_DIR)/maps" || { printf '%s\n' "missing prepared MAPS piano CSV or audio under $(MAPS_PIANO_SAMPLE_DIR); run make prepare-maps-piano-samples first"; exit 2; }
-	+$(RUN_WITH_DURATION) analyzer_maps_piano_cached $(MAKE) $(MAPS_PIANO_TEST_MAKE_JOBS) $(addprefix measure-maps-piano-cached-shard-,$(MAPS_PIANO_SHARD_INDEXES))
-	$(RUN_WITH_DURATION) check_maps_piano_cached $(PYTHON) scripts/check_maestro_shards.py --min-recordings "$(MAPS_PIANO_MIN_RECORDINGS)" --min-windows "$(MAPS_PIANO_REQUIRED_WINDOWS)" --min-recall-percent 0 --min-precision-percent 0 --min-keyboard-recall-percent 0 --max-contamination-percent 100 --max-false-non-keyboard-percent 100 --min-chord-recall-percent 0 --min-chord-precision-percent 0 --min-chord-checks 100000 $(MAPS_PIANO_SHARD_OUTS)
-
 measure-maps-piano-cached-shard-%: FORCE $(BUILD_DIR)/analyzer_maestro scripts/run_with_duration.sh
 	@shard="$*"; $(RUN_WITH_DURATION) analyzer_maps_piano_cached_shard_$* env MUSIC_ANALYZER_MAESTRO_ROOT="$(MAPS_PIANO_SAMPLE_DIR)" MUSIC_ANALYZER_MAESTRO_REQUIRED=1 MUSIC_ANALYZER_MAESTRO_REQUIRED_RECORDINGS=1 MUSIC_ANALYZER_MAESTRO_REQUIRED_WINDOWS=1 MUSIC_ANALYZER_MAESTRO_MAX_WINDOWS_PER_RECORDING="$(MAPS_PIANO_MAX_WINDOWS_PER_RECORDING)" MUSIC_ANALYZER_MAESTRO_MIN_RECALL_PERCENT=0 MUSIC_ANALYZER_MAESTRO_MIN_PRECISION_PERCENT=0 MUSIC_ANALYZER_MAESTRO_MIN_KEYBOARD_RECALL_PERCENT=0 MUSIC_ANALYZER_MAESTRO_MAX_CONTAMINATION_PERCENT=100 MUSIC_ANALYZER_MAESTRO_MAX_FALSE_NON_KEYBOARD_PERCENT=100 MUSIC_ANALYZER_MAESTRO_MIN_CHORD_RECALL_PERCENT=0 MUSIC_ANALYZER_MAESTRO_MIN_CHORD_PRECISION_PERCENT=0 MUSIC_ANALYZER_MAESTRO_MIN_CHORD_CHECKS=100000 MUSIC_ANALYZER_MAESTRO_SHARD_COUNT="$(MAPS_PIANO_SHARDS)" MUSIC_ANALYZER_MAESTRO_SHARD_INDEX="$$shard" $(BUILD_DIR)/analyzer_maestro > "$(BUILD_DIR)/maps_piano_samples_shard_$*.out" 2> "$(BUILD_DIR)/maps_piano_samples_shard_$*.err"
 
@@ -53,3 +43,12 @@ test-maps-piano-note-samples-parallel-unlocked: $(BUILD_DIR)/analyzer_maestro pr
 
 test-maps-piano-note-samples-shard-%: FORCE $(BUILD_DIR)/analyzer_maestro prepare-maps-piano-note-samples scripts/run_with_duration.sh
 	@shard="$*"; $(RUN_WITH_DURATION) analyzer_maps_piano_note_samples_shard_$* env MUSIC_ANALYZER_MAESTRO_ROOT="$(MAPS_PIANO_NOTE_SAMPLE_DIR)" MUSIC_ANALYZER_MAESTRO_REQUIRED=1 MUSIC_ANALYZER_MAESTRO_REQUIRED_RECORDINGS=1 MUSIC_ANALYZER_MAESTRO_REQUIRED_WINDOWS=1 MUSIC_ANALYZER_MAESTRO_MAX_WINDOWS_PER_RECORDING="$(MAPS_PIANO_NOTE_MAX_WINDOWS_PER_RECORDING)" MUSIC_ANALYZER_MAESTRO_MIN_ACTIVE_NOTES_PER_WINDOW=1 MUSIC_ANALYZER_MAESTRO_MIN_PITCH_CLASSES_PER_WINDOW=1 MUSIC_ANALYZER_MAESTRO_MIN_RECALL_PERCENT=0 MUSIC_ANALYZER_MAESTRO_MIN_PRECISION_PERCENT=0 MUSIC_ANALYZER_MAESTRO_MIN_KEYBOARD_RECALL_PERCENT=0 MUSIC_ANALYZER_MAESTRO_MAX_CONTAMINATION_PERCENT=100 MUSIC_ANALYZER_MAESTRO_MAX_FALSE_NON_KEYBOARD_PERCENT=100 MUSIC_ANALYZER_MAESTRO_MIN_CHORD_CHECKS=100000 MUSIC_ANALYZER_MAESTRO_SHARD_COUNT="$(MAPS_PIANO_NOTE_SHARDS)" MUSIC_ANALYZER_MAESTRO_SHARD_INDEX="$$shard" $(BUILD_DIR)/analyzer_maestro > "$(BUILD_DIR)/maps_piano_note_samples_shard_$*.out" 2> "$(BUILD_DIR)/maps_piano_note_samples_shard_$*.err"
+
+
+# Measure the prepared MAPS isolated-piano fixture without preparing or
+# downloading it.  This is intentionally non-gating: the current benchmark
+# records its low precision as evidence in the dashboard.
+measure-maps-piano-note-cached: $(BUILD_DIR)/analyzer_maestro scripts/check_maestro_shards.py scripts/run_with_duration.sh
+	@test -s "$(MAPS_PIANO_NOTE_SAMPLE_DIR)/maestro-v3.0.0.csv" && test -d "$(MAPS_PIANO_NOTE_SAMPLE_DIR)/maps/isol" || { printf '%s\n' "missing prepared MAPS isolated-piano CSV or audio under $(MAPS_PIANO_NOTE_SAMPLE_DIR); run make prepare-maps-piano-note-samples first"; exit 2; }
+	+$(RUN_WITH_DURATION) analyzer_maps_piano_note_cached $(MAKE) $(MAPS_PIANO_NOTE_TEST_MAKE_JOBS) $(addprefix measure-maps-piano-note-cached-shard-,$(MAPS_PIANO_NOTE_SHARD_INDEXES))
+	$(RUN_WITH_DURATION) check_maps_piano_note_cached $(PYTHON) scripts/check_maestro_shards.py --min-recordings "$(MAPS_PIANO_NOTE_MIN_RECORDINGS)" --min-windows "$(MAPS_PIANO_NOTE_REQUIRED_WINDOWS)" --min-recall-percent 0 --min-precision-percent 0 --min-keyboard-recall-percent 0 --max-contamination-percent 100 --max-false-non-keyboard-percent 100 --min-chord-recall-percent 0 --min-chord-precision-percent 0 --min-chord-checks 100000 $(MAPS_PIANO_NOTE_SHARD_OUTS)

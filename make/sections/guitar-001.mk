@@ -1,3 +1,7 @@
+.PHONY: measure-filobass-bpm-after-download
+measure-filobass-bpm-after-download: scripts/measure_filobass_after_download.sh
+	$(SHELL) scripts/measure_filobass_after_download.sh "$(MAKE)" "$(BUILD_DIR)"
+
 
 .PHONY: measure-candombe-bpm-after-download
 measure-candombe-bpm-after-download: scripts/measure_candombe_after_download.sh
@@ -135,5 +139,3 @@ DAGSTUHL_CHOIRSET_INSPECTION_OUTPUT ?= $(BUILD_DIR)/dagstuhl_choirset_inventory.
 DAGSTUHL_CHOIRSET_PATTERN_OUTPUT ?= $(BUILD_DIR)/dagstuhl_choirset_pattern_rows.tsv
 DAGSTUHL_CHOIRSET_OWNERSHIP_PATTERN_REPORT ?= $(BUILD_DIR)/dagstuhl_choirset_ownership_pattern_report.txt
 DAGSTUHL_CHOIRSET_CROSS_CORPUS_OWNERSHIP_OUTPUT ?= $(BUILD_DIR)/dagstuhl_choirset_cross_corpus_ownership.tsv
-DAGSTUHL_CHOIRSET_SHARED_OWNERSHIP_PATTERN_REPORT ?= $(BUILD_DIR)/dagstuhl_choirset_shared_ownership_pattern_report.txt
-DAGSTUHL_CHOIRSET_ARCHIVE_URL ?= https://zenodo.org/api/records/3897182/files/DagstuhlChoirSet.zip/content

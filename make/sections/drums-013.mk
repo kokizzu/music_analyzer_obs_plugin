@@ -1,80 +1,90 @@
 
-inspect-babyslakh-archive-existing: scripts/inspect_babyslakh_archive.py
-	$(PYTHON) scripts/inspect_babyslakh_archive.py "$(BABYSLAKH_ARCHIVE)"
+inspect-fsd50k-rim-metadata: download-fsd50k-rim-metadata scripts/inspect_fsd50k_rim_metadata.py | $(BUILD_DIR)
+	$(PYTHON) scripts/inspect_fsd50k_rim_metadata.py "$(FSD50K_RIM_GROUND_TRUTH_ARCHIVE)" "$(FSD50K_RIM_METADATA_ARCHIVE)" --output "$(FSD50K_RIM_METADATA_AUDIT)"
+	cat "$(FSD50K_RIM_METADATA_AUDIT)"
 
-extract-babyslakh: inspect-babyslakh-archive scripts/extract_babyslakh_archive.py
-	$(PYTHON) scripts/extract_babyslakh_archive.py "$(BABYSLAKH_ARCHIVE)" "$(BABYSLAKH_EXTRACTED_DIR)"
+test-download-fsd50k-rim-metadata-script: scripts/download_fsd50k_rim_metadata.sh
+	sh -n scripts/download_fsd50k_rim_metadata.sh
 
-extract-babyslakh-background: inspect-babyslakh-archive-existing scripts/start_babyslakh_background_extraction.sh scripts/extract_babyslakh_background_worker.sh scripts/extract_babyslakh_archive.py
-	$(SHELL) scripts/start_babyslakh_background_extraction.sh "$(BABYSLAKH_ARCHIVE)" "$(BABYSLAKH_EXTRACTED_DIR)" "$(PYTHON)" "$(CURDIR)/scripts/extract_babyslakh_archive.py" "$(CURDIR)/scripts/extract_babyslakh_background_worker.sh"
+test-inspect-fsd50k-rim-metadata: tests/test_inspect_fsd50k_rim_metadata.py scripts/inspect_fsd50k_rim_metadata.py
+	$(PYTHON) tests/test_inspect_fsd50k_rim_metadata.py
 
-inspect-babyslakh-extraction: scripts/inspect_babyslakh_extraction.py
-	$(PYTHON) scripts/inspect_babyslakh_extraction.py "$(BABYSLAKH_EXTRACTED_DIR)"
+.PHONY: download-commons-rimshot-candidate inspect-commons-rimshot-candidate test-commons-rimshot-candidate
+download-commons-rimshot-candidate: configure-instrument-sample-store scripts/download_commons_rimshot_candidate.sh
+	$(SHELL) scripts/download_commons_rimshot_candidate.sh "$(COMMONS_RIMSHOT_AUDIO)" "$(COMMONS_RIMSHOT_URL)" "$(COMMONS_RIMSHOT_SHA1)"
 
-inspect-babyslakh: extract-babyslakh tests/inspect_slakh_dataset.py
-	MUSIC_ANALYZER_SLAKH_ROOT="$(BABYSLAKH_EXTRACTED_DIR)" MUSIC_ANALYZER_SLAKH_REQUIRED_TRACKS="$(BABYSLAKH_REQUIRED_TRACKS)" $(PYTHON) tests/inspect_slakh_dataset.py
+inspect-commons-rimshot-candidate: download-commons-rimshot-candidate scripts/inspect_commons_rimshot_candidate.py | $(BUILD_DIR)
+	$(PYTHON) scripts/inspect_commons_rimshot_candidate.py "$(COMMONS_RIMSHOT_AUDIO)" --output "$(COMMONS_RIMSHOT_CANDIDATE_AUDIT)"
+	cat "$(COMMONS_RIMSHOT_CANDIDATE_AUDIT)"
 
-prepare-babyslakh-drums: inspect-babyslakh-archive-existing scripts/prepare_babyslakh_drums.py tests/inspect_slakh_dataset.py
-	$(PYTHON) scripts/prepare_babyslakh_drums.py --root "$(BABYSLAKH_EXTRACTED_DIR)" --output "$(BABYSLAKH_DRUMS_SAMPLE_DIR)" --min-recordings "$(BABYSLAKH_DRUMS_MIN_RECORDINGS)"
+test-commons-rimshot-candidate: scripts/download_commons_rimshot_candidate.sh scripts/inspect_commons_rimshot_candidate.py tests/test_inspect_commons_rimshot_candidate.py
+	sh -n scripts/download_commons_rimshot_candidate.sh
+	$(PYTHON) tests/test_inspect_commons_rimshot_candidate.py
 
-measure-babyslakh-drums: $(BUILD_DIR)/analyzer_egmd prepare-babyslakh-drums | $(BUILD_DIR)
-	env MUSIC_ANALYZER_EGMD_ROOT="$(BABYSLAKH_DRUMS_SAMPLE_DIR)" MUSIC_ANALYZER_EGMD_SOURCE_NAME="BabySlakh drums" MUSIC_ANALYZER_EGMD_REQUIRED_RECORDINGS="$(BABYSLAKH_DRUMS_MIN_RECORDINGS)" MUSIC_ANALYZER_EGMD_REQUIRED_WINDOWS=1 MUSIC_ANALYZER_EGMD_MIN_RECALL_PERCENT=0 MUSIC_ANALYZER_EGMD_MIN_PRECISION_PERCENT=0 MUSIC_ANALYZER_EGMD_MAX_FALSE_POSITIVE_WINDOWS_PERCENT=100 $(BUILD_DIR)/analyzer_egmd > "$(BABYSLAKH_DRUMS_LOG)" 2>&1
-	cat "$(BABYSLAKH_DRUMS_LOG)"
+.PHONY: resolve-pixabay-rimshot-candidate resolve-pixabay-rimshot-f-candidate resolve-pixabay-rim-shot-candidate test-resolve-pixabay-rimshot-candidate
+resolve-pixabay-rimshot-candidate: scripts/resolve_pixabay_rimshot_candidate.py | $(BUILD_DIR)
+	$(PYTHON) scripts/resolve_pixabay_rimshot_candidate.py --output "$(PIXABAY_RIMSHOT_CANDIDATE_AUDIT)"
+	cat "$(PIXABAY_RIMSHOT_CANDIDATE_AUDIT)"
 
-.PHONY: test-audit-babyslakh-drum-calibration audit-babyslakh-drum-calibration
-test-audit-babyslakh-drum-calibration: tests/test_audit_babyslakh_drum_calibration.py scripts/audit_babyslakh_drum_calibration.py
-	$(PYTHON) tests/test_audit_babyslakh_drum_calibration.py
+resolve-pixabay-rimshot-f-candidate: scripts/resolve_pixabay_rimshot_candidate.py | $(BUILD_DIR)
+	$(PYTHON) scripts/resolve_pixabay_rimshot_candidate.py --page "https://pixabay.com/sound-effects/rimshot-f-56918/" --require "RimShot-f" --require "gnuoctathorpe" --require "Free for use" --candidate-name "pixabay_rimshot_f_candidate" --duration-seconds "unverified" --origin-license "unverified"
 
-audit-babyslakh-drum-calibration: measure-babyslakh-drums scripts/audit_babyslakh_drum_calibration.py | $(BUILD_DIR)
-	$(PYTHON) scripts/audit_babyslakh_drum_calibration.py --mdb "$(MDB_DRUMS_WINDOW_LOG).summary" --star "$(STAR_DRUMS_MISS_LOG).windows.summary" --babyslakh "$(BABYSLAKH_DRUMS_LOG)" --output "$(BABYSLAKH_DRUM_CALIBRATION_AUDIT)"
+resolve-pixabay-rim-shot-candidate: scripts/resolve_pixabay_rimshot_candidate.py | $(BUILD_DIR)
+	$(PYTHON) scripts/resolve_pixabay_rimshot_candidate.py --output "$(PIXABAY_RIM_SHOT_CANDIDATE_AUDIT)" --page "https://pixabay.com/sound-effects/musical-rim-shot-90328/" --require "Rim Shot" --require "theundecided" --require "Free for use" --candidate-name "pixabay_rim_shot_candidate" --duration-seconds "4" --origin-license "Pixabay-Content-License"
+	cat "$(PIXABAY_RIM_SHOT_CANDIDATE_AUDIT)"
 
-test-mdb-drums-samples: test-mdb-drums-samples-parallel
+.PHONY: discover-pixabay-rimshot-f-checksum
+discover-pixabay-rimshot-f-checksum: configure-instrument-sample-store scripts/discover_pixabay_rimshot_checksum.sh
+	$(SHELL) scripts/discover_pixabay_rimshot_checksum.sh "$(PIXABAY_RIMSHOT_F_MP3)" "$(PIXABAY_RIMSHOT_F_URL)"
 
-test-mdb-drums-samples-serial: $(BUILD_DIR)/analyzer_egmd prepare-mdb-drums-samples scripts/run_with_duration.sh
-	$(RUN_WITH_DURATION) analyzer_mdb_drums_samples env MUSIC_ANALYZER_EGMD_ROOT="$(MDB_DRUMS_SAMPLE_DIR)" MUSIC_ANALYZER_EGMD_REQUIRED=1 MUSIC_ANALYZER_EGMD_REQUIRED_RECORDINGS="$(MDB_DRUMS_MIN_RECORDINGS)" MUSIC_ANALYZER_EGMD_REQUIRED_WINDOWS="$(MDB_DRUMS_REQUIRED_WINDOWS)" MUSIC_ANALYZER_EGMD_MIN_RECALL_PERCENT="$(MDB_DRUMS_MIN_RECALL_PERCENT)" MUSIC_ANALYZER_EGMD_MIN_WINDOW_RECALL_PERCENT="$(MDB_DRUMS_MIN_WINDOW_RECALL_PERCENT)" MUSIC_ANALYZER_EGMD_MIN_PRECISION_PERCENT="$(MDB_DRUMS_MIN_PRECISION_PERCENT)" MUSIC_ANALYZER_EGMD_MAX_FALSE_POSITIVE_WINDOWS_PERCENT="$(MDB_DRUMS_MAX_FALSE_POSITIVE_WINDOWS_PERCENT)" $(BUILD_DIR)/analyzer_egmd
+.PHONY: discover-pixabay-rim-shot-checksum
+discover-pixabay-rim-shot-checksum: configure-instrument-sample-store scripts/discover_pixabay_rimshot_checksum.sh
+	$(SHELL) scripts/discover_pixabay_rimshot_checksum.sh "$(PIXABAY_RIM_SHOT_MP3)" "$(PIXABAY_RIM_SHOT_URL)"
 
-test-mdb-drums-samples-parallel: $(BUILD_DIR)/analyzer_egmd prepare-mdb-drums-samples scripts/check_egmd_shards.py scripts/run_with_lock.sh scripts/run_with_duration.sh
-	+$(RUN_WITH_DURATION) analyzer_mdb_drums_samples_parallel $(SHELL) scripts/run_with_lock.sh "$(MDB_DRUMS_LOCK_DIR)" -- "$(MAKE)" test-mdb-drums-samples-parallel-unlocked
+test-resolve-pixabay-rimshot-candidate: scripts/resolve_pixabay_rimshot_candidate.py tests/test_resolve_pixabay_rimshot_candidate.py
+	$(PYTHON) tests/test_resolve_pixabay_rimshot_candidate.py
 
-test-mdb-drums-samples-parallel-unlocked: $(BUILD_DIR)/analyzer_egmd prepare-mdb-drums-samples scripts/check_egmd_shards.py scripts/run_with_duration.sh
-	+$(MAKE) $(MDB_DRUMS_TEST_MAKE_JOBS) $(MDB_DRUMS_SHARD_TARGETS)
-	$(RUN_WITH_DURATION) check_mdb_drums_shards $(PYTHON) scripts/check_egmd_shards.py --min-recordings "$(MDB_DRUMS_MIN_RECORDINGS)" --min-windows "$(MDB_DRUMS_REQUIRED_WINDOWS)" --min-recall-percent "$(MDB_DRUMS_MIN_RECALL_PERCENT)" --min-precision-percent "$(MDB_DRUMS_MIN_PRECISION_PERCENT)" --max-false-positive-windows-percent "$(MDB_DRUMS_MAX_FALSE_POSITIVE_WINDOWS_PERCENT)" $(MDB_DRUMS_SHARD_OUTS)
+.PHONY: download-pixabay-rimshot-candidate measure-pixabay-rimshot-candidate
+download-pixabay-rimshot-candidate: configure-instrument-sample-store scripts/download_pixabay_rimshot_candidate.sh
+	$(SHELL) scripts/download_pixabay_rimshot_candidate.sh "$(PIXABAY_RIMSHOT_MP3)" "$(PIXABAY_RIMSHOT_WAV)" "$(PIXABAY_RIMSHOT_URL)" "$(PIXABAY_RIMSHOT_SHA256)" "Pixabay/Sajmund-Freesound-Rimshot-sweet"
 
-test-mdb-drums-samples-shard-%: FORCE $(BUILD_DIR)/analyzer_egmd prepare-mdb-drums-samples scripts/run_with_duration.sh
-	@shard="$*"; $(RUN_WITH_DURATION) analyzer_mdb_drums_samples_shard_$* env MUSIC_ANALYZER_EGMD_ROOT="$(MDB_DRUMS_SAMPLE_DIR)" MUSIC_ANALYZER_EGMD_REQUIRED=1 MUSIC_ANALYZER_EGMD_REQUIRED_RECORDINGS=1 MUSIC_ANALYZER_EGMD_REQUIRED_WINDOWS=1 MUSIC_ANALYZER_EGMD_MAX_WINDOWS_PER_RECORDING=4 MUSIC_ANALYZER_EGMD_MIN_RECALL_PERCENT=0 MUSIC_ANALYZER_EGMD_MIN_WINDOW_RECALL_PERCENT="$(MDB_DRUMS_MIN_WINDOW_RECALL_PERCENT)" MUSIC_ANALYZER_EGMD_MIN_PRECISION_PERCENT=0 MUSIC_ANALYZER_EGMD_MAX_FALSE_POSITIVE_WINDOWS_PERCENT=100 MUSIC_ANALYZER_EGMD_SHARD_COUNT="$(MDB_DRUMS_SHARDS)" MUSIC_ANALYZER_EGMD_SHARD_INDEX="$$shard" $(BUILD_DIR)/analyzer_egmd > "$(BUILD_DIR)/mdb_drums_samples_shard_$*.out" 2> "$(BUILD_DIR)/mdb_drums_samples_shard_$*.err"
+measure-pixabay-rimshot-candidate: $(BUILD_DIR)/analyzer_drum_samples download-pixabay-rimshot-candidate scripts/inspect_pixabay_rimshot_measurement.py scripts/run_with_duration.sh | $(BUILD_DIR)
+	$(RUN_WITH_DURATION) pixabay_rimshot_candidate env MUSIC_ANALYZER_DRUM_SAMPLE_VERBOSE_ALL=1 MUSIC_ANALYZER_DRUM_SAMPLE_REQUIRED_CATEGORIES=rim MUSIC_ANALYZER_DRUM_SAMPLE_MIN_SAMPLES_PER_CATEGORY=1 MUSIC_ANALYZER_DRUM_SAMPLE_FILTER_CATEGORY=rim MUSIC_ANALYZER_DRUM_SAMPLE_MIN_RECALL_PERCENT=0 MUSIC_ANALYZER_DRUM_SAMPLE_MIN_PRECISION_PERCENT=0 MUSIC_ANALYZER_DRUM_SAMPLE_MIN_PRIMARY_RECALL_PERCENT=0 MUSIC_ANALYZER_DRUM_SAMPLE_MAX_KICK_FALSE_PERCENT=100 MUSIC_ANALYZER_DRUM_SAMPLE_MAX_TOM_FALSE_PERCENT=100 MUSIC_ANALYZER_DRUM_SAMPLE_MAX_RIM_FALSE_PERCENT=100 MUSIC_ANALYZER_DRUM_SAMPLES_DIR="$(PIXABAY_RIMSHOT_SOURCE_DIR)" $(BUILD_DIR)/analyzer_drum_samples > "$(PIXABAY_RIMSHOT_MEASUREMENT)" 2>&1
+	$(PYTHON) scripts/inspect_pixabay_rimshot_measurement.py "$(PIXABAY_RIMSHOT_MEASUREMENT)" --output "$(PIXABAY_RIMSHOT_MEASUREMENT_AUDIT)"
+	cat "$(PIXABAY_RIMSHOT_MEASUREMENT)"
+	cat "$(PIXABAY_RIMSHOT_MEASUREMENT_AUDIT)"
 
-analyze-mdb-drums-misses: $(BUILD_DIR)/analyzer_egmd prepare-mdb-drums-samples scripts/analyze_egmd_misses.py
-	env MUSIC_ANALYZER_EGMD_ROOT="$(MDB_DRUMS_SAMPLE_DIR)" MUSIC_ANALYZER_EGMD_REQUIRED=1 MUSIC_ANALYZER_EGMD_REQUIRED_RECORDINGS="$(MDB_DRUMS_MIN_RECORDINGS)" MUSIC_ANALYZER_EGMD_REQUIRED_WINDOWS="$(MDB_DRUMS_REQUIRED_WINDOWS)" MUSIC_ANALYZER_EGMD_MIN_RECALL_PERCENT=0 MUSIC_ANALYZER_EGMD_MIN_WINDOW_RECALL_PERCENT=0 MUSIC_ANALYZER_EGMD_MIN_PRECISION_PERCENT=0 MUSIC_ANALYZER_EGMD_MAX_FALSE_POSITIVE_WINDOWS_PERCENT=100 MUSIC_ANALYZER_EGMD_VERBOSE_MISSES=1 MUSIC_ANALYZER_EGMD_VERBOSE_MISS_LIMIT=240 MUSIC_ANALYZER_EGMD_VERBOSE_FALSE_POSITIVES=1 MUSIC_ANALYZER_EGMD_VERBOSE_FALSE_POSITIVE_LIMIT=240 $(BUILD_DIR)/analyzer_egmd > "$(MDB_DRUMS_MISS_LOG).summary" 2> "$(MDB_DRUMS_MISS_LOG)"
-	$(PYTHON) scripts/analyze_egmd_misses.py "$(MDB_DRUMS_MISS_LOG)"
+.PHONY: test-inspect-pixabay-rimshot-measurement
+test-inspect-pixabay-rimshot-measurement: scripts/inspect_pixabay_rimshot_measurement.py tests/test_inspect_pixabay_rimshot_measurement.py
+	$(PYTHON) tests/test_inspect_pixabay_rimshot_measurement.py
 
-.PHONY: analyze-mdb-drum-windows inspect-mdb-rim-coverage test-inspect-mdb-rim-coverage
-analyze-mdb-drum-windows: $(BUILD_DIR)/analyzer_egmd prepare-mdb-drums-samples
-	env MUSIC_ANALYZER_EGMD_ROOT="$(MDB_DRUMS_SAMPLE_DIR)" MUSIC_ANALYZER_EGMD_REQUIRED=1 MUSIC_ANALYZER_EGMD_REQUIRED_RECORDINGS="$(MDB_DRUMS_MIN_RECORDINGS)" MUSIC_ANALYZER_EGMD_REQUIRED_WINDOWS="$(MDB_DRUMS_REQUIRED_WINDOWS)" MUSIC_ANALYZER_EGMD_MIN_RECALL_PERCENT=0 MUSIC_ANALYZER_EGMD_MIN_WINDOW_RECALL_PERCENT=0 MUSIC_ANALYZER_EGMD_MIN_PRECISION_PERCENT=0 MUSIC_ANALYZER_EGMD_MAX_FALSE_POSITIVE_WINDOWS_PERCENT=100 MUSIC_ANALYZER_EGMD_VERBOSE_WINDOWS=1 MUSIC_ANALYZER_EGMD_VERBOSE_WINDOW_LIMIT=4000 $(BUILD_DIR)/analyzer_egmd > "$(MDB_DRUMS_WINDOW_LOG).summary" 2> "$(MDB_DRUMS_WINDOW_LOG)"
-	@printf '%s\n' "MDB drum all-window log: $(MDB_DRUMS_WINDOW_LOG)"
+.PHONY: download-pixabay-rimshot-f-candidate measure-pixabay-rimshot-f-candidate
+download-pixabay-rimshot-f-candidate: configure-instrument-sample-store scripts/download_pixabay_rimshot_candidate.sh
+	$(SHELL) scripts/download_pixabay_rimshot_candidate.sh "$(PIXABAY_RIMSHOT_F_MP3)" "$(PIXABAY_RIMSHOT_F_WAV)" "$(PIXABAY_RIMSHOT_F_URL)" "$(PIXABAY_RIMSHOT_F_SHA256)" "Pixabay/gnuoctathorpe-Freesound-RimShot-f"
 
-inspect-mdb-rim-coverage: analyze-mdb-drum-windows scripts/inspect_mdb_rim_coverage.py | $(BUILD_DIR)
-	$(PYTHON) scripts/inspect_mdb_rim_coverage.py "$(MDB_DRUMS_WINDOW_LOG)" --output "$(MDB_RIM_COVERAGE_AUDIT)"
-	cat "$(MDB_RIM_COVERAGE_AUDIT)"
+measure-pixabay-rimshot-f-candidate: $(BUILD_DIR)/analyzer_drum_samples download-pixabay-rimshot-f-candidate scripts/inspect_pixabay_rimshot_measurement.py scripts/run_with_duration.sh | $(BUILD_DIR)
+	$(RUN_WITH_DURATION) pixabay_rimshot_f_candidate env MUSIC_ANALYZER_DRUM_SAMPLE_VERBOSE_ALL=1 MUSIC_ANALYZER_DRUM_SAMPLE_REQUIRED_CATEGORIES=rim MUSIC_ANALYZER_DRUM_SAMPLE_MIN_SAMPLES_PER_CATEGORY=1 MUSIC_ANALYZER_DRUM_SAMPLE_FILTER_CATEGORY=rim MUSIC_ANALYZER_DRUM_SAMPLE_MIN_RECALL_PERCENT=0 MUSIC_ANALYZER_DRUM_SAMPLE_MIN_PRECISION_PERCENT=0 MUSIC_ANALYZER_DRUM_SAMPLE_MIN_PRIMARY_RECALL_PERCENT=0 MUSIC_ANALYZER_DRUM_SAMPLE_MAX_KICK_FALSE_PERCENT=100 MUSIC_ANALYZER_DRUM_SAMPLE_MAX_TOM_FALSE_PERCENT=100 MUSIC_ANALYZER_DRUM_SAMPLE_MAX_RIM_FALSE_PERCENT=100 MUSIC_ANALYZER_DRUM_SAMPLES_DIR="$(PIXABAY_RIMSHOT_F_SOURCE_DIR)" $(BUILD_DIR)/analyzer_drum_samples > "$(PIXABAY_RIMSHOT_F_MEASUREMENT)" 2>&1
+	$(PYTHON) scripts/inspect_pixabay_rimshot_measurement.py "$(PIXABAY_RIMSHOT_F_MEASUREMENT)" --output "$(PIXABAY_RIMSHOT_F_MEASUREMENT_AUDIT)"
+	cat "$(PIXABAY_RIMSHOT_F_MEASUREMENT)"
+	cat "$(PIXABAY_RIMSHOT_F_MEASUREMENT_AUDIT)"
 
-test-inspect-mdb-rim-coverage: tests/test_inspect_mdb_rim_coverage.py scripts/inspect_mdb_rim_coverage.py scripts/evaluate_egmd_drum_recovery.py
-	$(PYTHON) tests/test_inspect_mdb_rim_coverage.py
 
-.PHONY: evaluate-mdb-drum-windows
-evaluate-mdb-drum-windows: analyze-mdb-drum-windows scripts/evaluate_egmd_drum_recovery.py
-	$(PYTHON) scripts/evaluate_egmd_drum_recovery.py "$(MDB_DRUMS_WINDOW_LOG)" $(DRUM_RECOVERY_ARGS)
+.PHONY: download-pixabay-rim-shot-candidate measure-pixabay-rim-shot-candidate
+download-pixabay-rim-shot-candidate: configure-instrument-sample-store scripts/download_pixabay_rimshot_candidate.sh
+	$(SHELL) scripts/download_pixabay_rimshot_candidate.sh "$(PIXABAY_RIM_SHOT_MP3)" "$(PIXABAY_RIM_SHOT_WAV)" "$(PIXABAY_RIM_SHOT_URL)" "$(PIXABAY_RIM_SHOT_SHA256)" "Pixabay/theundecided-Freesound-Rim-Shot"
 
-analyze-mdb-drum-attributes: analyze-mdb-drums-misses scripts/summarize_egmd_drum_attributes.py
-	$(PYTHON) scripts/summarize_egmd_drum_attributes.py "$(MDB_DRUMS_MISS_LOG)" $(DRUM_ATTRIBUTE_ARGS)
+measure-pixabay-rim-shot-candidate: $(BUILD_DIR)/analyzer_drum_samples download-pixabay-rim-shot-candidate scripts/inspect_pixabay_rimshot_measurement.py scripts/run_with_duration.sh | $(BUILD_DIR)
+	$(RUN_WITH_DURATION) pixabay_rim_shot_candidate env MUSIC_ANALYZER_DRUM_SAMPLE_VERBOSE_ALL=1 MUSIC_ANALYZER_DRUM_SAMPLE_REQUIRED_CATEGORIES=rim MUSIC_ANALYZER_DRUM_SAMPLE_MIN_SAMPLES_PER_CATEGORY=1 MUSIC_ANALYZER_DRUM_SAMPLE_FILTER_CATEGORY=rim MUSIC_ANALYZER_DRUM_SAMPLE_MIN_RECALL_PERCENT=0 MUSIC_ANALYZER_DRUM_SAMPLE_MIN_PRECISION_PERCENT=0 MUSIC_ANALYZER_DRUM_SAMPLE_MIN_PRIMARY_RECALL_PERCENT=0 MUSIC_ANALYZER_DRUM_SAMPLE_MAX_KICK_FALSE_PERCENT=100 MUSIC_ANALYZER_DRUM_SAMPLE_MAX_TOM_FALSE_PERCENT=100 MUSIC_ANALYZER_DRUM_SAMPLE_MAX_RIM_FALSE_PERCENT=100 MUSIC_ANALYZER_DRUM_SAMPLES_DIR="$(PIXABAY_RIM_SHOT_SOURCE_DIR)" $(BUILD_DIR)/analyzer_drum_samples > "$(PIXABAY_RIM_SHOT_MEASUREMENT)" 2>&1
+	$(PYTHON) scripts/inspect_pixabay_rimshot_measurement.py "$(PIXABAY_RIM_SHOT_MEASUREMENT)" --output "$(PIXABAY_RIM_SHOT_MEASUREMENT_AUDIT)"
+	cat "$(PIXABAY_RIM_SHOT_MEASUREMENT)"
+	cat "$(PIXABAY_RIM_SHOT_MEASUREMENT_AUDIT)"
 
-download-star-drums-samples: $(STAR_DRUMS_ARCHIVE)
+download-29k-drums: scripts/download_29k_samples_drums.sh
+	$(SHELL) scripts/download_29k_samples_drums.sh "$(SAMPLES29K_DRUMS_ARCHIVE)" "$(SAMPLES29K_DRUMS_ARCHIVE_URL)" "$(SAMPLES29K_DRUMS_ARCHIVE_MD5)" "$(PYTHON)"
 
-$(STAR_DRUMS_ARCHIVE): FORCE | $(BUILD_DIR)
-	mkdir -p "$(STAR_DRUMS_SOURCE_DIR)"
-	@if [ -s "$(STAR_DRUMS_ARCHIVE)" ] && ! $(PYTHON) -m zipfile -t "$(STAR_DRUMS_ARCHIVE)" >/dev/null 2>&1; then mv -f "$(STAR_DRUMS_ARCHIVE)" "$(STAR_DRUMS_ARCHIVE).corrupt"; fi
-	@if [ ! -s "$(STAR_DRUMS_ARCHIVE)" ]; then curl -fL -C - -o "$(STAR_DRUMS_ARCHIVE)" "$(STAR_DRUMS_URL)"; fi
-	$(PYTHON) -m zipfile -t "$(STAR_DRUMS_ARCHIVE)" >/dev/null
+inspect-29k-drums-download: scripts/inspect_29k_samples_drums_download.py
+	$(PYTHON) scripts/inspect_29k_samples_drums_download.py "$(SAMPLES29K_DRUMS_ARCHIVE)" "$(SAMPLES29K_DRUMS_JOB_LOG)"
 
-prepare-star-drums-samples: scripts/prepare_star_drums_samples.py download-star-drums-samples | $(BUILD_DIR)
-	STAR_DRUMS_ARCHIVE="$(STAR_DRUMS_ARCHIVE)" STAR_DRUMS_SAMPLE_DIR="$(STAR_DRUMS_SAMPLE_DIR)" STAR_DRUMS_AUDIO_FLAVOR="$(STAR_DRUMS_AUDIO_FLAVOR)" STAR_DRUMS_RECORDING_LIMIT="$(STAR_DRUMS_RECORDING_LIMIT)" STAR_DRUMS_MIN_RECORDINGS="$(STAR_DRUMS_MIN_RECORDINGS)" FFMPEG="$(FFMPEG)" $(PYTHON) scripts/prepare_star_drums_samples.py --archive "$(STAR_DRUMS_ARCHIVE)" --output "$(STAR_DRUMS_SAMPLE_DIR)" --audio-flavor "$(STAR_DRUMS_AUDIO_FLAVOR)" --limit "$(STAR_DRUMS_RECORDING_LIMIT)" --min-recordings "$(STAR_DRUMS_MIN_RECORDINGS)" --ffmpeg "$(FFMPEG)"
-
-test-star-drums-samples: test-star-drums-samples-parallel
+inspect-29k-drums-archive: download-29k-drums scripts/inspect_29k_samples_drums.py | $(BUILD_DIR)
+	$(PYTHON) scripts/inspect_29k_samples_drums.py "$(SAMPLES29K_DRUMS_ARCHIVE)" > "$(SAMPLES29K_DRUMS_INSPECTION)"
+	cat "$(SAMPLES29K_DRUMS_INSPECTION)"

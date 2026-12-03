@@ -1,204 +1,112 @@
 
-.PHONY: inspect-idmt-bass-recording-017
-inspect-idmt-bass-recording-017:
-	@python3 scripts/inspect_idmt_bass_recording_017.py
 
-.PHONY: stage-idmt-bass-single-track-fixture show-staged-idmt-bass-single-track-fixture commit-and-push-idmt-bass-single-track-fixture
-stage-idmt-bass-single-track-fixture:
-	@python3 scripts/stage_idmt_bass_single_track_fixture.py
+test-downloaded-real-musicnet-20: $(BUILD_DIR)/analyzer_musicnet prepare-real-musicnet scripts/run_musicnet_gate.sh
+	$(SHELL) scripts/run_musicnet_gate.sh "$(BUILD_DIR)/analyzer_musicnet" "$(MUSICNET_EXTRACT_DIR)" "$(MUSICNET_20_MEASUREMENT_OUTPUT)" 20 80 "$(MUSICNET_20_ATTRIBUTE_OUTPUT)"
 
-show-staged-idmt-bass-single-track-fixture:
-	@python3 scripts/show_staged_idmt_bass_single_track_fixture.py
+test-downloaded-real-musicnet-full: $(BUILD_DIR)/analyzer_musicnet prepare-real-musicnet scripts/run_musicnet_gate.sh
+	$(SHELL) scripts/run_musicnet_gate.sh "$(BUILD_DIR)/analyzer_musicnet" "$(MUSICNET_EXTRACT_DIR)" "$(MUSICNET_FULL_MEASUREMENT_OUTPUT)" "" "" "$(MUSICNET_FULL_ATTRIBUTE_OUTPUT)"
 
-commit-and-push-idmt-bass-single-track-fixture:
-	@python3 scripts/commit_and_push_idmt_bass_single_track_fixture.py
+test-real-medleydb-20: $(BUILD_DIR)/analyzer_musicnet tests/prepare_medleydb_musicnet_fixture.py tests/inspect_medleydb_dataset.py | $(BUILD_DIR)
+	rm -rf $(MEDLEYDB_MUSICNET_FIXTURE_DIR)
+	$(PYTHON) tests/prepare_medleydb_musicnet_fixture.py $(MEDLEYDB_MUSICNET_FIXTURE_DIR)
+	MUSIC_ANALYZER_MUSICNET_ROOT=$(MEDLEYDB_MUSICNET_FIXTURE_DIR) MUSIC_ANALYZER_MUSICNET_REQUIRED=1 MUSIC_ANALYZER_MUSICNET_MIN_ACTIVE_NOTES_PER_WINDOW=1 MUSIC_ANALYZER_MUSICNET_MIN_ACTIVE_INSTRUMENTS_PER_WINDOW=1 MUSIC_ANALYZER_MUSICNET_MIN_PITCH_CLASSES_PER_WINDOW=1 $(BUILD_DIR)/analyzer_musicnet
 
-.PHONY: inspect-bass-note-path
-inspect-bass-note-path:
-	@python3 scripts/inspect_bass_note_path.py
-.PHONY: status-real-note-sample-test
-status-real-note-sample-test:
-	@python3 scripts/status_real_note_sample_test.py
+test-real-slakh-20: $(BUILD_DIR)/analyzer_musicnet tests/prepare_slakh_musicnet_fixture.py tests/inspect_slakh_dataset.py | $(BUILD_DIR)
+	rm -rf $(SLAKH_MUSICNET_FIXTURE_DIR)
+	$(PYTHON) tests/prepare_slakh_musicnet_fixture.py $(SLAKH_MUSICNET_FIXTURE_DIR)
+	MUSIC_ANALYZER_MUSICNET_ROOT=$(SLAKH_MUSICNET_FIXTURE_DIR) MUSIC_ANALYZER_MUSICNET_REQUIRED=1 $(BUILD_DIR)/analyzer_musicnet
 
-.PHONY: inspect-real-note-sample-test
-inspect-real-note-sample-test:
-	@python3 scripts/inspect_real_note_sample_test.py
+test-real-slakh-full: $(BUILD_DIR)/analyzer_musicnet tests/prepare_slakh_musicnet_fixture.py tests/inspect_slakh_dataset.py | $(BUILD_DIR)
+	rm -rf $(SLAKH_MUSICNET_FIXTURE_DIR)
+	MUSIC_ANALYZER_SLAKH_REQUIRED_TRACKS=225 MUSIC_ANALYZER_SLAKH_PREPARE_TRACKS=225 $(PYTHON) tests/prepare_slakh_musicnet_fixture.py $(SLAKH_MUSICNET_FIXTURE_DIR)
+	MUSIC_ANALYZER_MUSICNET_ROOT=$(SLAKH_MUSICNET_FIXTURE_DIR) MUSIC_ANALYZER_MUSICNET_REQUIRED=1 MUSIC_ANALYZER_MUSICNET_REQUIRED_RECORDINGS=225 MUSIC_ANALYZER_MUSICNET_REQUIRED_WINDOWS=900 $(BUILD_DIR)/analyzer_musicnet
 
-.PHONY: summarize-real-note-sample-shards
-summarize-real-note-sample-shards:
-	@python3 scripts/summarize_real_note_sample_shards.py
+test-real-choralsynth-20: $(BUILD_DIR)/analyzer_musicnet tests/prepare_choralsynth_musicnet_fixture.py tests/inspect_choralsynth_dataset.py | $(BUILD_DIR)
+	rm -rf $(CHORALSYNTH_MUSICNET_FIXTURE_DIR)
+	$(PYTHON) tests/prepare_choralsynth_musicnet_fixture.py $(CHORALSYNTH_MUSICNET_FIXTURE_DIR)
+	MUSIC_ANALYZER_MUSICNET_ROOT=$(CHORALSYNTH_MUSICNET_FIXTURE_DIR) MUSIC_ANALYZER_MUSICNET_REQUIRED=1 $(BUILD_DIR)/analyzer_musicnet
 
-.PHONY: inspect-real-note-shard-output
-inspect-real-note-shard-output:
-	@python3 scripts/inspect_real_note_shard_output.py
+test-real-cocochorales-20: $(BUILD_DIR)/analyzer_musicnet tests/prepare_cocochorales_musicnet_fixture.py tests/inspect_cocochorales_dataset.py | $(BUILD_DIR)
+	rm -rf $(COCOCHORALES_MUSICNET_FIXTURE_DIR)
+	$(PYTHON) tests/prepare_cocochorales_musicnet_fixture.py $(COCOCHORALES_MUSICNET_FIXTURE_DIR)
+	MUSIC_ANALYZER_MUSICNET_ROOT=$(COCOCHORALES_MUSICNET_FIXTURE_DIR) MUSIC_ANALYZER_MUSICNET_REQUIRED=1 $(BUILD_DIR)/analyzer_musicnet
 
-.PHONY: inspect-bass-natural-harmonic-path
-inspect-bass-natural-harmonic-path:
-	@python3 scripts/inspect_bass_natural_harmonic_path.py
+test-real-synthsod-20: $(BUILD_DIR)/analyzer_musicnet tests/prepare_synthsod_musicnet_fixture.py tests/inspect_synthsod_dataset.py | $(BUILD_DIR)
+	rm -rf $(SYNTHSOD_MUSICNET_FIXTURE_DIR)
+	$(PYTHON) tests/prepare_synthsod_musicnet_fixture.py $(SYNTHSOD_MUSICNET_FIXTURE_DIR)
+	MUSIC_ANALYZER_MUSICNET_ROOT=$(SYNTHSOD_MUSICNET_FIXTURE_DIR) MUSIC_ANALYZER_MUSICNET_REQUIRED=1 $(BUILD_DIR)/analyzer_musicnet
 
-.PHONY: inspect-idmt-bass-debug-target
-inspect-idmt-bass-debug-target:
-	@python3 scripts/inspect_idmt_bass_debug_target.py
+test-real-synthsod-full: $(BUILD_DIR)/analyzer_musicnet tests/prepare_synthsod_musicnet_fixture.py tests/inspect_synthsod_dataset.py | $(BUILD_DIR)
+	rm -rf $(SYNTHSOD_MUSICNET_FIXTURE_DIR)
+	MUSIC_ANALYZER_SYNTHSOD_PREPARE_PIECES=1000000 $(PYTHON) tests/prepare_synthsod_musicnet_fixture.py $(SYNTHSOD_MUSICNET_FIXTURE_DIR)
+	MUSIC_ANALYZER_MUSICNET_ROOT=$(SYNTHSOD_MUSICNET_FIXTURE_DIR) MUSIC_ANALYZER_MUSICNET_REQUIRED=1 $(BUILD_DIR)/analyzer_musicnet
 
-.PHONY: status-idmt-bass-debug
-status-idmt-bass-debug:
-	@python3 scripts/status_idmt_bass_debug.py
+test-real-polyvocal-20: $(BUILD_DIR)/analyzer_musicnet tests/prepare_polyvocal_musicnet_fixture.py tests/inspect_polyvocal_dataset.py | $(BUILD_DIR)
+	rm -rf $(POLYVOCAL_MUSICNET_FIXTURE_DIR)
+	$(PYTHON) tests/prepare_polyvocal_musicnet_fixture.py $(POLYVOCAL_MUSICNET_FIXTURE_DIR)
+	MUSIC_ANALYZER_MUSICNET_ROOT=$(POLYVOCAL_MUSICNET_FIXTURE_DIR) MUSIC_ANALYZER_MUSICNET_REQUIRED=1 $(BUILD_DIR)/analyzer_musicnet
 
-.PHONY: plan-clean-idmt-bass-single-track-fixture-tmp clean-idmt-bass-single-track-fixture-tmp
-plan-clean-idmt-bass-single-track-fixture-tmp:
-	@python3 scripts/clean_idmt_bass_single_track_fixture_tmp.py plan
+test-real-prepared-multitrack-20: $(BUILD_DIR)/analyzer_musicnet tests/prepare_prepared_multitrack_musicnet_fixture.py tests/inspect_prepared_multitrack_dataset.py | $(BUILD_DIR)
+	rm -rf $(PREPARED_MULTITRACK_MUSICNET_FIXTURE_DIR)
+	$(PYTHON) tests/prepare_prepared_multitrack_musicnet_fixture.py $(PREPARED_MULTITRACK_MUSICNET_FIXTURE_DIR)
+	MUSIC_ANALYZER_MUSICNET_ROOT=$(PREPARED_MULTITRACK_MUSICNET_FIXTURE_DIR) MUSIC_ANALYZER_MUSICNET_REQUIRED=1 $(BUILD_DIR)/analyzer_musicnet
 
-clean-idmt-bass-single-track-fixture-tmp:
-	@python3 scripts/clean_idmt_bass_single_track_fixture_tmp.py apply
+test-real-prepared-multitrack-full: $(BUILD_DIR)/analyzer_musicnet tests/prepare_prepared_multitrack_musicnet_fixture.py tests/inspect_prepared_multitrack_dataset.py | $(BUILD_DIR)
+	rm -rf $(PREPARED_MULTITRACK_MUSICNET_FIXTURE_DIR)
+	MUSIC_ANALYZER_PREPARED_MULTITRACK_PREPARE_PIECES=1000000 $(PYTHON) tests/prepare_prepared_multitrack_musicnet_fixture.py $(PREPARED_MULTITRACK_MUSICNET_FIXTURE_DIR)
+	MUSIC_ANALYZER_MUSICNET_ROOT=$(PREPARED_MULTITRACK_MUSICNET_FIXTURE_DIR) MUSIC_ANALYZER_MUSICNET_REQUIRED=1 $(BUILD_DIR)/analyzer_musicnet
 
-.PHONY: inspect-fret-zealot-settle-change
-inspect-fret-zealot-settle-change:
-	@python3 scripts/inspect_fret_zealot_settle_change.py
+test-real-multtipop-20: $(BUILD_DIR)/analyzer_multtipop
+	MUSIC_ANALYZER_MULTTIPOP_REQUIRED=1 $(BUILD_DIR)/analyzer_multtipop
 
-.PHONY: inspect-fret-zealot-auto-scheduler
-inspect-fret-zealot-auto-scheduler:
-	@python3 scripts/inspect_fret_zealot_auto_scheduler.py
+test-real-multtipop-full: $(BUILD_DIR)/analyzer_multtipop
+	MUSIC_ANALYZER_MULTTIPOP_REQUIRED=1 MUSIC_ANALYZER_MULTTIPOP_REQUIRED_SEGMENTS=572 MUSIC_ANALYZER_MULTTIPOP_REQUIRED_WINDOWS=2288 $(BUILD_DIR)/analyzer_multtipop
 
-.PHONY: test-fret-zealot-initial-auto-scale
-test-fret-zealot-initial-auto-scale: tests/test_fret_zealot_initial_auto_scale.py
-	@python3 tests/test_fret_zealot_initial_auto_scale.py
+test-real-guitarset-20: $(BUILD_DIR)/analyzer_guitarset tests/prepare_guitarset_manifest.py | $(BUILD_DIR)
+	MUSIC_ANALYZER_GUITARSET_ROOT="$(GUITARSET_ROOT)" $(PYTHON) tests/prepare_guitarset_manifest.py $(GUITARSET_MANIFEST)
+	MUSIC_ANALYZER_GUITARSET_MANIFEST=$(GUITARSET_MANIFEST) MUSIC_ANALYZER_GUITARSET_REQUIRED=1 $(BUILD_DIR)/analyzer_guitarset
 
-.PHONY: evaluate-guitarset-extension-promotion
-evaluate-guitarset-extension-promotion: scripts/evaluate_guitarset_extension_promotion.py
-	@python3 scripts/evaluate_guitarset_extension_promotion.py
+test-real-guitarset-full: $(BUILD_DIR)/analyzer_guitarset tests/prepare_guitarset_manifest.py | $(BUILD_DIR)
+	MUSIC_ANALYZER_GUITARSET_ROOT="$(GUITARSET_ROOT)" $(PYTHON) tests/prepare_guitarset_manifest.py $(GUITARSET_MANIFEST)
+	MUSIC_ANALYZER_GUITARSET_MANIFEST=$(GUITARSET_MANIFEST) MUSIC_ANALYZER_GUITARSET_REQUIRED=1 MUSIC_ANALYZER_GUITARSET_REQUIRED_EXCERPTS=360 MUSIC_ANALYZER_GUITARSET_REQUIRED_WINDOWS=1440 $(BUILD_DIR)/analyzer_guitarset
 
-.PHONY: inspect-chord-label-parsers
-inspect-chord-label-parsers: scripts/inspect_chord_label_parsers.py
-	@python3 scripts/inspect_chord_label_parsers.py
+test-real-maestro-20: $(BUILD_DIR)/analyzer_maestro
+	MUSIC_ANALYZER_MAESTRO_REQUIRED=1 $(BUILD_DIR)/analyzer_maestro
 
-.PHONY: inspect-guitar-same-root-alias-guard
-inspect-guitar-same-root-alias-guard: scripts/inspect_guitar_same_root_alias_guard.py
-	@python3 scripts/inspect_guitar_same_root_alias_guard.py
+test-real-maestro-full: $(BUILD_DIR)/analyzer_maestro
+	MUSIC_ANALYZER_MAESTRO_REQUIRED=1 MUSIC_ANALYZER_MAESTRO_REQUIRED_RECORDINGS=1276 MUSIC_ANALYZER_MAESTRO_REQUIRED_WINDOWS=5104 $(BUILD_DIR)/analyzer_maestro
 
-NSYNTH_SPLIT ?= test
-.PHONY: plan-nsynth-acoustic-bass-fixture prepare-nsynth-acoustic-bass-fixture quarantine-nsynth-acoustic-bass-fixture plan-nsynth-acoustic-bass-valid-fixture prepare-nsynth-acoustic-bass-valid-fixture quarantine-nsynth-acoustic-bass-valid-fixture plan-nsynth-acoustic-bass-train-fixture prepare-nsynth-acoustic-bass-train-fixture
-plan-nsynth-acoustic-bass-fixture: scripts/prepare_nsynth_acoustic_bass_fixture.py
-	@NSYNTH_SPLIT="$(NSYNTH_SPLIT)" python3 scripts/prepare_nsynth_acoustic_bass_fixture.py plan
+test-real-egmd-20: $(BUILD_DIR)/analyzer_egmd
+	MUSIC_ANALYZER_EGMD_REQUIRED=1 $(BUILD_DIR)/analyzer_egmd
 
-prepare-nsynth-acoustic-bass-fixture: scripts/prepare_nsynth_acoustic_bass_fixture.py
-	@NSYNTH_SPLIT="$(NSYNTH_SPLIT)" python3 scripts/prepare_nsynth_acoustic_bass_fixture.py apply
+test-real-egmd-full: $(BUILD_DIR)/analyzer_egmd
+	MUSIC_ANALYZER_EGMD_REQUIRED=1 MUSIC_ANALYZER_EGMD_REQUIRED_RECORDINGS=45537 MUSIC_ANALYZER_EGMD_REQUIRED_WINDOWS=182148 $(BUILD_DIR)/analyzer_egmd
 
-quarantine-nsynth-acoustic-bass-fixture: scripts/prepare_nsynth_acoustic_bass_fixture.py
-	@NSYNTH_SPLIT="$(NSYNTH_SPLIT)" python3 scripts/prepare_nsynth_acoustic_bass_fixture.py quarantine
+.PHONY: inspect-instrument-sample-store configure-instrument-sample-store test-instrument-sample-store inspect-sample-build-migration migrate-sample-build-directories inspect-build-sample-relocation compare-build-sample-relocation-conflicts relocate-build-sample-directories deduplicate-build-sample-directories merge-build-sample-directories test-sample-build-migration test-instrument-family-miss-inspector
 
-plan-nsynth-acoustic-bass-valid-fixture: scripts/prepare_nsynth_acoustic_bass_fixture.py
-	@NSYNTH_SPLIT="valid" python3 scripts/prepare_nsynth_acoustic_bass_fixture.py plan
+inspect-instrument-sample-store: scripts/configure_instrument_sample_store.py
+	$(PYTHON) scripts/configure_instrument_sample_store.py --status --link "$(INSTRUMENT_SAMPLE_STORE_LINK)" --target "$(INSTRUMENT_SAMPLE_STORE)"
 
-prepare-nsynth-acoustic-bass-valid-fixture: scripts/prepare_nsynth_acoustic_bass_fixture.py
-	@NSYNTH_SPLIT="valid" python3 scripts/prepare_nsynth_acoustic_bass_fixture.py apply
+configure-instrument-sample-store: scripts/configure_instrument_sample_store.py
+	$(PYTHON) scripts/configure_instrument_sample_store.py --link "$(INSTRUMENT_SAMPLE_STORE_LINK)" --target "$(INSTRUMENT_SAMPLE_STORE)"
 
-quarantine-nsynth-acoustic-bass-valid-fixture: scripts/prepare_nsynth_acoustic_bass_fixture.py
-	@NSYNTH_SPLIT="valid" python3 scripts/prepare_nsynth_acoustic_bass_fixture.py quarantine
+inspect-sample-build-migration: scripts/migrate_sample_build_directories.py
+	$(PYTHON) scripts/migrate_sample_build_directories.py --status --build "$(BUILD_DIR)" --store "$(INSTRUMENT_SAMPLE_STORE)"
 
-plan-nsynth-acoustic-bass-train-fixture: scripts/prepare_nsynth_acoustic_bass_fixture.py
-	@NSYNTH_SPLIT="train" python3 scripts/prepare_nsynth_acoustic_bass_fixture.py plan
+migrate-sample-build-directories: scripts/migrate_sample_build_directories.py
+	$(PYTHON) scripts/migrate_sample_build_directories.py --build "$(BUILD_DIR)" --store "$(INSTRUMENT_SAMPLE_STORE)"
 
-prepare-nsynth-acoustic-bass-train-fixture: scripts/prepare_nsynth_acoustic_bass_fixture.py
-	@NSYNTH_SPLIT="train" python3 scripts/prepare_nsynth_acoustic_bass_fixture.py apply
+inspect-build-sample-relocation: scripts/relocate_build_sample_directories.sh
+	bash scripts/relocate_build_sample_directories.sh --dry-run
 
-.PHONY: inspect-nsynth-acoustic-bass-importer
-inspect-nsynth-acoustic-bass-importer: scripts/inspect_nsynth_fixture_importer.py
-	@python3 scripts/inspect_nsynth_fixture_importer.py
+compare-build-sample-relocation-conflicts: scripts/relocate_build_sample_directories.sh
+	bash scripts/relocate_build_sample_directories.sh --compare-conflicts
 
-.PHONY: probe-nsynth-acoustic-bass-valid-range
-probe-nsynth-acoustic-bass-valid-range: scripts/prepare_nsynth_acoustic_bass_fixture.py
-	@NSYNTH_SPLIT="valid" python3 scripts/prepare_nsynth_acoustic_bass_fixture.py probe
+relocate-build-sample-directories: scripts/relocate_build_sample_directories.sh
+	bash scripts/relocate_build_sample_directories.sh --apply
 
-.PHONY: plan-stage-fret-zealot-frame-settle stage-fret-zealot-frame-settle
-plan-stage-fret-zealot-frame-settle:
-	@python3 scripts/stage_fret_zealot_frame_settle.py plan
+deduplicate-build-sample-directories: scripts/relocate_build_sample_directories.sh
+	bash scripts/relocate_build_sample_directories.sh --deduplicate-identical
 
-stage-fret-zealot-frame-settle:
-	@python3 scripts/stage_fret_zealot_frame_settle.py apply
-
-.PHONY: commit-fret-zealot-frame-settle
-commit-fret-zealot-frame-settle:
-	@python3 scripts/commit_fret_zealot_frame_settle.py
-
-.PHONY: evaluate-ambiguous-display-recovery
-evaluate-ambiguous-display-recovery:
-	@python3 scripts/evaluate_ambiguous_display_recovery.py
-
-.PHONY: inspect-full-mix-display-mirror-support
-inspect-full-mix-display-mirror-support:
-	@python3 scripts/inspect_full_mix_display_mirror_support.py
-
-.PHONY: inspect-shared-note-cases
-inspect-shared-note-cases:
-	@python3 scripts/inspect_shared_note_cases.py
-
-.PHONY: check-real-note-guitar-full-mix-recall
-check-real-note-guitar-full-mix-recall:
-	@python3 scripts/check_real_note_guitar_full_mix_recall.py
-
-.PHONY: test-ambiguous-display-recovery
-test-ambiguous-display-recovery: analyze-real-note-attributes tests/test_ambiguous_display_recovery.py
-	@python3 tests/test_ambiguous_display_recovery.py
-
-.PHONY: test-high-soprano-vocal-mirror
-test-high-soprano-vocal-mirror: tests/test_high_soprano_vocal_mirror.py
-	$(PYTHON) tests/test_high_soprano_vocal_mirror.py
-
-.PHONY: inspect-high-soprano-vocal-mirror-change
-inspect-high-soprano-vocal-mirror-change: scripts/inspect_high_soprano_vocal_mirror_change.py
-	$(PYTHON) scripts/inspect_high_soprano_vocal_mirror_change.py
-
-.PHONY: summarize-high-soprano-vocal-mirror-result
-summarize-high-soprano-vocal-mirror-result: scripts/summarize_high_soprano_mirror_result.py
-	$(PYTHON) scripts/summarize_high_soprano_mirror_result.py
-.PHONY: stage-high-soprano-vocal-mirror
-stage-high-soprano-vocal-mirror: scripts/stage_high_soprano_vocal_mirror.py
-	$(PYTHON) scripts/stage_high_soprano_vocal_mirror.py
-.PHONY: commit-high-soprano-vocal-mirror
-commit-high-soprano-vocal-mirror: scripts/commit_high_soprano_vocal_mirror.py
-	$(PYTHON) scripts/commit_high_soprano_vocal_mirror.py
-
-.PHONY: plan-stage-ambiguous-display-recovery stage-ambiguous-display-recovery commit-ambiguous-display-recovery
-plan-stage-ambiguous-display-recovery:
-	@python3 scripts/stage_ambiguous_display_recovery.py plan
-
-stage-ambiguous-display-recovery:
-	@python3 scripts/stage_ambiguous_display_recovery.py apply
-
-commit-ambiguous-display-recovery:
-	@python3 scripts/commit_ambiguous_display_recovery.py
-plan-code-baseline-commit:
-	python3 scripts/manage_code_baseline_commit.py plan
-
-stage-code-baseline-commit:
-	python3 scripts/manage_code_baseline_commit.py stage
-
-unstage-code-baseline-commit:
-	python3 scripts/unstage_code_baseline_commit.py
-
-commit-code-baseline:
-	python3 scripts/manage_code_baseline_commit.py commit
-
-verify-code-baseline-commit:
-	python3 scripts/manage_code_baseline_commit.py verify
-
-push-code-baseline:
-	python3 scripts/manage_code_baseline_commit.py push
-
-report-instrument-sample-storage:
-	python3 scripts/report_instrument_sample_storage.py
-
-plan-sneakybass-fixture:
-	$(PYTHON) scripts/prepare_sneakybass_fixture.py plan --store "$(INSTRUMENT_SAMPLE_STORE)"
-
-prepare-sneakybass-fixture:
-	$(PYTHON) scripts/prepare_sneakybass_fixture.py apply --store "$(INSTRUMENT_SAMPLE_STORE)"
-
-verify-sneakybass-fixture:
-	$(PYTHON) scripts/prepare_sneakybass_fixture.py verify --store "$(INSTRUMENT_SAMPLE_STORE)"
-
-analyze-sneakybass-fixture: build/analyzer_instrument_samples verify-sneakybass-fixture
-	$(PYTHON) scripts/run_sneakybass_fixture_audit.py --binary "$(BUILD_DIR)/analyzer_instrument_samples" --fixture-root "$(INSTRUMENT_SAMPLE_STORE)/real-fixtures/sneakybass" --log "$(BUILD_DIR)/sneakybass_fixture_audit.log" --attributes "$(BUILD_DIR)/sneakybass_fixture_attributes.tsv" --jobs "$(PARALLEL_TEST_JOBS)" --source-name "$(SNEAKYBASS_SOURCE_NAME)"
-
-analyze-sneakybass-fixture-regular-bass: build/analyzer_instrument_samples verify-sneakybass-fixture
-	$(PYTHON) scripts/run_sneakybass_fixture_audit.py --binary "$(BUILD_DIR)/analyzer_instrument_samples" --fixture-root "$(INSTRUMENT_SAMPLE_STORE)/real-fixtures/sneakybass" --log "$(BUILD_DIR)/sneakybass_fixture_regular_bass_audit.log" --attributes "$(BUILD_DIR)/sneakybass_fixture_regular_bass_attributes.tsv" --jobs "$(PARALLEL_TEST_JOBS)" --source-name "bass"
+merge-build-sample-directories: scripts/relocate_build_sample_directories.sh
+	bash scripts/relocate_build_sample_directories.sh --merge-nonconflicting

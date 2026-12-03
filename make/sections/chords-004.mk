@@ -1,28 +1,4 @@
 
-analyze-medley-solos-attributes: $(MEDLEY_SOLOS_ATTRIBUTE_TSV) scripts/summarize_instrument_family_attributes.py
-	$(PYTHON) scripts/summarize_instrument_family_attributes.py "$(MEDLEY_SOLOS_ATTRIBUTE_TSV)"
-	@printf '%s\n' "Medley Solos attribute TSV: $(MEDLEY_SOLOS_ATTRIBUTE_TSV)"
-
-analyze-medley-solos-attributes-cached: scripts/summarize_instrument_family_attributes.py
-	@test -s "$(MEDLEY_SOLOS_ATTRIBUTE_TSV)" || { printf '%s\n' "missing $(MEDLEY_SOLOS_ATTRIBUTE_TSV); run make refresh-medley-solos-attributes-cached first"; exit 2; }
-	$(PYTHON) scripts/summarize_instrument_family_attributes.py "$(MEDLEY_SOLOS_ATTRIBUTE_TSV)"
-	@printf '%s\n' "Medley Solos cached attribute TSV: $(MEDLEY_SOLOS_ATTRIBUTE_TSV)"
-
-inspect-medley-solos-misses: $(MEDLEY_SOLOS_ATTRIBUTE_TSV) scripts/inspect_instrument_family_misses.py
-	$(PYTHON) scripts/inspect_instrument_family_misses.py "$(MEDLEY_SOLOS_ATTRIBUTE_TSV)"
-
-inspect-medley-solos-misses-cached: scripts/inspect_instrument_family_misses.py
-	@test -s "$(MEDLEY_SOLOS_ATTRIBUTE_TSV)" || { printf '%s\n' "missing $(MEDLEY_SOLOS_ATTRIBUTE_TSV); run make inspect-medley-solos-misses first"; exit 2; }
-	$(PYTHON) scripts/inspect_instrument_family_misses.py "$(MEDLEY_SOLOS_ATTRIBUTE_TSV)"
-
-inspect-medley-solos-debug-cached: $(BUILD_DIR)/analyzer_instrument_family_samples
-	@test -n "$(MEDLEY_SOLOS_DEBUG_SAMPLE_ID)" || { printf '%s\n' "set MEDLEY_SOLOS_DEBUG_SAMPLE_ID to a manifest sample id"; exit 2; }
-	@test -s "$(MEDLEY_SOLOS_SAMPLE_DIR)/manifest.tsv" || { printf '%s\n' "missing $(MEDLEY_SOLOS_SAMPLE_DIR)/manifest.tsv; run make prepare-medley-solos-samples first"; exit 2; }
-	env MUSIC_ANALYZER_INSTRUMENT_FAMILY_SAMPLE_ROOT="$(MEDLEY_SOLOS_SAMPLE_DIR)" MUSIC_ANALYZER_INSTRUMENT_FAMILY_SAMPLES_REQUIRED=1 MUSIC_ANALYZER_INSTRUMENT_FAMILY_REQUIRED_SAMPLES=1 MUSIC_ANALYZER_INSTRUMENT_FAMILY_MIN_RECALL_PERCENT=0 MUSIC_ANALYZER_INSTRUMENT_FAMILY_SAMPLE_ID="$(MEDLEY_SOLOS_DEBUG_SAMPLE_ID)" MUSIC_ANALYZER_INSTRUMENT_FAMILY_DEBUG_SAMPLE_ID="$(MEDLEY_SOLOS_DEBUG_SAMPLE_ID)" $(BUILD_DIR)/analyzer_instrument_family_samples
-
-test-medley-solos-samples-serial: $(BUILD_DIR)/analyzer_instrument_family_samples prepare-medley-solos-samples scripts/run_with_duration.sh
-	$(RUN_WITH_DURATION) analyzer_medley_solos_samples env MUSIC_ANALYZER_INSTRUMENT_FAMILY_SAMPLES_REQUIRED=1 MUSIC_ANALYZER_INSTRUMENT_FAMILY_REQUIRED_SAMPLES="$(MEDLEY_SOLOS_MIN_SAMPLES)" MUSIC_ANALYZER_INSTRUMENT_FAMILY_SAMPLE_ROOT="$(MEDLEY_SOLOS_SAMPLE_DIR)" MUSIC_ANALYZER_INSTRUMENT_FAMILY_MIN_RECALL_PERCENT="$(MEDLEY_SOLOS_MIN_RECALL_PERCENT)" $(BUILD_DIR)/analyzer_instrument_family_samples
-
 test-medley-solos-samples-parallel: $(BUILD_DIR)/analyzer_instrument_family_samples prepare-medley-solos-samples scripts/check_instrument_family_shards.py scripts/run_with_lock.sh scripts/run_with_duration.sh
 	+$(RUN_WITH_DURATION) analyzer_medley_solos_samples_parallel $(SHELL) scripts/run_with_lock.sh "$(MEDLEY_SOLOS_LOCK_DIR)" -- "$(MAKE)" test-medley-solos-samples-parallel-unlocked
 
@@ -75,3 +51,35 @@ measure-kraisler: $(BUILD_DIR)/analyzer_musicnet prepare-kraisler tests/prepare_
 	MUSIC_ANALYZER_PREPARED_MULTITRACK_ROOT="$(KRAISLER_PREPARED_DIR)" MUSIC_ANALYZER_PREPARED_MULTITRACK_REQUIRED_PIECES="$(KRAISLER_MIN_PIECES)" MUSIC_ANALYZER_PREPARED_MULTITRACK_PREPARE_PIECES="$(KRAISLER_MIN_PIECES)" MUSIC_ANALYZER_PREPARED_MULTITRACK_MIN_SOURCES=2 $(PYTHON) tests/prepare_prepared_multitrack_musicnet_fixture.py "$(KRAISLER_MUSICNET_DIR)"
 	MUSIC_ANALYZER_MUSICNET_ROOT="$(KRAISLER_MUSICNET_DIR)" MUSIC_ANALYZER_MUSICNET_REQUIRED=1 MUSIC_ANALYZER_MUSICNET_REQUIRED_RECORDINGS="$(KRAISLER_MIN_PIECES)" MUSIC_ANALYZER_MUSICNET_MIN_RECALL_PERCENT=0 MUSIC_ANALYZER_MUSICNET_MIN_PRECISION_PERCENT=0 MUSIC_ANALYZER_MUSICNET_MIN_CHORD_RECALL_PERCENT=0 MUSIC_ANALYZER_MUSICNET_MIN_GLOBAL_CHORD_PRECISION_PERCENT=0 MUSIC_ANALYZER_MUSICNET_ATTRIBUTE_TSV="$(KRAISLER_ATTRIBUTE_OUTPUT)" $(BUILD_DIR)/analyzer_musicnet
 	+$(MAKE) summarize-kraisler
+
+
+summarize-kraisler: $(KRAISLER_ATTRIBUTE_OUTPUT) prepare-kraisler scripts/summarize_kraisler_measurement.py
+	$(PYTHON) scripts/summarize_kraisler_measurement.py --attributes "$(KRAISLER_ATTRIBUTE_OUTPUT)" --manifest "$(KRAISLER_PREPARED_DIR)/manifest.json" --output "$(KRAISLER_MEASUREMENT_OUTPUT)"
+
+.PHONY: download-irmas validate-irmas extract-irmas inspect-irmas prepare-irmas measure-irmas test-irmas-scripts
+download-irmas: $(IRMAS_ARCHIVES)
+
+validate-irmas: $(IRMAS_ARCHIVES)
+
+define IRMAS_ARCHIVE_RULE
+$(1): FORCE scripts/validate_irmas_archive.py | $(BUILD_DIR)
+	mkdir -p "$(IRMAS_SOURCE_DIR)"
+	if [ -s "$$@" ] && ! $(PYTHON) scripts/validate_irmas_archive.py --archive "$$@" --md5 "$(2)" >/dev/null 2>&1; then mv -f "$$@" "$$@.corrupt"; fi
+	if [ ! -s "$$@" ]; then if command -v "$(ARIA2C)" >/dev/null 2>&1; then "$(ARIA2C)" -c -x 4 -s 4 -k 1M --file-allocation=none --allow-overwrite=true --auto-file-renaming=false --dir "$(IRMAS_SOURCE_DIR)" --out "$(notdir $(1)).part" "$(3)"; else curl -fL -C - -o "$$@.part" "$(3)"; fi; fi
+	if [ -s "$$@.part" ]; then $(PYTHON) scripts/validate_irmas_archive.py --archive "$$@.part" --md5 "$(2)"; mv -f "$$@.part" "$$@"; fi
+	$(PYTHON) scripts/validate_irmas_archive.py --archive "$$@" --md5 "$(2)"
+endef
+$(eval $(call IRMAS_ARCHIVE_RULE,$(IRMAS_TEST_PART1_ARCHIVE),$(IRMAS_TEST_PART1_MD5),$(IRMAS_TEST_PART1_URL)))
+$(eval $(call IRMAS_ARCHIVE_RULE,$(IRMAS_TEST_PART2_ARCHIVE),$(IRMAS_TEST_PART2_MD5),$(IRMAS_TEST_PART2_URL)))
+$(eval $(call IRMAS_ARCHIVE_RULE,$(IRMAS_TEST_PART3_ARCHIVE),$(IRMAS_TEST_PART3_MD5),$(IRMAS_TEST_PART3_URL)))
+
+extract-irmas: download-irmas scripts/extract_irmas.py
+	$(PYTHON) scripts/extract_irmas.py $(foreach archive,$(IRMAS_ARCHIVES),--archive "$(archive)") --output "$(IRMAS_EXTRACT_DIR)"
+
+inspect-irmas: extract-irmas scripts/inspect_irmas.py | $(BUILD_DIR)
+	$(PYTHON) scripts/inspect_irmas.py --root "$(IRMAS_EXTRACT_DIR)" > "$(IRMAS_INVENTORY_OUTPUT)"
+	cat "$(IRMAS_INVENTORY_OUTPUT)"
+
+prepare-irmas: extract-irmas scripts/prepare_irmas_manifest.py
+	+$(MAKE) ensure-build-sample-storage-link BUILD_SAMPLE_STORAGE_DIR=irmas_labelled_samples
+	$(PYTHON) scripts/prepare_irmas_manifest.py --root "$(IRMAS_EXTRACT_DIR)" --output "$(IRMAS_PREPARED_DIR)" --max-per-label "$(IRMAS_MAX_SAMPLES_PER_LABEL)" --minimum-samples "$(IRMAS_MIN_SAMPLES)"

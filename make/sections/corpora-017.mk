@@ -1,111 +1,113 @@
 
-test-downloaded-real-musicnet-20: $(BUILD_DIR)/analyzer_musicnet prepare-real-musicnet scripts/run_musicnet_gate.sh
-	$(SHELL) scripts/run_musicnet_gate.sh "$(BUILD_DIR)/analyzer_musicnet" "$(MUSICNET_EXTRACT_DIR)" "$(MUSICNET_20_MEASUREMENT_OUTPUT)" 20 80 "$(MUSICNET_20_ATTRIBUTE_OUTPUT)"
 
-test-downloaded-real-musicnet-full: $(BUILD_DIR)/analyzer_musicnet prepare-real-musicnet scripts/run_musicnet_gate.sh
-	$(SHELL) scripts/run_musicnet_gate.sh "$(BUILD_DIR)/analyzer_musicnet" "$(MUSICNET_EXTRACT_DIR)" "$(MUSICNET_FULL_MEASUREMENT_OUTPUT)" "" "" "$(MUSICNET_FULL_ATTRIBUTE_OUTPUT)"
+find-urmp-sax-full-mix-row-confusion-patterns: $(URMP_SAX_FULL_MIX_ATTRIBUTE_TSV) scripts/find_real_note_attribute_patterns.py
+	$(PYTHON) scripts/find_real_note_attribute_patterns.py "$(URMP_SAX_FULL_MIX_ATTRIBUTE_TSV)" --bucket-status row_confusion $(REAL_NOTE_RUNTIME_ROW_CONFUSION_EXCLUDES) --jobs "$(REAL_NOTE_PATTERN_JOBS)" --top-buckets 8 --limit 8 --min-positive-samples 5 --max-negative-samples 0 --max-conditions 3 --beam-width 240 --show-examples 3 --profile-fields 5
 
-test-real-medleydb-20: $(BUILD_DIR)/analyzer_musicnet tests/prepare_medleydb_musicnet_fixture.py tests/inspect_medleydb_dataset.py | $(BUILD_DIR)
-	rm -rf $(MEDLEYDB_MUSICNET_FIXTURE_DIR)
-	$(PYTHON) tests/prepare_medleydb_musicnet_fixture.py $(MEDLEYDB_MUSICNET_FIXTURE_DIR)
-	MUSIC_ANALYZER_MUSICNET_ROOT=$(MEDLEYDB_MUSICNET_FIXTURE_DIR) MUSIC_ANALYZER_MUSICNET_REQUIRED=1 MUSIC_ANALYZER_MUSICNET_MIN_ACTIVE_NOTES_PER_WINDOW=1 MUSIC_ANALYZER_MUSICNET_MIN_ACTIVE_INSTRUMENTS_PER_WINDOW=1 MUSIC_ANALYZER_MUSICNET_MIN_PITCH_CLASSES_PER_WINDOW=1 $(BUILD_DIR)/analyzer_musicnet
+find-urmp-sax-full-mix-first-row-confusion-patterns: $(URMP_SAX_FULL_MIX_ATTRIBUTE_TSV) scripts/find_real_note_attribute_patterns.py
+	$(PYTHON) scripts/find_real_note_attribute_patterns.py "$(URMP_SAX_FULL_MIX_ATTRIBUTE_TSV)" --bucket-status first_row_confusion $(REAL_NOTE_RUNTIME_ROW_CONFUSION_EXCLUDES) --jobs "$(REAL_NOTE_PATTERN_JOBS)" --top-buckets 8 --limit 8 --min-positive-samples 5 --max-negative-samples 0 --max-conditions 3 --beam-width 240 --show-examples 3 --profile-fields 5
 
-test-real-slakh-20: $(BUILD_DIR)/analyzer_musicnet tests/prepare_slakh_musicnet_fixture.py tests/inspect_slakh_dataset.py | $(BUILD_DIR)
-	rm -rf $(SLAKH_MUSICNET_FIXTURE_DIR)
-	$(PYTHON) tests/prepare_slakh_musicnet_fixture.py $(SLAKH_MUSICNET_FIXTURE_DIR)
-	MUSIC_ANALYZER_MUSICNET_ROOT=$(SLAKH_MUSICNET_FIXTURE_DIR) MUSIC_ANALYZER_MUSICNET_REQUIRED=1 $(BUILD_DIR)/analyzer_musicnet
+analyze-urmp-sax-exact: $(URMP_SAX_EXACT_ATTRIBUTE_TSV) scripts/analyze_exact_midi_misses.py
+	$(PYTHON) scripts/analyze_exact_midi_misses.py "$(URMP_SAX_EXACT_ATTRIBUTE_TSV)" $(if $(EXACT_MIDI_SAMPLE_ID),--sample-id "$(EXACT_MIDI_SAMPLE_ID)") $(if $(EXACT_MIDI_PRE_OFFSET),--pre-offset "$(EXACT_MIDI_PRE_OFFSET)") $(if $(EXACT_MIDI_SAME_PC_OFFSET),--same-pc-offset "$(EXACT_MIDI_SAME_PC_OFFSET)") $(if $(EXACT_MIDI_SOURCE),--source "$(EXACT_MIDI_SOURCE)") $(if $(EXACT_MIDI_RAW_OFFSET),--raw-offset "$(EXACT_MIDI_RAW_OFFSET)")
 
-test-real-slakh-full: $(BUILD_DIR)/analyzer_musicnet tests/prepare_slakh_musicnet_fixture.py tests/inspect_slakh_dataset.py | $(BUILD_DIR)
-	rm -rf $(SLAKH_MUSICNET_FIXTURE_DIR)
-	MUSIC_ANALYZER_SLAKH_REQUIRED_TRACKS=225 MUSIC_ANALYZER_SLAKH_PREPARE_TRACKS=225 $(PYTHON) tests/prepare_slakh_musicnet_fixture.py $(SLAKH_MUSICNET_FIXTURE_DIR)
-	MUSIC_ANALYZER_MUSICNET_ROOT=$(SLAKH_MUSICNET_FIXTURE_DIR) MUSIC_ANALYZER_MUSICNET_REQUIRED=1 MUSIC_ANALYZER_MUSICNET_REQUIRED_RECORDINGS=225 MUSIC_ANALYZER_MUSICNET_REQUIRED_WINDOWS=900 $(BUILD_DIR)/analyzer_musicnet
+analyze-real-urmp-traits: $(BUILD_DIR)/analyzer_urmp scripts/capture_urmp_measurement.sh
+	$(SHELL) scripts/capture_urmp_measurement.sh "$(BUILD_DIR)/analyzer_urmp" "$(URMP_EXTRACT_DIR)" "$(URMP_MEASUREMENT_OUTPUT)"
 
-test-real-choralsynth-20: $(BUILD_DIR)/analyzer_musicnet tests/prepare_choralsynth_musicnet_fixture.py tests/inspect_choralsynth_dataset.py | $(BUILD_DIR)
-	rm -rf $(CHORALSYNTH_MUSICNET_FIXTURE_DIR)
-	$(PYTHON) tests/prepare_choralsynth_musicnet_fixture.py $(CHORALSYNTH_MUSICNET_FIXTURE_DIR)
-	MUSIC_ANALYZER_MUSICNET_ROOT=$(CHORALSYNTH_MUSICNET_FIXTURE_DIR) MUSIC_ANALYZER_MUSICNET_REQUIRED=1 $(BUILD_DIR)/analyzer_musicnet
+analyze-real-urmp-miss-traits: $(BUILD_DIR)/analyzer_urmp scripts/capture_urmp_trait_sample.sh
+	$(SHELL) scripts/capture_urmp_trait_sample.sh "$(BUILD_DIR)/analyzer_urmp" "$(URMP_EXTRACT_DIR)" "$(URMP_TRAIT_SAMPLE_OUTPUT)"
 
-test-real-cocochorales-20: $(BUILD_DIR)/analyzer_musicnet tests/prepare_cocochorales_musicnet_fixture.py tests/inspect_cocochorales_dataset.py | $(BUILD_DIR)
-	rm -rf $(COCOCHORALES_MUSICNET_FIXTURE_DIR)
-	$(PYTHON) tests/prepare_cocochorales_musicnet_fixture.py $(COCOCHORALES_MUSICNET_FIXTURE_DIR)
-	MUSIC_ANALYZER_MUSICNET_ROOT=$(COCOCHORALES_MUSICNET_FIXTURE_DIR) MUSIC_ANALYZER_MUSICNET_REQUIRED=1 $(BUILD_DIR)/analyzer_musicnet
+summarize-real-urmp-traits: scripts/summarize_urmp_misses.py
+	$(PYTHON) scripts/summarize_urmp_misses.py "$(URMP_MEASUREMENT_OUTPUT)"
 
-test-real-synthsod-20: $(BUILD_DIR)/analyzer_musicnet tests/prepare_synthsod_musicnet_fixture.py tests/inspect_synthsod_dataset.py | $(BUILD_DIR)
-	rm -rf $(SYNTHSOD_MUSICNET_FIXTURE_DIR)
-	$(PYTHON) tests/prepare_synthsod_musicnet_fixture.py $(SYNTHSOD_MUSICNET_FIXTURE_DIR)
-	MUSIC_ANALYZER_MUSICNET_ROOT=$(SYNTHSOD_MUSICNET_FIXTURE_DIR) MUSIC_ANALYZER_MUSICNET_REQUIRED=1 $(BUILD_DIR)/analyzer_musicnet
+summarize-real-urmp-miss-traits: scripts/summarize_urmp_misses.py
+	$(PYTHON) scripts/summarize_urmp_misses.py "$(URMP_TRAIT_SAMPLE_OUTPUT)"
 
-test-real-synthsod-full: $(BUILD_DIR)/analyzer_musicnet tests/prepare_synthsod_musicnet_fixture.py tests/inspect_synthsod_dataset.py | $(BUILD_DIR)
-	rm -rf $(SYNTHSOD_MUSICNET_FIXTURE_DIR)
-	MUSIC_ANALYZER_SYNTHSOD_PREPARE_PIECES=1000000 $(PYTHON) tests/prepare_synthsod_musicnet_fixture.py $(SYNTHSOD_MUSICNET_FIXTURE_DIR)
-	MUSIC_ANALYZER_MUSICNET_ROOT=$(SYNTHSOD_MUSICNET_FIXTURE_DIR) MUSIC_ANALYZER_MUSICNET_REQUIRED=1 $(BUILD_DIR)/analyzer_musicnet
+summarize-real-urmp-chord-miss-traits: scripts/summarize_urmp_chord_misses.py
+	$(PYTHON) scripts/summarize_urmp_chord_misses.py "$(URMP_TRAIT_SAMPLE_OUTPUT)"
 
-test-real-polyvocal-20: $(BUILD_DIR)/analyzer_musicnet tests/prepare_polyvocal_musicnet_fixture.py tests/inspect_polyvocal_dataset.py | $(BUILD_DIR)
-	rm -rf $(POLYVOCAL_MUSICNET_FIXTURE_DIR)
-	$(PYTHON) tests/prepare_polyvocal_musicnet_fixture.py $(POLYVOCAL_MUSICNET_FIXTURE_DIR)
-	MUSIC_ANALYZER_MUSICNET_ROOT=$(POLYVOCAL_MUSICNET_FIXTURE_DIR) MUSIC_ANALYZER_MUSICNET_REQUIRED=1 $(BUILD_DIR)/analyzer_musicnet
+summarize-real-urmp-wrong-notes: scripts/summarize_urmp_wrong_notes.py
+	$(PYTHON) scripts/summarize_urmp_wrong_notes.py "$(URMP_TRAIT_SAMPLE_OUTPUT)"
 
-test-real-prepared-multitrack-20: $(BUILD_DIR)/analyzer_musicnet tests/prepare_prepared_multitrack_musicnet_fixture.py tests/inspect_prepared_multitrack_dataset.py | $(BUILD_DIR)
-	rm -rf $(PREPARED_MULTITRACK_MUSICNET_FIXTURE_DIR)
-	$(PYTHON) tests/prepare_prepared_multitrack_musicnet_fixture.py $(PREPARED_MULTITRACK_MUSICNET_FIXTURE_DIR)
-	MUSIC_ANALYZER_MUSICNET_ROOT=$(PREPARED_MULTITRACK_MUSICNET_FIXTURE_DIR) MUSIC_ANALYZER_MUSICNET_REQUIRED=1 $(BUILD_DIR)/analyzer_musicnet
+test-urmp-archive-extract: scripts/extract_urmp_archive.sh tests/test_extract_urmp_archive.py
+	$(PYTHON) tests/test_extract_urmp_archive.py scripts/extract_urmp_archive.sh
 
-test-real-prepared-multitrack-full: $(BUILD_DIR)/analyzer_musicnet tests/prepare_prepared_multitrack_musicnet_fixture.py tests/inspect_prepared_multitrack_dataset.py | $(BUILD_DIR)
-	rm -rf $(PREPARED_MULTITRACK_MUSICNET_FIXTURE_DIR)
-	MUSIC_ANALYZER_PREPARED_MULTITRACK_PREPARE_PIECES=1000000 $(PYTHON) tests/prepare_prepared_multitrack_musicnet_fixture.py $(PREPARED_MULTITRACK_MUSICNET_FIXTURE_DIR)
-	MUSIC_ANALYZER_MUSICNET_ROOT=$(PREPARED_MULTITRACK_MUSICNET_FIXTURE_DIR) MUSIC_ANALYZER_MUSICNET_REQUIRED=1 $(BUILD_DIR)/analyzer_musicnet
+$(URMP_ARCHIVE): FORCE scripts/download_urmp_archive.sh | $(BUILD_DIR)
+	$(SHELL) scripts/download_urmp_archive.sh "$@" "$(URMP_ARCHIVE_URL)" "$(URMP_DOWNLOAD_CONNECTIONS)" "$(ARIA2C)"
 
-test-real-multtipop-20: $(BUILD_DIR)/analyzer_multtipop
-	MUSIC_ANALYZER_MULTTIPOP_REQUIRED=1 $(BUILD_DIR)/analyzer_multtipop
+download-real-musicnet: $(MUSICNET_ARCHIVE) $(MUSICNET_METADATA) $(MUSICNET_MIDI_ARCHIVE)
 
-test-real-multtipop-full: $(BUILD_DIR)/analyzer_multtipop
-	MUSIC_ANALYZER_MULTTIPOP_REQUIRED=1 MUSIC_ANALYZER_MULTTIPOP_REQUIRED_SEGMENTS=572 MUSIC_ANALYZER_MULTTIPOP_REQUIRED_WINDOWS=2288 $(BUILD_DIR)/analyzer_multtipop
+inspect-real-musicnet-download: scripts/musicnet_download_status.sh
+	$(SHELL) scripts/musicnet_download_status.sh "$(MUSICNET_ARCHIVE)"
 
-test-real-guitarset-20: $(BUILD_DIR)/analyzer_guitarset tests/prepare_guitarset_manifest.py | $(BUILD_DIR)
-	MUSIC_ANALYZER_GUITARSET_ROOT="$(GUITARSET_ROOT)" $(PYTHON) tests/prepare_guitarset_manifest.py $(GUITARSET_MANIFEST)
-	MUSIC_ANALYZER_GUITARSET_MANIFEST=$(GUITARSET_MANIFEST) MUSIC_ANALYZER_GUITARSET_REQUIRED=1 $(BUILD_DIR)/analyzer_guitarset
+$(MUSICNET_ARCHIVE): FORCE scripts/download_musicnet_archive.sh | $(BUILD_DIR)
+	$(SHELL) scripts/download_musicnet_archive.sh "$@" "$(MUSICNET_ARCHIVE_URL)" "$(MUSICNET_DOWNLOAD_CONNECTIONS)" "$(ARIA2C)"
 
-test-real-guitarset-full: $(BUILD_DIR)/analyzer_guitarset tests/prepare_guitarset_manifest.py | $(BUILD_DIR)
-	MUSIC_ANALYZER_GUITARSET_ROOT="$(GUITARSET_ROOT)" $(PYTHON) tests/prepare_guitarset_manifest.py $(GUITARSET_MANIFEST)
-	MUSIC_ANALYZER_GUITARSET_MANIFEST=$(GUITARSET_MANIFEST) MUSIC_ANALYZER_GUITARSET_REQUIRED=1 MUSIC_ANALYZER_GUITARSET_REQUIRED_EXCERPTS=360 MUSIC_ANALYZER_GUITARSET_REQUIRED_WINDOWS=1440 $(BUILD_DIR)/analyzer_guitarset
+$(MUSICNET_METADATA): FORCE | $(BUILD_DIR)
+	mkdir -p "$(MUSICNET_SOURCE_DIR)"
+	$(CURL) -fL -C - -o "$@.part" "$(MUSICNET_METADATA_URL)"
+	mv -f "$@.part" "$@"
 
-test-real-maestro-20: $(BUILD_DIR)/analyzer_maestro
-	MUSIC_ANALYZER_MAESTRO_REQUIRED=1 $(BUILD_DIR)/analyzer_maestro
+$(MUSICNET_MIDI_ARCHIVE): FORCE scripts/download_musicnet_archive.sh | $(BUILD_DIR)
+	$(SHELL) scripts/download_musicnet_archive.sh "$@" "$(MUSICNET_MIDI_ARCHIVE_URL)" "$(MUSICNET_DOWNLOAD_CONNECTIONS)" "$(ARIA2C)"
 
-test-real-maestro-full: $(BUILD_DIR)/analyzer_maestro
-	MUSIC_ANALYZER_MAESTRO_REQUIRED=1 MUSIC_ANALYZER_MAESTRO_REQUIRED_RECORDINGS=1276 MUSIC_ANALYZER_MAESTRO_REQUIRED_WINDOWS=5104 $(BUILD_DIR)/analyzer_maestro
+prepare-real-musicnet: $(MUSICNET_ARCHIVE) scripts/extract_musicnet_archive.sh | $(BUILD_DIR)
+	$(SHELL) scripts/extract_musicnet_archive.sh "$(MUSICNET_ARCHIVE)" "$(MUSICNET_EXTRACT_DIR)"
 
-test-real-egmd-20: $(BUILD_DIR)/analyzer_egmd
-	MUSIC_ANALYZER_EGMD_REQUIRED=1 $(BUILD_DIR)/analyzer_egmd
+test-musicnet-archive-extract: scripts/extract_musicnet_archive.sh tests/test_extract_musicnet_archive.py
+	$(PYTHON) tests/test_extract_musicnet_archive.py scripts/extract_musicnet_archive.sh
 
-test-real-egmd-full: $(BUILD_DIR)/analyzer_egmd
-	MUSIC_ANALYZER_EGMD_REQUIRED=1 MUSIC_ANALYZER_EGMD_REQUIRED_RECORDINGS=45537 MUSIC_ANALYZER_EGMD_REQUIRED_WINDOWS=182148 $(BUILD_DIR)/analyzer_egmd
+test-run-musicnet-gate: scripts/run_musicnet_gate.sh tests/test_run_musicnet_gate.py
+	$(PYTHON) tests/test_run_musicnet_gate.py scripts/run_musicnet_gate.sh
 
-.PHONY: inspect-instrument-sample-store configure-instrument-sample-store test-instrument-sample-store inspect-sample-build-migration migrate-sample-build-directories inspect-build-sample-relocation compare-build-sample-relocation-conflicts relocate-build-sample-directories deduplicate-build-sample-directories merge-build-sample-directories test-sample-build-migration test-instrument-family-miss-inspector
+test-summarize-musicnet-attributes: scripts/summarize_musicnet_attributes.py tests/test_summarize_musicnet_attributes.py
+	$(PYTHON) tests/test_summarize_musicnet_attributes.py
 
-inspect-instrument-sample-store: scripts/configure_instrument_sample_store.py
-	$(PYTHON) scripts/configure_instrument_sample_store.py --status --link "$(INSTRUMENT_SAMPLE_STORE_LINK)" --target "$(INSTRUMENT_SAMPLE_STORE)"
+inspect-downloaded-real-musicnet: $(BUILD_DIR)/analyzer_musicnet prepare-real-musicnet
+	MUSIC_ANALYZER_MUSICNET_ROOT="$(MUSICNET_EXTRACT_DIR)" MUSIC_ANALYZER_MUSICNET_REQUIRED=1 MUSIC_ANALYZER_MUSICNET_INSPECT_ONLY=1 $(BUILD_DIR)/analyzer_musicnet
 
-configure-instrument-sample-store: scripts/configure_instrument_sample_store.py
-	$(PYTHON) scripts/configure_instrument_sample_store.py --link "$(INSTRUMENT_SAMPLE_STORE_LINK)" --target "$(INSTRUMENT_SAMPLE_STORE)"
+analyze-downloaded-real-musicnet-20-traits: scripts/summarize_musicnet_attributes.py
+	$(PYTHON) scripts/summarize_musicnet_attributes.py "$(MUSICNET_20_ATTRIBUTE_OUTPUT)"
 
-inspect-sample-build-migration: scripts/migrate_sample_build_directories.py
-	$(PYTHON) scripts/migrate_sample_build_directories.py --status --build "$(BUILD_DIR)" --store "$(INSTRUMENT_SAMPLE_STORE)"
+analyze-downloaded-real-musicnet-chord-misses: scripts/analyze_musicnet_chord_misses.py
+	$(PYTHON) scripts/analyze_musicnet_chord_misses.py "$(MUSICNET_FULL_ATTRIBUTE_OUTPUT)"
 
-migrate-sample-build-directories: scripts/migrate_sample_build_directories.py
-	$(PYTHON) scripts/migrate_sample_build_directories.py --build "$(BUILD_DIR)" --store "$(INSTRUMENT_SAMPLE_STORE)"
+.PHONY: summarize-downloaded-real-musicnet-attributes summarize-downloaded-real-musicnet-routing test-summarize-musicnet-routing audit-dominant-seventh-extension test-audit-dominant-seventh-extension
+summarize-downloaded-real-musicnet-attributes: scripts/summarize_musicnet_attributes.py
+	$(PYTHON) scripts/summarize_musicnet_attributes.py "$(MUSICNET_FULL_ATTRIBUTE_OUTPUT)"
 
-inspect-build-sample-relocation: scripts/relocate_build_sample_directories.sh
-	bash scripts/relocate_build_sample_directories.sh --dry-run
+summarize-downloaded-real-musicnet-routing: $(MUSICNET_FULL_ATTRIBUTE_OUTPUT) scripts/summarize_musicnet_routing.py
+	$(PYTHON) scripts/summarize_musicnet_routing.py "$(MUSICNET_FULL_ATTRIBUTE_OUTPUT)" --output "$(MUSICNET_ROUTING_OUTPUT)"
 
-compare-build-sample-relocation-conflicts: scripts/relocate_build_sample_directories.sh
-	bash scripts/relocate_build_sample_directories.sh --compare-conflicts
+# Compare the same normalized raw-chroma predicate across independent chord
+# corpora before any dominant-seventh display extension is considered.
+audit-dominant-seventh-extension: scripts/audit_dominant_seventh_extensions.py
+	@for path in "$(MUSICNET_FULL_ATTRIBUTE_OUTPUT)" "$(GAPS_GUITAR_FULL_ATTRIBUTE_TSV)" "$(BUILD_DIR)/guitar_chord_mix_attributes.tsv" "$(GUITAR_TECHS_CHORD_ATTRIBUTE_TSV)"; do test -s "$$path" || { printf '%s\n' "missing cached dominant-seventh audit input: $$path"; exit 2; }; done
+	@tmp="$(DOMINANT_SEVENTH_EXTENSION_AUDIT).$$$$.tmp"; $(PYTHON) scripts/audit_dominant_seventh_extensions.py "$(MUSICNET_FULL_ATTRIBUTE_OUTPUT)" "$(GAPS_GUITAR_FULL_ATTRIBUTE_TSV)" "$(BUILD_DIR)/guitar_chord_mix_attributes.tsv" "$(GUITAR_TECHS_CHORD_ATTRIBUTE_TSV)" > "$$tmp" && mv "$$tmp" "$(DOMINANT_SEVENTH_EXTENSION_AUDIT)"
+	@cat "$(DOMINANT_SEVENTH_EXTENSION_AUDIT)"
 
-relocate-build-sample-directories: scripts/relocate_build_sample_directories.sh
-	bash scripts/relocate_build_sample_directories.sh --apply
+test-audit-dominant-seventh-extension: tests/test_audit_dominant_seventh_extensions.py scripts/audit_dominant_seventh_extensions.py
+	$(PYTHON) tests/test_audit_dominant_seventh_extensions.py
 
-deduplicate-build-sample-directories: scripts/relocate_build_sample_directories.sh
-	bash scripts/relocate_build_sample_directories.sh --deduplicate-identical
+.PHONY: analyze-choir-chord-traits
+analyze-choir-chord-traits: scripts/summarize_musicnet_attributes.py
+	@for path in "$(DAGSTUHL_CHOIRSET_ATTRIBUTE_OUTPUT)" "$(CHORAL_SINGING_DATASET_ATTRIBUTE_OUTPUT)" "$(ESMUC_CHOIR_DATASET_ATTRIBUTE_OUTPUT)"; do test -s "$$path" || { printf '%s\n' "missing cached choir chord input: $$path"; exit 2; }; done
+	@for path in "$(DAGSTUHL_CHOIRSET_ATTRIBUTE_OUTPUT)" "$(CHORAL_SINGING_DATASET_ATTRIBUTE_OUTPUT)" "$(ESMUC_CHOIR_DATASET_ATTRIBUTE_OUTPUT)"; do printf '%s\n' "=== $$path ==="; $(PYTHON) scripts/summarize_musicnet_attributes.py "$$path"; done
 
-merge-build-sample-directories: scripts/relocate_build_sample_directories.sh
-	bash scripts/relocate_build_sample_directories.sh --merge-nonconflicting
+.PHONY: audit-global-chord-confidence
+audit-global-chord-confidence: scripts/audit_global_chord_confidence.py
+	@for path in "$(MUSICNET_FULL_ATTRIBUTE_OUTPUT)" "$(DAGSTUHL_CHOIRSET_ATTRIBUTE_OUTPUT)" "$(CHORAL_SINGING_DATASET_ATTRIBUTE_OUTPUT)" "$(ESMUC_CHOIR_DATASET_ATTRIBUTE_OUTPUT)"; do test -s "$$path" || { printf '%s\n' "missing cached global-chord confidence input: $$path"; exit 2; }; done
+	@tmp="$(GLOBAL_CHORD_CONFIDENCE_AUDIT).$$$$.tmp"; $(PYTHON) scripts/audit_global_chord_confidence.py "$(MUSICNET_FULL_ATTRIBUTE_OUTPUT)" "$(DAGSTUHL_CHOIRSET_ATTRIBUTE_OUTPUT)" "$(CHORAL_SINGING_DATASET_ATTRIBUTE_OUTPUT)" "$(ESMUC_CHOIR_DATASET_ATTRIBUTE_OUTPUT)" > "$$tmp" && mv "$$tmp" "$(GLOBAL_CHORD_CONFIDENCE_AUDIT)" && cat "$(GLOBAL_CHORD_CONFIDENCE_AUDIT)"
+
+.PHONY: test-audit-global-chord-confidence
+test-audit-global-chord-confidence: tests/test_audit_global_chord_confidence.py scripts/audit_global_chord_confidence.py
+	$(PYTHON) tests/test_audit_global_chord_confidence.py
+
+test-summarize-musicnet-routing: tests/test_summarize_musicnet_routing.py scripts/summarize_musicnet_routing.py
+	$(PYTHON) tests/test_summarize_musicnet_routing.py
+
+.PHONY: inspect-downloaded-real-musicnet-chord-traits
+inspect-downloaded-real-musicnet-chord-traits: scripts/inspect_musicnet_chord_traits.py
+	$(PYTHON) scripts/inspect_musicnet_chord_traits.py "$(MUSICNET_FULL_ATTRIBUTE_OUTPUT)"
+
+analyze-downloaded-real-musicnet-recording: $(BUILD_DIR)/analyzer_musicnet prepare-real-musicnet scripts/run_musicnet_gate.sh
+	@test -n "$(MUSICNET_ANALYSIS_RECORDING_IDS)" || { printf '%s\n' "set MUSICNET_ANALYSIS_RECORDING_IDS=<MusicNet id>" >&2; exit 2; }
+	MUSIC_ANALYZER_MUSICNET_RECORDING_IDS="$(MUSICNET_ANALYSIS_RECORDING_IDS)" MUSIC_ANALYZER_MUSICNET_REQUIRED=1 MUSIC_ANALYZER_MUSICNET_REQUIRED_RECORDINGS=1 MUSIC_ANALYZER_MUSICNET_REQUIRED_WINDOWS=1 MUSIC_ANALYZER_MUSICNET_MAX_RECORDINGS="$(MUSICNET_ANALYSIS_MAX_RECORDINGS)" MUSIC_ANALYZER_MUSICNET_MAX_WINDOWS_PER_RECORDING=12 MUSIC_ANALYZER_MUSICNET_MIN_RECALL_PERCENT=0 MUSIC_ANALYZER_MUSICNET_MIN_PRECISION_PERCENT=0 MUSIC_ANALYZER_MUSICNET_MIN_CHORD_RECALL_PERCENT=0 MUSIC_ANALYZER_MUSICNET_MIN_SIMPLE_CHORD_RECALL_PERCENT=0 MUSIC_ANALYZER_MUSICNET_MIN_GLOBAL_CHORD_PRECISION_PERCENT=0 MUSIC_ANALYZER_MUSICNET_MIN_GLOBAL_SIMPLE_CHORD_PRECISION_PERCENT=0 MUSIC_ANALYZER_MUSICNET_MIN_GLOBAL_SIMPLE_CHORD_RECALL_PERCENT=0 MUSIC_ANALYZER_MUSICNET_MIN_CHORD_CHECKS=1 $(SHELL) scripts/run_musicnet_gate.sh "$(BUILD_DIR)/analyzer_musicnet" "$(MUSICNET_EXTRACT_DIR)" "$(MUSICNET_RECORDING_MEASUREMENT_OUTPUT)" "" "" "$(MUSICNET_RECORDING_ATTRIBUTE_OUTPUT)"

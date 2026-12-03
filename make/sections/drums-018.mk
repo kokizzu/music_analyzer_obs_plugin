@@ -1,249 +1,141 @@
-summarize-idmt-drums-results:
-	python3 scripts/summarize_idmt_drums_results.py
-inspect-analyzer-case-hihat-regression:
-	python3 scripts/inspect_analyzer_case_hihat_regression.py
-wait-analyzer-cases-process:
-	python3 scripts/wait_analyzer_cases_process.py
-report-analyzer-cases-process:
-	python3 scripts/report_analyzer_cases_process.py
-plan-stop-duplicate-analyzer-cases:
-	python3 scripts/manage_duplicate_analyzer_cases.py plan
 
-apply-stop-duplicate-analyzer-cases:
-	python3 scripts/manage_duplicate_analyzer_cases.py apply
-test-analyzer-hihat-regression:
-	/bin/sh scripts/run_analyzer_hihat_regression.sh
-inspect-drum-transient-gate:
-	python3 scripts/inspect_drum_transient_gate.py
-inspect-mdb-hihat-trigger-evidence:
-	python3 scripts/inspect_mdb_hihat_trigger_evidence.py
-inspect-analyzer-test-object-rule:
-	python3 scripts/inspect_analyzer_test_object_rule.py
-test-analyzer-cases-logged:
-	python3 scripts/run_analyzer_cases_logged.py
 
-summarize-analyzer-cases-log:
-	python3 scripts/summarize_analyzer_cases_log.py
-list-real-note-test-targets:
-	python3 scripts/list_real_note_test_targets.py
-inspect-analyzer-cases-main:
-	python3 scripts/inspect_analyzer_cases_main.py
-summarize-hf-ride-primary-misses:
-	python3 scripts/summarize_hf_ride_primary_misses.py
-inspect-drum-sample-verbose-controls:
-	python3 scripts/inspect_drum_sample_verbose_controls.py
+test-real-note-octave-display-aliases: tests/test_measure_real_note_octave_display_aliases.py scripts/measure_real_note_octave_display_aliases.py
+	$(PYTHON) tests/test_measure_real_note_octave_display_aliases.py
 
-print-drum-sample-verbose-controls:
-	python3 scripts/print_drum_sample_verbose_controls.py
+test-sample-manifest-summary: tests/test_summarize_sample_manifests.py scripts/summarize_sample_manifests.py scripts/run_with_duration.sh
+	$(RUN_WITH_DURATION) test_sample_manifest_summary $(PYTHON) tests/test_summarize_sample_manifests.py
 
-inspect-drum-sample-verbose-output:
-	python3 scripts/inspect_drum_sample_verbose_output.py
+test-instrument-sample-attribute-summary: tests/test_summarize_instrument_sample_attributes.py scripts/summarize_instrument_sample_attributes.py
+	$(PYTHON) tests/test_summarize_instrument_sample_attributes.py
 
-inspect-hf-drum-kit-target:
-	python3 scripts/inspect_make_target.py
+test-instrument-sample-owner-buckets: tests/test_inspect_instrument_sample_owner_buckets.py scripts/inspect_instrument_sample_owner_buckets.py
+	$(PYTHON) tests/test_inspect_instrument_sample_owner_buckets.py
 
-report-hf-ride-primary-attributes: build/hf_drum_kit_primary_attribute_rows_ride.tsv
-	python3 scripts/report_hf_ride_primary_attributes.py
+test-filter-instrument-attribute-rows: tests/test_filter_instrument_attribute_rows.py scripts/filter_instrument_attribute_rows.py
+	$(PYTHON) tests/test_filter_instrument_attribute_rows.py
 
-inspect-primary-drum-arbitration:
-	python3 scripts/inspect_primary_drum_arbitration.py
+test-filter-drum-attribute-rows: tests/test_filter_drum_attribute_rows.py scripts/filter_drum_attribute_rows.py
+	$(PYTHON) tests/test_filter_drum_attribute_rows.py
 
-inspect-hihat-ride-arbitration:
-	python3 scripts/inspect_hihat_ride_arbitration.py
+test-instrument-owner-patterns: tests/test_find_instrument_owner_patterns.py scripts/find_instrument_owner_patterns.py
+	$(PYTHON) tests/test_find_instrument_owner_patterns.py
 
-evaluate-hihat-ride-primary-recovery: build/hf_drum_kit_primary_attribute_rows_ride.tsv build/hf_drum_kit_primary_attribute_rows_hihat.tsv
-	python3 scripts/evaluate_hihat_ride_primary_recovery.py
+test-refresh-analyzer-detected-attribute-rows: tests/test_refresh_analyzer_detected_attribute_rows.py scripts/refresh_analyzer_detected_attribute_rows.py
+	$(PYTHON) tests/test_refresh_analyzer_detected_attribute_rows.py
 
-report-hf-drum-test-status:
-	python3 scripts/report_hf_drum_test_status.py
+test-print-analyzer-detected-attributes: tests/test_print_analyzer_detected_attributes.py scripts/print_analyzer_detected_attributes.py
+	$(PYTHON) tests/test_print_analyzer_detected_attributes.py
 
-report-hf-snare-ride-hihat-collisions: build/hf_drum_kit_primary_attribute_rows_snare.tsv
-	python3 scripts/report_hf_snare_ride_hihat_collisions.py
+test-analyzer-pattern-report: tests/test_report_analyzer_attribute_patterns.py scripts/report_analyzer_attribute_patterns.py
+	$(PYTHON) tests/test_report_analyzer_attribute_patterns.py
 
-verify-drum-regression-targets:
-	python3 scripts/verify_drum_regression_targets.py
+test-detector-route-report-summary: tests/test_summarize_detector_route_report.py scripts/summarize_detector_route_report.py
+	$(PYTHON) tests/test_summarize_detector_route_report.py
 
-test-drum-regressions-parallel: verify-drum-regression-targets
-	python3 scripts/run_drum_regressions_parallel.py
+test-measure-analyzer-patterns-target: tests/test_measure_analyzer_patterns_makefile.py Makefile
+	$(PYTHON) tests/test_measure_analyzer_patterns_makefile.py
 
-report-drum-regression-logs:
-	python3 scripts/report_drum_regression_logs.py
+test-build-sharded-tsv: tests/test_build_sharded_tsv.py scripts/build_sharded_tsv.sh
+	$(PYTHON) tests/test_build_sharded_tsv.py
 
-report-drum-test-controls:
-	python3 scripts/report_drum_test_controls.py
+test-egmd-miss-analysis: tests/test_analyze_egmd_misses.py scripts/analyze_egmd_misses.py
+	$(PYTHON) tests/test_analyze_egmd_misses.py
 
-report-external-fixture-links:
-	python3 scripts/report_external_fixture_links.py
+test-egmd-drum-attribute-summary: tests/test_summarize_egmd_drum_attributes.py scripts/summarize_egmd_drum_attributes.py
+	$(PYTHON) tests/test_summarize_egmd_drum_attributes.py
 
-profile-drum-primary-confusions: build/analyzer_drum_samples
-	python3 scripts/profile_drum_primary_confusions.py
+.PHONY: test-egmd-drum-recovery-eval evaluate-mdb-drum-recovery evaluate-star-drum-recovery
+test-egmd-drum-recovery-eval: tests/test_evaluate_egmd_drum_recovery.py scripts/evaluate_egmd_drum_recovery.py scripts/summarize_egmd_drum_attributes.py
+	$(PYTHON) tests/test_evaluate_egmd_drum_recovery.py
 
-profile-drum-primary-confusions-hihat: build/analyzer_drum_samples
-	DRUM_PROFILE_CATEGORY=hihat python3 scripts/profile_drum_primary_confusions.py
+.PHONY: test-search-egmd-false-positive-caps
+test-search-egmd-false-positive-caps: tests/test_search_egmd_false_positive_caps.py scripts/search_egmd_false_positive_caps.py scripts/evaluate_egmd_drum_recovery.py
+	$(PYTHON) tests/test_search_egmd_false_positive_caps.py
 
-profile-drum-primary-confusions-snare: build/analyzer_drum_samples
-	DRUM_PROFILE_CATEGORY=snare python3 scripts/profile_drum_primary_confusions.py
+evaluate-mdb-drum-recovery: analyze-mdb-drums-misses scripts/evaluate_egmd_drum_recovery.py scripts/summarize_egmd_drum_attributes.py
+	$(PYTHON) scripts/evaluate_egmd_drum_recovery.py "$(MDB_DRUMS_MISS_LOG)" $(DRUM_RECOVERY_ARGS)
 
-profile-drum-primary-confusions-ride: build/analyzer_drum_samples
-	DRUM_PROFILE_CATEGORY=ride python3 scripts/profile_drum_primary_confusions.py
+evaluate-star-drum-recovery: analyze-star-drums-misses scripts/evaluate_egmd_drum_recovery.py scripts/summarize_egmd_drum_attributes.py
+	$(PYTHON) scripts/evaluate_egmd_drum_recovery.py "$(STAR_DRUMS_MISS_LOG)" $(DRUM_RECOVERY_ARGS)
 
-test-drum-tom-primary-regression: build/analyzer_drum_samples
-	python3 scripts/test_drum_tom_primary_regression.py
+test-drum-debug-row-analysis: tests/test_analyze_drum_debug_rows.py scripts/analyze_drum_debug_rows.py
+	$(PYTHON) tests/test_analyze_drum_debug_rows.py
 
-report-drum-tom-body-snare-tie-tom: build/analyzer_drum_samples
-	DRUM_RULE_HIT_CATEGORY=tom python3 scripts/report_drum_rule_hits.py
+test-drum-primary-analysis: tests/test_analyze_drum_primary_debug.py tests/test_evaluate_drum_rule_grid.py tests/test_evaluate_drum_tom_bleed_caps.py tests/test_find_drum_attribute_patterns.py scripts/analyze_drum_primary_debug.py scripts/evaluate_drum_rule_grid.py scripts/evaluate_drum_tom_bleed_caps.py scripts/find_drum_attribute_patterns.py
+	$(PYTHON) tests/test_analyze_drum_primary_debug.py
+	$(PYTHON) tests/test_evaluate_drum_rule_grid.py
+	$(PYTHON) tests/test_evaluate_drum_tom_bleed_caps.py
+	$(PYTHON) tests/test_find_drum_attribute_patterns.py
 
-report-drum-tom-body-snare-tie-snare: build/analyzer_drum_samples
-	DRUM_RULE_HIT_CATEGORY=snare python3 scripts/report_drum_rule_hits.py
+test-drum-gate-matrix-summary: tests/test_summarize_drum_gate_matrix.py scripts/summarize_drum_gate_matrix.py
+	$(PYTHON) tests/test_summarize_drum_gate_matrix.py
 
-report-drum-classifier-source:
-	python3 scripts/report_drum_classifier_source.py
+test-compare-drum-primary-scores: tests/test_compare_drum_primary_scores.py scripts/compare_drum_primary_scores.py
+	$(PYTHON) tests/test_compare_drum_primary_scores.py
 
-report-spread-rim-ride-hihat-collisions: build/drum_spread_exact_attribute_rows_rim.tsv
-	python3 scripts/report_spread_rim_ride_hihat_collisions.py
+test-compare-drum-gate-summaries: tests/test_compare_drum_gate_summaries.py scripts/compare_drum_gate_summaries.py
+	$(PYTHON) tests/test_compare_drum_gate_summaries.py
 
-report-spread-drum-shards:
-	python3 scripts/report_spread_drum_shards.py
+test-drum-active-threshold-simulation: tests/test_simulate_drum_active_thresholds.py scripts/simulate_drum_active_thresholds.py
+	$(PYTHON) tests/test_simulate_drum_active_thresholds.py
 
-inspect-complex-real-timbres:
-	python3 scripts/inspect_complex_real_timbres.py
+test-drum-active-false-summary: tests/test_summarize_drum_active_false_rows.py scripts/summarize_drum_active_false_rows.py
+	$(PYTHON) tests/test_summarize_drum_active_false_rows.py
 
-list-ready-real-audio-evidence:
-	python3 scripts/list_ready_real_audio_evidence.py
+test-drum-rule-flag-summary: tests/test_summarize_drum_rule_flags.py scripts/summarize_drum_rule_flags.py
+	$(PYTHON) tests/test_summarize_drum_rule_flags.py
 
-summarize-gaps-guitar-attributes:
-	python3 scripts/summarize_gaps_guitar_attributes.py
+test-drum-active-false-patterns: tests/test_find_drum_active_false_patterns.py scripts/find_drum_active_false_patterns.py
+	$(PYTHON) tests/test_find_drum_active_false_patterns.py
 
-inspect-caged-root-regression:
-	python3 scripts/inspect_caged_root_regression.py
+test-real-goal-script: tests/test_run_real_goal_gate.py tests/run_real_goal_gate.py
+	$(PYTHON) tests/test_run_real_goal_gate.py
 
-inspect-analyzer-hihat-regression-test:
-	python3 scripts/inspect_analyzer_hihat_regression_test.py
+prepare-real-goal-fixtures-parallel: $(URMP_FIXTURE_ARCHIVE) tests/generate_musicnet_fixture.py tests/generate_medleydb_fixture.py tests/generate_musdb_fixture.py tests/generate_slakh_fixture.py tests/generate_choralsynth_fixture.py tests/generate_cocochorales_fixture.py tests/generate_synthsod_fixture.py tests/generate_polyvocal_fixture.py tests/generate_prepared_multitrack_fixture.py tests/generate_multtipop_fixture.py tests/generate_spheres_fixture.py tests/generate_guitarset_fixture.py tests/generate_maestro_fixture.py tests/generate_egmd_fixture.py scripts/run_with_duration.sh | $(BUILD_DIR)
+	rm -rf $(REAL_GOAL_FIXTURE_DIR)
+	mkdir -p $(REAL_GOAL_FIXTURE_DIR)
+	+$(RUN_WITH_DURATION) real_goal_fixture_generation_parallel $(MAKE) $(PARALLEL_TEST_MAKE_JOBS) $(REAL_GOAL_FIXTURE_PREP_TARGETS)
 
-inspect-analyzer-caged-root-runtime: build/analyzer_test.o tests/analyzer_caged_root_regression.cpp scripts/run_analyzer_caged_root_regression.sh
-	sh scripts/run_analyzer_caged_root_regression.sh
+prepare-real-goal-urmp-fixture: $(URMP_FIXTURE_ARCHIVE) | $(BUILD_DIR)
+	$(TAR) -xzf $(URMP_FIXTURE_ARCHIVE) -C $(REAL_GOAL_FIXTURE_DIR)
+	+$(MAKE) decode-urmp-fixture URMP_FIXTURE_DIR=$(REAL_GOAL_URMP_FIXTURE_DIR)
 
-inspect-analysis-snapshot:
-	python3 scripts/inspect_analysis_snapshot.py
+prepare-real-goal-musicnet-fixture: tests/generate_musicnet_fixture.py | $(BUILD_DIR)
+	$(PYTHON) tests/generate_musicnet_fixture.py $(REAL_GOAL_MUSICNET_FIXTURE_DIR)
 
-inspect-chord-template-ranking:
-	python3 scripts/inspect_chord_template_ranking.py
+prepare-real-goal-medleydb-fixture: tests/generate_medleydb_fixture.py | $(BUILD_DIR)
+	$(PYTHON) tests/generate_medleydb_fixture.py $(REAL_GOAL_MEDLEYDB_FIXTURE_DIR)
 
-inspect-global-chord-path:
-	python3 scripts/inspect_global_chord_path.py
+prepare-real-goal-musdb-fixture: tests/generate_musdb_fixture.py | $(BUILD_DIR)
+	$(PYTHON) tests/generate_musdb_fixture.py $(REAL_GOAL_MUSDB_FIXTURE_DIR)
 
-inspect-global-chord-tracking:
-	python3 scripts/inspect_global_chord_tracking.py
+prepare-real-goal-slakh-fixture: tests/generate_slakh_fixture.py | $(BUILD_DIR)
+	$(PYTHON) tests/generate_slakh_fixture.py $(REAL_GOAL_SLAKH_FIXTURE_DIR)
 
-inspect-mixed-global-display-chord:
-	python3 scripts/inspect_mixed_global_display_chord.py
+prepare-real-goal-choralsynth-fixture: tests/generate_choralsynth_fixture.py | $(BUILD_DIR)
+	$(PYTHON) tests/generate_choralsynth_fixture.py $(REAL_GOAL_CHORALSYNTH_FIXTURE_DIR)
 
-inspect-stronger-chord:
-	python3 scripts/inspect_stronger_chord.py
+prepare-real-goal-cocochorales-fixture: tests/generate_cocochorales_fixture.py | $(BUILD_DIR)
+	$(PYTHON) tests/generate_cocochorales_fixture.py $(REAL_GOAL_COCOCHORALES_FIXTURE_DIR)
 
-inspect-global-chroma-construction:
-	python3 scripts/inspect_global_chroma_construction.py
+prepare-real-goal-synthsod-fixture: tests/generate_synthsod_fixture.py | $(BUILD_DIR)
+	$(PYTHON) tests/generate_synthsod_fixture.py $(REAL_GOAL_SYNTHSOD_FIXTURE_DIR)
 
-plan-stage-verified-drum-changes:
-	python3 scripts/plan_stage_verified_drum_changes.py
+prepare-real-goal-polyvocal-fixture: tests/generate_polyvocal_fixture.py | $(BUILD_DIR)
+	$(PYTHON) tests/generate_polyvocal_fixture.py $(REAL_GOAL_POLYVOCAL_FIXTURE_DIR)
 
-list-idmt-drum-evidence:
-	python3 scripts/list_idmt_drum_evidence.py
+prepare-real-goal-prepared-multitrack-fixture: tests/generate_prepared_multitrack_fixture.py | $(BUILD_DIR)
+	$(PYTHON) tests/generate_prepared_multitrack_fixture.py $(REAL_GOAL_PREPARED_MULTITRACK_FIXTURE_DIR)
 
-summarize-idmt-hihat-attributes:
-	python3 scripts/summarize_idmt_hihat_attributes.py
+prepare-real-goal-multtipop-fixture: tests/generate_multtipop_fixture.py | $(BUILD_DIR)
+	$(PYTHON) tests/generate_multtipop_fixture.py $(REAL_GOAL_MULTTIPOP_FIXTURE_DIR) --with-audio
 
-evaluate-idmt-hihat-recovery:
-	python3 scripts/evaluate_idmt_hihat_recovery.py
-.PHONY: inspect-idmt-hihat-suppression
-inspect-idmt-hihat-suppression:
-	python3 scripts/inspect_idmt_hihat_suppression.py
-.PHONY: evaluate-gaps-guitar-misses
-evaluate-gaps-guitar-misses:
-	python3 scripts/evaluate_gaps_guitar_misses.py
-.PHONY: inspect-make-targets
-inspect-make-targets:
-	python3 scripts/inspect_make_targets.py
-.PHONY: inspect-vocal-make-targets
-inspect-vocal-make-targets:
-	python3 scripts/inspect_make_targets.py vocal
-.PHONY: report-vocalset-test-state
-report-vocalset-test-state:
-	python3 scripts/report_vocalset_test_state.py
-.PHONY: wait-vocalset-test-state
-wait-vocalset-test-state:
-	python3 scripts/wait_vocalset_test_state.py
-.PHONY: inspect-guitar-chord-primary-promotion
-inspect-guitar-chord-primary-promotion:
-	python3 scripts/inspect_guitar_chord_primary_promotion.py
-.PHONY: inspect-guitar-extension-promotion-core
-inspect-guitar-extension-promotion-core:
-	$(PYTHON) scripts/inspect_source_range.py src/analyzer.cpp 18670 18870
-.PHONY: report-analyzer-build-state
-report-analyzer-build-state:
-	python3 scripts/report_analyzer_build_state.py
-.PHONY: test-gaps-guitar-full-primary-display
-test-gaps-guitar-full-primary-display: analyze-gaps-guitar-full-attributes
-	python3 tests/check_gaps_guitar_primary_display.py build/gaps_guitar_full_attributes.tsv 177
-.PHONY: summarize-real-audio-fixture-coverage
-summarize-real-audio-fixture-coverage:
-	python3 scripts/summarize_real_audio_fixture_coverage.py
-.PHONY: inspect-fret-zealot-current
-inspect-fret-zealot-current:
-	python3 scripts/inspect_fret_zealot_current.py
+prepare-real-goal-spheres-fixture: tests/generate_spheres_fixture.py | $(BUILD_DIR)
+	$(PYTHON) tests/generate_spheres_fixture.py $(REAL_GOAL_SPHERES_FIXTURE_DIR)
 
-.PHONY: inspect-real-audio-targets
-inspect-real-audio-targets:
-	python3 scripts/inspect_make_target_name.py summarize-real-audio-fixture-coverage list-ready-real-audio-evidence
+prepare-real-goal-guitarset-fixture: tests/generate_guitarset_fixture.py | $(BUILD_DIR)
+	$(PYTHON) tests/generate_guitarset_fixture.py $(REAL_GOAL_GUITARSET_FIXTURE_DIR)
 
-.PHONY: list-real-note-corpus-targets
-list-real-note-corpus-targets:
-	python3 scripts/list_make_targets_matching.py bass piano vocal real-note musicnet maestro maps iowa urmp
-
-.PHONY: audit-high-bass-ownership
-audit-high-bass-ownership:
-	python3 scripts/audit_high_bass_ownership.py
-
-.PHONY: inspect-bass-recovery-source
-inspect-bass-recovery-source:
-	python3 scripts/inspect_bass_recovery_source.py
-
-.PHONY: inspect-other-display-source
-inspect-other-display-source:
-	python3 scripts/inspect_other_display_source.py
-.PHONY: inspect-fret-zealot-scale
-inspect-fret-zealot-scale:
-	python3 scripts/diagnose_fret_zealot_scale.py
-
-.PHONY: test-fret-zealot-scale-reconciliation
-test-fret-zealot-scale-reconciliation:
-	python3 tests/check_fret_zealot_scale_reconciliation.py
-
-.PHONY: summarize-melodic-drum-false-positives
-summarize-melodic-drum-false-positives:
-	python3 scripts/summarize_melodic_drum_false_positives.py build/real_note_full_mix_attributes.tsv
-
-summarize-real-note-row-confusion:
-	python3 scripts/summarize_real_note_row_confusion.py build/real_note_full_mix_attributes.tsv
-
-inspect-note-owner-classifier:
-	python3 scripts/inspect_note_owner_classifier.py
-
-inspect-guitar-octave-shadow:
-	python3 scripts/inspect_guitar_octave_shadow.py
-
-inspect-analyzer-case-hihat-decay:
-	python3 scripts/inspect_analyzer_case_context.py 'OBS hihat decay guard'
-
-inspect-analyzer-case-distorted-guitar-chord:
-	python3 scripts/inspect_analyzer_case_context.py 'complex real timbre distorted guitar chord'
-
-inspect-chord-dim-alias:
-	python3 scripts/inspect_chord_dim_alias.py
-
-list-analyzer-test-targets:
-	python3 scripts/list_analyzer_test_targets.py
-
-.PHONY: inspect-fret-zealot-sync
-inspect-fret-zealot-sync:
-	python3 scripts/inspect_fret_zealot_sync.py
+prepare-real-goal-maestro-fixture: tests/generate_maestro_fixture.py | $(BUILD_DIR)
+	$(PYTHON) tests/generate_maestro_fixture.py $(REAL_GOAL_MAESTRO_FIXTURE_DIR)

@@ -1,3 +1,6 @@
+BACH10_MF0_SYNTH_SHARD_OUTS := $(addprefix $(BUILD_DIR)/bach10_mf0_synth_samples_shard_,$(addsuffix .out,$(BACH10_MF0_SYNTH_SHARD_INDEXES)))
+BACH10_MF0_SYNTH_LOCK_DIR ?= $(BUILD_DIR)/bach10_mf0_synth_samples.lock
+
 BACH10_MF0_SYNTH_TEST_MAKE_JOBS = $(if $(filter -j%,$(MAKEFLAGS)),,-j$(words $(BACH10_MF0_SYNTH_SHARD_INDEXES)))
 DIRECT_FIT_SMALL_FIXTURE_DIR := $(BUILD_DIR)/direct-fit-small-fixture
 MUSICNET_FIXTURE_DIR := $(BUILD_DIR)/musicnet-fixture
@@ -135,5 +138,3 @@ DRUM_SAMPLE_FULL_SHARD_OUTS := $(addprefix $(BUILD_DIR)/drum_samples_full_shard_
 DRUM_SAMPLE_FULL_LOCK_DIR ?= $(BUILD_DIR)/drum_samples_full.lock
 DRUM_FULL_EXACT_ATTRIBUTE_LOCK_DIR ?= $(BUILD_DIR)/drum_full_exact_attribute_rows.lock
 DRUM_FULL_MERGED_EXPECTED_ATTRIBUTE_LOCK_DIR ?= $(BUILD_DIR)/drum_full_merged_expected_attribute_rows.lock
-DRUM_FULL_EXACT_ATTRIBUTE_PARTS := $(addprefix $(BUILD_DIR)/drum_full_exact_attribute_rows_,$(addsuffix .tsv,$(DRUM_SAMPLE_FULL_SHARD_IDS)))
-DRUM_FULL_MERGED_EXPECTED_ATTRIBUTE_PARTS := $(addprefix $(BUILD_DIR)/drum_full_merged_expected_attribute_rows_,$(addsuffix .tsv,$(DRUM_SAMPLE_FULL_SHARD_IDS)))

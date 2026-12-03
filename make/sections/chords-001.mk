@@ -1,3 +1,5 @@
+MEASURE_REAL_NOTE_WEAK_EXPECTED_PATTERN_ARGS ?= --top-buckets 8 --limit 8 --min-positive-samples 20 --max-negative-samples 20 --max-conditions 2 --beam-width 240 --show-examples 1 --show-near-misses 4 --protected-scope all --include-row-context --profile-fields 5
+
 MEASURE_REAL_NOTE_WEAK_VISUAL_EXPECTED_PATTERN_ARGS ?= --top-buckets 8 --limit 8 --min-positive-samples 20 --max-negative-samples 20 --max-conditions 2 --beam-width 240 --show-examples 1 --show-near-misses 4 --protected-scope all --include-row-context --profile-fields 5
 REAL_NOTE_PATTERN_EXTRA_CANDIDATE_PATHS ?=
 REAL_NOTE_PATTERN_EXTRA_CANDIDATE_ARGS = $(foreach path,$(REAL_NOTE_PATTERN_EXTRA_CANDIDATE_PATHS),--extra-candidate-path "$(path)")
@@ -125,5 +127,3 @@ BACH10_MF0_SYNTH_MIN_GLOBAL_SIMPLE_CHORD_RECALL_PERCENT ?= 50
 BACH10_MF0_SYNTH_SHARDS ?= 4
 BACH10_MF0_SYNTH_SHARD_INDEXES := $(shell i=0; while [ $$i -lt $(BACH10_MF0_SYNTH_SHARDS) ]; do printf '%s ' $$i; i=$$((i + 1)); done)
 BACH10_MF0_SYNTH_SHARD_TARGETS := $(addprefix test-bach10-mf0-synth-samples-shard-,$(BACH10_MF0_SYNTH_SHARD_INDEXES))
-BACH10_MF0_SYNTH_SHARD_OUTS := $(addprefix $(BUILD_DIR)/bach10_mf0_synth_samples_shard_,$(addsuffix .out,$(BACH10_MF0_SYNTH_SHARD_INDEXES)))
-BACH10_MF0_SYNTH_LOCK_DIR ?= $(BUILD_DIR)/bach10_mf0_synth_samples.lock

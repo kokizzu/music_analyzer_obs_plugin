@@ -1,7 +1,3 @@
-test-pitch-shifted-violin-samples test-pitch-shifted-violin-samples-parallel: REAL_NOTE_SAMPLE_REQUIRED_SAMPLES := $(PITCH_SHIFTED_VIOLIN_MIN_SAMPLES)
-test-pitch-shifted-violin-samples test-pitch-shifted-violin-samples-parallel: REAL_NOTE_SAMPLE_MIN_OTHER := $(PITCH_SHIFTED_VIOLIN_MIN_SAMPLES)
-test-pitch-shifted-violin-samples test-pitch-shifted-violin-samples-parallel: REAL_NOTE_SAMPLE_MAX_FAILURES := $(PITCH_SHIFTED_VIOLIN_MAX_FAILURES)
-test-pitch-shifted-violin-samples: test-pitch-shifted-violin-samples-parallel
 
 test-pitch-shifted-violin-samples-parallel: $(BUILD_DIR)/analyzer_real_note_samples prepare-pitch-shifted-violin-samples scripts/run_with_duration.sh scripts/check_real_note_sample_shards.py
 	+$(RUN_REAL_NOTE_SAMPLE_SHARDS)

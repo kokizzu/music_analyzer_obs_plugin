@@ -1,168 +1,94 @@
-ifneq ($(wildcard $(SCMS_DATASET_ATTRIBUTE_OUTPUT)),)
-DETECTOR_REAL_NOTE_PATTERN_OPTIONAL_CANDIDATE_PATHS += $(SCMS_DATASET_ATTRIBUTE_OUTPUT)
-endif
-ifneq ($(wildcard $(KRAISLER_ATTRIBUTE_OUTPUT)),)
-DETECTOR_REAL_NOTE_PATTERN_OPTIONAL_CANDIDATE_PATHS += $(KRAISLER_ATTRIBUTE_OUTPUT)
-endif
-ifneq ($(wildcard $(IRMAS_ATTRIBUTE_OUTPUT)),)
-DETECTOR_REAL_NOTE_PATTERN_OPTIONAL_CANDIDATE_PATHS += $(IRMAS_ATTRIBUTE_OUTPUT)
-endif
-DETECTOR_REAL_NOTE_PATTERN_OPTIONAL_PROTECTED_PATHS := $(VOCADITO_FULL_MIX_ATTRIBUTE_TSV)
-ifneq ($(wildcard $(KRAISLER_ATTRIBUTE_OUTPUT)),)
-DETECTOR_REAL_NOTE_PATTERN_OPTIONAL_PROTECTED_PATHS += $(KRAISLER_ATTRIBUTE_OUTPUT)
-endif
-ifneq ($(wildcard $(IRMAS_ATTRIBUTE_OUTPUT)),)
-DETECTOR_REAL_NOTE_PATTERN_OPTIONAL_PROTECTED_PATHS += $(IRMAS_ATTRIBUTE_OUTPUT)
-endif
-ifneq ($(wildcard $(VOCALSET_ARCHIVE)),)
-DETECTOR_REAL_NOTE_PATTERN_OPTIONAL_PROTECTED_PATHS += $(VOCALSET_DETECTED_ATTRIBUTE_ROWS)
-endif
-ifneq ($(wildcard $(INSTRUMENT_DETECTED_ATTRIBUTE_ROWS)),)
-DETECTOR_REAL_NOTE_PATTERN_OPTIONAL_PROTECTED_PATHS += $(INSTRUMENT_DETECTED_ATTRIBUTE_ROWS)
-endif
-DETECTOR_GUITAR_PATTERN_ROUTE_TARGETS :=
-ifneq ($(wildcard $(GUITAR_CHORD_MIX_MANIFEST)),)
-DETECTOR_GUITAR_PATTERN_ROUTE_TARGETS += find-guitar-chord-mix-route-patterns
-endif
-ifneq ($(wildcard $(GUITAR_TECHS_CHORD_MANIFEST)),)
-DETECTOR_GUITAR_PATTERN_ROUTE_TARGETS += find-guitar-techs-chord-route-patterns
-endif
-ifneq ($(wildcard $(EGFXSET_GUITAR_MANIFEST)),)
-DETECTOR_GUITAR_PATTERN_ROUTE_TARGETS += find-egfxset-guitar-route-patterns
-endif
-ifneq ($(wildcard $(GAPS_GUITAR_MANIFEST)),)
-DETECTOR_GUITAR_PATTERN_ROUTE_TARGETS += find-gaps-guitar-route-patterns
-endif
-ifneq ($(wildcard $(GAPS_GUITAR_FULL_MANIFEST)),)
-DETECTOR_GUITAR_PATTERN_ROUTE_TARGETS += find-gaps-guitar-full-route-patterns
-endif
-ifneq ($(wildcard $(GUITARSET_MANIFEST)),)
-DETECTOR_GUITAR_PATTERN_ROUTE_TARGETS += find-guitarset-route-patterns
-endif
-ifneq ($(wildcard $(GUITAR_TECHS_MUSIC_MANIFEST)),)
-DETECTOR_GUITAR_PATTERN_ROUTE_TARGETS += find-guitar-techs-music-route-patterns
-endif
-DETECTOR_REAL_NOTE_PATTERN_EXTRA_CANDIDATE_PATHS ?= $(DETECTOR_REAL_NOTE_PATTERN_OPTIONAL_CANDIDATE_PATHS)
-DETECTOR_REAL_NOTE_PATTERN_EXTRA_PROTECTED_PATHS ?= $(DETECTOR_REAL_NOTE_PATTERN_OPTIONAL_PROTECTED_PATHS)
-DETECTOR_IMPROVEMENT_ROUTE_SCAN_TARGETS := find-real-note-focused-row-confusion-patterns find-real-note-coverage-row-confusion-patterns find-real-note-focused-visual-row-confusion-patterns find-real-note-coverage-visual-row-confusion-patterns find-real-note-ownership-patterns evaluate-real-note-display-shadow-all evaluate-real-note-vocal-shadow-safety evaluate-real-note-vocal-display-fallback find-vocadito-full-mix-ownership-patterns find-vocadito-full-mix-broad-vocal-ownership-patterns find-vocadito-full-mix-visual-row-confusion-patterns $(DETECTOR_GUITAR_PATTERN_ROUTE_TARGETS) find-instrument-owner-patterns find-instrument-status-patterns find-drum-full-exact-attribute-patterns-cached
-TEST_FIXTURE_PARALLEL_TARGETS := test-real-note-samples test-direct-fit-small-fixture test-synthsod-fixture test-prepared-multitrack-fixture test-multtipop-audio-root-fixture
-SAMPLE_MANIFEST_SUMMARY_PATHS ?= $(sort $(wildcard $(BUILD_DIR)/*samples*/manifest.tsv $(BUILD_DIR)/*_samples/manifest.tsv $(BUILD_DIR)/*-manifest.tsv $(BUILD_DIR)/guitarset-manifest.tsv))
-.PHONY: test-detector-samples test-detector-samples-full test-detector-samples-parallel test-detector-samples-full-parallel
-.PHONY: summarize-sample-manifests test-sample-manifest-summary
 
-ifneq ($(wildcard $(DRUM_SAMPLE_SOURCE_DIR)),)
-test-drum-samples-optional: test-drum-samples-parallel
-test-drum-samples-spread-optional: test-drum-samples-spread-parallel
-test-drum-machine-samples-optional: test-drum-machine-samples-parallel
-test-drum-samples-full-optional: test-drum-samples-full
-test-drum-samples-full-parallel-optional: test-drum-samples-full-parallel
-else
-test-drum-samples-optional:
-	printf '%s\n' "test-drum-samples: skipped; missing $(DRUM_SAMPLE_SOURCE_DIR)"
-test-drum-samples-spread-optional:
-	printf '%s\n' "test-drum-samples-spread: skipped; missing $(DRUM_SAMPLE_SOURCE_DIR)"
-test-drum-machine-samples-optional:
-	printf '%s\n' "test-drum-machine-samples: skipped; missing $(DRUM_SAMPLE_SOURCE_DIR)"
-test-drum-samples-full-optional:
-	printf '%s\n' "test-drum-samples-full: skipped; missing $(DRUM_SAMPLE_SOURCE_DIR)"
-test-drum-samples-full-parallel-optional:
-	printf '%s\n' "test-drum-samples-full-parallel: skipped; missing $(DRUM_SAMPLE_SOURCE_DIR)"
-endif
+analyze-star-drums-misses: $(BUILD_DIR)/analyzer_egmd prepare-star-drums-samples scripts/analyze_egmd_misses.py
+	env MUSIC_ANALYZER_EGMD_ROOT="$(STAR_DRUMS_SAMPLE_DIR)" MUSIC_ANALYZER_EGMD_REQUIRED=1 MUSIC_ANALYZER_EGMD_REQUIRED_RECORDINGS="$(STAR_DRUMS_MIN_RECORDINGS)" MUSIC_ANALYZER_EGMD_REQUIRED_WINDOWS="$(STAR_DRUMS_REQUIRED_WINDOWS)" MUSIC_ANALYZER_EGMD_MIN_RECALL_PERCENT=0 MUSIC_ANALYZER_EGMD_MIN_WINDOW_RECALL_PERCENT=0 MUSIC_ANALYZER_EGMD_MIN_PRECISION_PERCENT=0 MUSIC_ANALYZER_EGMD_MAX_FALSE_POSITIVE_WINDOWS_PERCENT=100 MUSIC_ANALYZER_EGMD_VERBOSE_MISSES=1 MUSIC_ANALYZER_EGMD_VERBOSE_MISS_LIMIT=120 MUSIC_ANALYZER_EGMD_VERBOSE_FALSE_POSITIVES=1 MUSIC_ANALYZER_EGMD_VERBOSE_FALSE_POSITIVE_LIMIT=120 $(BUILD_DIR)/analyzer_egmd > "$(STAR_DRUMS_MISS_LOG).summary" 2> "$(STAR_DRUMS_MISS_LOG)"
+	$(PYTHON) scripts/analyze_egmd_misses.py "$(STAR_DRUMS_MISS_LOG)"
 
-ifneq ($(wildcard $(GOOD_SOUNDS_ARCHIVE)),)
-test-good-sounds-samples-optional: test-good-sounds-samples-parallel
-else
-test-good-sounds-samples-optional:
-	printf '%s\n' "test-good-sounds-samples: skipped; missing $(GOOD_SOUNDS_ARCHIVE)"
-endif
+.PHONY: analyze-star-drum-windows evaluate-star-drum-windows
+analyze-star-drum-windows: $(BUILD_DIR)/analyzer_egmd prepare-star-drums-samples
+	env MUSIC_ANALYZER_EGMD_ROOT="$(STAR_DRUMS_SAMPLE_DIR)" MUSIC_ANALYZER_EGMD_REQUIRED=1 MUSIC_ANALYZER_EGMD_REQUIRED_RECORDINGS="$(STAR_DRUMS_MIN_RECORDINGS)" MUSIC_ANALYZER_EGMD_REQUIRED_WINDOWS="$(STAR_DRUMS_REQUIRED_WINDOWS)" MUSIC_ANALYZER_EGMD_MIN_RECALL_PERCENT=0 MUSIC_ANALYZER_EGMD_MIN_WINDOW_RECALL_PERCENT=0 MUSIC_ANALYZER_EGMD_MIN_PRECISION_PERCENT=0 MUSIC_ANALYZER_EGMD_MAX_FALSE_POSITIVE_WINDOWS_PERCENT=100 MUSIC_ANALYZER_EGMD_VERBOSE_WINDOWS=1 MUSIC_ANALYZER_EGMD_VERBOSE_WINDOW_LIMIT=4000 $(BUILD_DIR)/analyzer_egmd > "$(STAR_DRUMS_MISS_LOG).windows.summary" 2> "$(STAR_DRUMS_MISS_LOG).windows"
+	@printf '%s\n' "STAR drum all-window log: $(STAR_DRUMS_MISS_LOG).windows"
 
-ifneq ($(wildcard $(IDMT_BASS_LINES_ARCHIVE)),)
-test-idmt-bass-lines-samples-optional: test-idmt-bass-lines-samples-parallel
-else
-test-idmt-bass-lines-samples-optional:
-	printf '%s\n' "test-idmt-bass-lines-samples: skipped; missing $(IDMT_BASS_LINES_ARCHIVE)"
-endif
+evaluate-star-drum-windows: analyze-star-drum-windows scripts/evaluate_egmd_drum_recovery.py
+	$(PYTHON) scripts/evaluate_egmd_drum_recovery.py "$(STAR_DRUMS_MISS_LOG).windows" $(DRUM_RECOVERY_ARGS)
 
-ifneq ($(wildcard $(IDMT_GUITAR_ARCHIVE)),)
-test-idmt-guitar-samples-optional: test-idmt-guitar-samples-parallel
-else
-test-idmt-guitar-samples-optional:
-	printf '%s\n' "test-idmt-guitar-samples: skipped; missing $(IDMT_GUITAR_ARCHIVE)"
-endif
+.PHONY: search-drum-false-positive-caps
+search-drum-false-positive-caps: analyze-mdb-drum-windows analyze-star-drum-windows scripts/search_egmd_false_positive_caps.py
+	$(PYTHON) scripts/search_egmd_false_positive_caps.py --input "MDB=$(MDB_DRUMS_WINDOW_LOG)" --input "STAR=$(STAR_DRUMS_MISS_LOG).windows"
 
-ifneq ($(wildcard $(MEDLEY_SOLOS_ARCHIVE)),)
-test-medley-solos-samples-optional: test-medley-solos-samples-parallel
-else
-test-medley-solos-samples-optional:
-	printf '%s\n' "test-medley-solos-samples: skipped; missing $(MEDLEY_SOLOS_ARCHIVE)"
-endif
+.PHONY: audit-drum-false-positive-caps test-audit-drum-false-positive-caps
+audit-drum-false-positive-caps: analyze-mdb-drum-windows analyze-star-drum-windows scripts/audit_drum_false_positive_caps.py scripts/search_egmd_false_positive_caps.py $(DRUM_FULL_EXACT_ATTRIBUTE_ROWS) $(HF_DRUM_KIT_PRIMARY_ATTRIBUTE_ROWS) $(IDMT_DRUMS_PRIMARY_ATTRIBUTE_ROWS) | $(BUILD_DIR)
+	$(PYTHON) scripts/audit_drum_false_positive_caps.py --real-input "MDB=$(MDB_DRUMS_WINDOW_LOG)" --real-input "STAR=$(STAR_DRUMS_MISS_LOG).windows" --protected "$(DRUM_FULL_EXACT_ATTRIBUTE_ROWS)" --protected "$(HF_DRUM_KIT_PRIMARY_ATTRIBUTE_ROWS)" --protected "$(IDMT_DRUMS_PRIMARY_ATTRIBUTE_ROWS)" --output "$(DRUM_FALSE_POSITIVE_CAP_AUDIT)"
 
-ifneq ($(wildcard $(MAPS_PIANO_ARCHIVE)),)
-test-maps-piano-samples-optional: test-maps-piano-samples-parallel
-test-maps-piano-note-samples-optional: test-maps-piano-note-samples-parallel
-else
-test-maps-piano-samples-optional:
-	printf '%s\n' "test-maps-piano-samples: skipped; missing $(MAPS_PIANO_ARCHIVE)"
-test-maps-piano-note-samples-optional:
-	printf '%s\n' "test-maps-piano-note-samples: skipped; missing $(MAPS_PIANO_ARCHIVE)"
-endif
+test-audit-drum-false-positive-caps: tests/test_audit_drum_false_positive_caps.py scripts/audit_drum_false_positive_caps.py
+	$(PYTHON) tests/test_audit_drum_false_positive_caps.py
 
-ifneq ($(or $(BACH10_MF0_SYNTH_SOURCE_ROOT),$(wildcard $(BACH10_MF0_SYNTH_ARCHIVE))),)
-test-bach10-mf0-synth-samples-optional: test-bach10-mf0-synth-samples-parallel
-else
-test-bach10-mf0-synth-samples-optional:
-	printf '%s\n' "test-bach10-mf0-synth-samples: skipped; missing $(BACH10_MF0_SYNTH_ARCHIVE)"
-endif
+.PHONY: audit-mdb-full-mix-false-positive-caps audit-mdb-full-mix-competing-active-contexts test-audit-drum-competing-active-contexts audit-mdb-source-scoped-contexts test-audit-drum-source-scoped-contexts
+audit-mdb-full-mix-false-positive-caps: analyze-mdb-drum-windows scripts/audit_drum_false_positive_caps.py scripts/search_egmd_false_positive_caps.py $(DRUM_FULL_EXACT_ATTRIBUTE_ROWS) $(HF_DRUM_KIT_PRIMARY_ATTRIBUTE_ROWS) $(IDMT_DRUMS_PRIMARY_ATTRIBUTE_ROWS) | $(BUILD_DIR)
+	$(PYTHON) scripts/audit_drum_false_positive_caps.py --real-input "MDB=$(MDB_DRUMS_WINDOW_LOG)" --protected "$(DRUM_FULL_EXACT_ATTRIBUTE_ROWS)" --protected "$(HF_DRUM_KIT_PRIMARY_ATTRIBUTE_ROWS)" --protected "$(IDMT_DRUMS_PRIMARY_ATTRIBUTE_ROWS)" --output "$(MDB_FULL_MIX_FALSE_POSITIVE_CAP_AUDIT)"
 
-ifneq ($(wildcard $(VOCALSET_ARCHIVE)),)
-test-vocalset-samples-optional: test-vocalset-samples-parallel
-test-vocalset-samples-full-mix-optional: test-vocalset-samples-full-mix-parallel
-else
-test-vocalset-samples-optional:
-	printf '%s\n' "test-vocalset-samples: skipped; missing $(VOCALSET_ARCHIVE)"
-test-vocalset-samples-full-mix-optional:
-	printf '%s\n' "test-vocalset-samples-full-mix: skipped; missing $(VOCALSET_ARCHIVE)"
-endif
+audit-mdb-full-mix-competing-active-contexts: analyze-mdb-drum-windows analyze-star-drum-windows scripts/audit_drum_competing_active_contexts.py scripts/evaluate_egmd_drum_recovery.py $(DRUM_FULL_EXACT_ATTRIBUTE_ROWS) $(HF_DRUM_KIT_PRIMARY_ATTRIBUTE_ROWS) $(IDMT_DRUMS_PRIMARY_ATTRIBUTE_ROWS) | $(BUILD_DIR)
+	$(PYTHON) scripts/audit_drum_competing_active_contexts.py --real-input "$(MDB_DRUMS_WINDOW_LOG)" --real-input "$(STAR_DRUMS_MISS_LOG).windows" --protected "$(DRUM_FULL_EXACT_ATTRIBUTE_ROWS)" --protected "$(HF_DRUM_KIT_PRIMARY_ATTRIBUTE_ROWS)" --protected "$(IDMT_DRUMS_PRIMARY_ATTRIBUTE_ROWS)" --output "$(MDB_FULL_MIX_COMPETING_ACTIVE_CONTEXT_AUDIT)" --runtime-replayed-context "$(MDB_COMPETING_ACTIVE_CONTEXT_RUNTIME_REPLAYED)" $(if $(MDB_COMPETING_ACTIVE_CONTEXT_RUNTIME_GAINED),--runtime-gain-context "$(MDB_COMPETING_ACTIVE_CONTEXT_RUNTIME_GAINED)")
 
-test-drum-real-world-samples-parallel: scripts/run_with_duration.sh
-	+$(RUN_WITH_DURATION) drum_real_world_samples_parallel $(MAKE) $(PARALLEL_TEST_MAKE_JOBS) $(DRUM_REAL_WORLD_SAMPLE_TARGETS)
+test-audit-drum-competing-active-contexts: tests/test_audit_drum_competing_active_contexts.py scripts/audit_drum_competing_active_contexts.py scripts/evaluate_egmd_drum_recovery.py
+	$(PYTHON) tests/test_audit_drum_competing_active_contexts.py
 
-test-drum-real-world-samples-full-parallel: scripts/run_with_duration.sh
-	+$(RUN_WITH_DURATION) drum_real_world_samples_full_parallel $(MAKE) $(PARALLEL_TEST_MAKE_JOBS) $(DRUM_REAL_WORLD_SAMPLE_FULL_TARGETS)
+audit-mdb-source-scoped-contexts: analyze-mdb-drum-windows analyze-star-drum-windows scripts/audit_drum_source_scoped_contexts.py scripts/evaluate_egmd_drum_recovery.py | $(BUILD_DIR)
+	$(PYTHON) scripts/audit_drum_source_scoped_contexts.py --real-input "$(MDB_DRUMS_WINDOW_LOG)" --real-input "$(STAR_DRUMS_MISS_LOG).windows" --output "$(MDB_SOURCE_SCOPED_CONTEXT_AUDIT)" $(MDB_SOURCE_SCOPED_CONTEXT_ARGS)
 
-test-real-world-samples-parallel: scripts/run_with_duration.sh
-	+$(RUN_WITH_DURATION) real_world_samples_parallel $(MAKE) $(PARALLEL_TEST_MAKE_JOBS) $(REAL_WORLD_SAMPLE_TARGETS)
+test-audit-drum-source-scoped-contexts: tests/test_audit_drum_source_scoped_contexts.py scripts/audit_drum_source_scoped_contexts.py scripts/evaluate_egmd_drum_recovery.py
+	$(PYTHON) tests/test_audit_drum_source_scoped_contexts.py
 
-test-real-world-samples-full-parallel: scripts/run_with_duration.sh
-	+$(RUN_WITH_DURATION) real_world_samples_full_parallel $(MAKE) $(PARALLEL_TEST_MAKE_JOBS) $(REAL_WORLD_SAMPLE_FULL_TARGETS)
+.PHONY: audit-drum-false-positive-contexts test-audit-drum-false-positive-contexts
+audit-drum-false-positive-contexts: analyze-mdb-drum-windows analyze-star-drum-windows scripts/audit_drum_false_positive_contexts.py scripts/search_egmd_false_positive_caps.py $(DRUM_FULL_EXACT_ATTRIBUTE_ROWS) $(HF_DRUM_KIT_PRIMARY_ATTRIBUTE_ROWS) $(IDMT_DRUMS_PRIMARY_ATTRIBUTE_ROWS) | $(BUILD_DIR)
+	$(PYTHON) scripts/audit_drum_false_positive_contexts.py --real-input "MDB=$(MDB_DRUMS_WINDOW_LOG)" --real-input "STAR=$(STAR_DRUMS_MISS_LOG).windows" --protected "$(DRUM_FULL_EXACT_ATTRIBUTE_ROWS)" --protected "$(HF_DRUM_KIT_PRIMARY_ATTRIBUTE_ROWS)" --protected "$(IDMT_DRUMS_PRIMARY_ATTRIBUTE_ROWS)" --output "$(DRUM_FALSE_POSITIVE_CONTEXT_AUDIT)"
 
-test-detector-samples-parallel: scripts/run_with_duration.sh
-	+$(RUN_WITH_DURATION) detector_samples_parallel $(MAKE) $(PARALLEL_TEST_MAKE_JOBS) $(DETECTOR_SAMPLE_REGRESSION_TARGETS)
+test-audit-drum-false-positive-contexts: tests/test_audit_drum_false_positive_contexts.py scripts/audit_drum_false_positive_contexts.py
+	$(PYTHON) tests/test_audit_drum_false_positive_contexts.py
 
-test-detector-samples: test-detector-samples-parallel
 
-test-detector-samples-full-parallel: scripts/run_with_duration.sh
-	+$(RUN_WITH_DURATION) detector_samples_full_parallel $(MAKE) $(PARALLEL_TEST_MAKE_JOBS) $(DETECTOR_SAMPLE_FULL_REGRESSION_TARGETS)
+.PHONY: audit-drum-recovery-candidates test-audit-drum-recovery-candidates
+audit-drum-recovery-candidates: analyze-mdb-drum-windows analyze-star-drum-windows scripts/find_egmd_drum_recovery_candidates.py | $(BUILD_DIR)
+	$(PYTHON) scripts/find_egmd_drum_recovery_candidates.py --real-input "MDB=$(MDB_DRUMS_WINDOW_LOG)" --real-input "STAR=$(STAR_DRUMS_MISS_LOG).windows" --output "$(DRUM_RECOVERY_CANDIDATE_AUDIT)"
 
-test-detector-samples-full: test-detector-samples-full-parallel
+test-audit-drum-recovery-candidates: tests/test_find_egmd_drum_recovery_candidates.py scripts/find_egmd_drum_recovery_candidates.py
+	$(PYTHON) tests/test_find_egmd_drum_recovery_candidates.py
 
-test-fixtures-parallel: $(BUILD_DIR)/analyzer_real_note_samples $(BUILD_DIR)/analyzer_urmp $(BUILD_DIR)/analyzer_musicnet $(BUILD_DIR)/analyzer_multtipop scripts/run_with_duration.sh
-	+$(RUN_WITH_DURATION) test_fixtures_parallel $(MAKE) $(PARALLEL_TEST_MAKE_JOBS) $(TEST_FIXTURE_PARALLEL_TARGETS)
+analyze-star-drum-attributes: analyze-star-drums-misses scripts/summarize_egmd_drum_attributes.py
+	$(PYTHON) scripts/summarize_egmd_drum_attributes.py "$(STAR_DRUMS_MISS_LOG)" $(DRUM_ATTRIBUTE_ARGS)
 
-test-fixtures-parallel-isolated: scripts/run_with_duration.sh
-	+$(RUN_WITH_DURATION) test_fixtures_parallel_isolated $(MAKE) REAL_GOAL_FIXTURE_DIR="$(REAL_GOAL_PARALLEL_FIXTURE_DIR)" test-fixtures-parallel
+download-medley-solos-samples: $(MEDLEY_SOLOS_METADATA) $(MEDLEY_SOLOS_ARCHIVE)
 
-test-drum-real-world-samples: scripts/run_with_duration.sh
-	+$(MAKE) test-drum-real-world-samples-parallel
+.PHONY: download-real-a2s-sax-samples
+download-real-a2s-sax-samples: $(REAL_A2S_SAX_ARCHIVE)
 
-test-drum-real-world-samples-full: scripts/run_with_duration.sh
-	+$(MAKE) test-drum-real-world-samples-full-parallel
+.PHONY: inspect-real-a2s-sax-archive
+inspect-real-a2s-sax-archive: download-real-a2s-sax-samples
+	$(TAR) -tzf "$(REAL_A2S_SAX_ARCHIVE)"
 
-test-real-world-samples: scripts/run_with_duration.sh
-	+$(MAKE) test-real-world-samples-parallel
+.PHONY: extract-real-a2s-sax-metadata
+extract-real-a2s-sax-metadata: download-real-a2s-sax-samples
+	mkdir -p "$(REAL_A2S_SAX_METADATA_DIR)"
+	$(TAR) -xzf "$(REAL_A2S_SAX_ARCHIVE)" -C "$(REAL_A2S_SAX_METADATA_DIR)" --wildcards '*/Tenor_Sax_Index.csv' '*/Dataset_Index.xlsx' '*/krn/tenor/*'
 
-test-configured-real-world-samples: tests/run_real_goal_gate.py
-	+$(PYTHON) tests/run_real_goal_gate.py optional-20 "$(MAKE)" $(REAL_GOAL_MAKE_JOBS)
+.PHONY: print-real-a2s-tenor-index inspect-real-a2s-tenor-index-cached inspect-real-a2s-sax-score-members list-detection-make-targets inspect-detection-make-target inspect-detector-source
 
-test-real-world-samples-full: scripts/run_with_duration.sh
-	+$(MAKE) test-real-world-samples-full-parallel
+list-detection-make-targets: scripts/list_detection_make_targets.py
+	$(PYTHON) scripts/list_detection_make_targets.py
+
+inspect-basic-pitch-display-fusion: scripts/inspect_basic_pitch_display_fusion.py
+	$(PYTHON) scripts/inspect_basic_pitch_display_fusion.py
+
+inspect-basic-pitch-replay-contract: scripts/inspect_basic_pitch_replay_contract.py
+	$(PYTHON) scripts/inspect_basic_pitch_replay_contract.py
+
+report-basic-pitch-owner-evidence: scripts/report_basic_pitch_owner_evidence.py
+	$(PYTHON) scripts/report_basic_pitch_owner_evidence.py
+
+inspect-full-mix-candidate-builder: scripts/inspect_full_mix_candidate_builder.py
+	$(PYTHON) scripts/inspect_full_mix_candidate_builder.py
+
+inspect-gaps-guitar-miss-evaluator: scripts/inspect_gaps_guitar_miss_evaluator.py
+	$(PYTHON) scripts/inspect_gaps_guitar_miss_evaluator.py
+
+inspect-gaps-guitar-attributes-schema: scripts/inspect_gaps_guitar_attributes_schema.py
+	$(PYTHON) scripts/inspect_gaps_guitar_attributes_schema.py

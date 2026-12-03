@@ -1,17 +1,4 @@
 
-$(MEASURE_ANALYZER_PATTERN_FULL_DRUM_EXACT_REPORT): FORCE $(BUILD_DIR)/analyzer_drum_samples scripts/find_drum_attribute_patterns.py scripts/analyze_drum_primary_debug.py | $(BUILD_DIR)
-	+@tmp="$@.$$$$.tmp"; { printf '%s\n' ""; printf '%s\n' "drum full exact pattern candidates:"; $(MAKE) find-drum-full-exact-attribute-patterns PATTERN_ARGS="$(MEASURE_DRUM_FULL_PATTERN_ARGS)"; } > "$$tmp" && mv "$$tmp" "$@"
-
-measure-analyzer-pattern-report-sections: $(MEASURE_ANALYZER_PATTERN_SECTION_OUTPUTS)
-	@true
-
-report-analyzer-patterns-from-rows: scripts/run_with_duration.sh scripts/report_analyzer_attribute_patterns.py scripts/print_analyzer_detected_attributes.py
-	+$(RUN_WITH_DURATION) analyzer_pattern_report_sections $(MAKE) $(MEASURE_ANALYZER_MAKE_JOBS) measure-analyzer-pattern-report-sections
-	@cat $(MEASURE_ANALYZER_PATTERN_SECTION_OUTPUTS)
-
-$(MEASURE_ANALYZER_CACHED_PATTERN_DETECTED_REPORT): FORCE require-cached-analyzer-attribute-rows scripts/print_analyzer_detected_attributes.py scripts/run_with_duration.sh | $(BUILD_DIR)
-	@tmp="$@.$$$$.tmp"; $(RUN_WITH_DURATION) analyzer_detected_attributes_cached $(PYTHON) scripts/print_analyzer_detected_attributes.py --instrument "$(INSTRUMENT_DETECTED_ATTRIBUTE_ROWS)" --real-note "$(REAL_NOTE_DETECTED_ATTRIBUTE_ROWS)" --guitar-chord "$(GUITAR_CHORD_DETECTED_ATTRIBUTE_ROWS)" --drum-primary "$(BUILD_DIR)/drum_primary_miss_attribute_rows.tsv" --drum-full "$(BUILD_DIR)/drum_full_attribute_rows.tsv" $(REAL_NOTE_SAMPLE_ATTRIBUTE_EXTRA_ARGS) $(ATTRIBUTE_ROW_REPORT_ARGS) > "$$tmp" && mv "$$tmp" "$@"
-
 $(MEASURE_ANALYZER_CACHED_PATTERN_SUMMARY_REPORT): FORCE require-cached-analyzer-attribute-rows scripts/report_analyzer_attribute_patterns.py | $(BUILD_DIR)
 	@tmp="$@.$$$$.tmp"; $(PYTHON) scripts/report_analyzer_attribute_patterns.py --instrument "$(INSTRUMENT_DETECTED_ATTRIBUTE_ROWS)" --real-note "$(REAL_NOTE_DETECTED_ATTRIBUTE_ROWS)" --guitar-chord "$(GUITAR_CHORD_DETECTED_ATTRIBUTE_ROWS)" --drum "$(BUILD_DIR)/drum_primary_miss_attribute_rows.tsv" $(PATTERN_REPORT_ARGS) > "$$tmp" && mv "$$tmp" "$@"
 
@@ -54,3 +41,16 @@ $(MEASURE_ANALYZER_CACHED_PATTERN_DRUM_PRIMARY_REPORT): FORCE require-cached-ana
 report-analyzer-patterns-from-cached-rows: require-cached-analyzer-attribute-rows scripts/run_with_duration.sh
 	+$(RUN_WITH_DURATION) analyzer_cached_pattern_report_sections $(MAKE) $(MEASURE_ANALYZER_MAKE_JOBS) $(MEASURE_ANALYZER_CACHED_PATTERN_SECTION_OUTPUTS)
 	@cat $(MEASURE_ANALYZER_CACHED_PATTERN_SECTION_OUTPUTS)
+
+
+$(MEASURE_ANALYZER_CACHED_PATTERN_CANDIDATE_SUMMARY): $(MEASURE_ANALYZER_CACHED_PATTERN_SECTION_OUTPUTS) scripts/summarize_detector_route_report.py | $(BUILD_DIR)
+	@tmp_report="$@.$$$$.report"; tmp="$@.$$$$.tmp"; cat $(MEASURE_ANALYZER_CACHED_PATTERN_SECTION_OUTPUTS) > "$$tmp_report" && $(PYTHON) scripts/summarize_detector_route_report.py "$$tmp_report" > "$$tmp"; status="$$?"; rm -f "$$tmp_report"; if [ "$$status" -eq 0 ]; then mv "$$tmp" "$@"; else rm -f "$$tmp"; exit "$$status"; fi
+
+measure-analyzer-patterns-cached-summary: $(MEASURE_ANALYZER_CACHED_PATTERN_CANDIDATE_SUMMARY) scripts/inspect_detector_coverage_candidates.py scripts/inspect_real_note_candidate_rows.py
+	@cat "$(MEASURE_ANALYZER_CACHED_PATTERN_CANDIDATE_SUMMARY)"
+	+@$(MAKE) measure-analyzer-patterns-cached-coverage
+
+measure-analyzer-patterns-cached-coverage: scripts/inspect_detector_coverage_candidates.py scripts/inspect_real_note_candidate_rows.py | $(BUILD_DIR)
+	+@if [ ! -f "$(MEASURE_ANALYZER_CACHED_PATTERN_CANDIDATE_SUMMARY)" ]; then $(MAKE) "$(MEASURE_ANALYZER_CACHED_PATTERN_CANDIDATE_SUMMARY)"; fi
+	@tmp="$(MEASURE_ANALYZER_CACHED_PATTERN_COVERAGE_SUMMARY).$$$$.tmp"; $(PYTHON) scripts/inspect_detector_coverage_candidates.py "$(MEASURE_ANALYZER_CACHED_PATTERN_CANDIDATE_SUMMARY)" $(DETECTOR_COVERAGE_SUMMARY_ARGS) $(DETECTOR_COVERAGE_CANDIDATE_ROW_PATHS) > "$$tmp" && mv "$$tmp" "$(MEASURE_ANALYZER_CACHED_PATTERN_COVERAGE_SUMMARY)"
+	@cat "$(MEASURE_ANALYZER_CACHED_PATTERN_COVERAGE_SUMMARY)"

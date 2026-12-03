@@ -1,3 +1,6 @@
+DAGSTUHL_CHOIRSET_SHARED_OWNERSHIP_PATTERN_REPORT ?= $(BUILD_DIR)/dagstuhl_choirset_shared_ownership_pattern_report.txt
+DAGSTUHL_CHOIRSET_ARCHIVE_URL ?= https://zenodo.org/api/records/3897182/files/DagstuhlChoirSet.zip/content
+
 DAGSTUHL_CHOIRSET_ARCHIVE_MD5 ?= 6d7ccdd5e3f43e54981b0f12d19987f9
 DAGSTUHL_CHOIRSET_DOWNLOAD_CONNECTIONS ?= 8
 CHORAL_SINGING_DATASET_SOURCE_DIR ?= $(INSTRUMENT_SAMPLE_STORE_LINK)/choral_singing_dataset
@@ -107,7 +110,3 @@ DRUM_FALSE_POSITIVE_CAP_AUDIT ?= $(BUILD_DIR)/drum_false_positive_cap_audit.txt
 MDB_FULL_MIX_FALSE_POSITIVE_CAP_AUDIT ?= $(BUILD_DIR)/mdb_full_mix_false_positive_cap_audit.txt
 MDB_FULL_MIX_COMPETING_ACTIVE_CONTEXT_AUDIT ?= $(BUILD_DIR)/mdb_full_mix_competing_active_context_audit.txt
 MDB_COMPETING_ACTIVE_CONTEXT_RUNTIME_REPLAYED ?= kick when snare/kick>=1.18987
-MDB_COMPETING_ACTIVE_CONTEXT_RUNTIME_GAINED ?=
-MDB_SOURCE_SCOPED_CONTEXT_AUDIT ?= $(BUILD_DIR)/mdb_source_scoped_context_audit.txt
-MDB_SOURCE_SCOPED_CONTEXT_ARGS ?=
-DRUM_RECOVERY_CANDIDATE_AUDIT ?= $(BUILD_DIR)/drum_recovery_candidate_audit.txt

@@ -1,168 +1,169 @@
-ANALYSIS_SCRIPT_TEST_TARGETS += test-sample-manifest-summary
-ANALYSIS_SCRIPT_TEST_TARGETS += test-inspect-drum-candidate-rows
-ANALYSIS_SCRIPT_TEST_TARGETS += test-inspect-real-note-candidate-rows
-ANALYSIS_SCRIPT_TEST_TARGETS += test-inspect-detector-coverage-candidates test-compare-drum-primary-scores
-ANALYSIS_SCRIPT_TEST_TARGETS += test-inspect-good-sounds-archive-coverage
-ANALYSIS_SCRIPT_TEST_TARGETS += test-inspect-polyphonic-candidate-capacity test-inspect-harmonic-product-octave-evidence test-detection-accuracy-report test-summarize-isolated-guitar-visual
-ANALYSIS_SCRIPT_TEST_TARGETS += test-inspect-tempo-candidate-feasibility
-ANALYSIS_SCRIPT_TEST_TARGETS += test-inspect-urmp-bass-timing
-ANALYSIS_SCRIPT_TEST_TARGETS += test-search-egmd-false-positive-caps
-ANALYSIS_SCRIPT_TEST_TARGETS += test-audit-drum-false-positive-caps
-ANALYSIS_SCRIPT_TEST_TARGETS += test-audit-drum-false-positive-contexts
-ANALYSIS_SCRIPT_TEST_TARGETS += test-audit-chord-primary-components
 
-test-drum-sample-shard-check: tests/test_check_drum_sample_shards.py scripts/check_drum_sample_shards.py
-	$(PYTHON) tests/test_check_drum_sample_shards.py
+ifneq ($(wildcard $(SCMS_DATASET_ATTRIBUTE_OUTPUT)),)
+DETECTOR_REAL_NOTE_PATTERN_OPTIONAL_CANDIDATE_PATHS += $(SCMS_DATASET_ATTRIBUTE_OUTPUT)
+endif
+ifneq ($(wildcard $(KRAISLER_ATTRIBUTE_OUTPUT)),)
+DETECTOR_REAL_NOTE_PATTERN_OPTIONAL_CANDIDATE_PATHS += $(KRAISLER_ATTRIBUTE_OUTPUT)
+endif
+ifneq ($(wildcard $(IRMAS_ATTRIBUTE_OUTPUT)),)
+DETECTOR_REAL_NOTE_PATTERN_OPTIONAL_CANDIDATE_PATHS += $(IRMAS_ATTRIBUTE_OUTPUT)
+endif
+DETECTOR_REAL_NOTE_PATTERN_OPTIONAL_PROTECTED_PATHS := $(VOCADITO_FULL_MIX_ATTRIBUTE_TSV)
+ifneq ($(wildcard $(KRAISLER_ATTRIBUTE_OUTPUT)),)
+DETECTOR_REAL_NOTE_PATTERN_OPTIONAL_PROTECTED_PATHS += $(KRAISLER_ATTRIBUTE_OUTPUT)
+endif
+ifneq ($(wildcard $(IRMAS_ATTRIBUTE_OUTPUT)),)
+DETECTOR_REAL_NOTE_PATTERN_OPTIONAL_PROTECTED_PATHS += $(IRMAS_ATTRIBUTE_OUTPUT)
+endif
+ifneq ($(wildcard $(VOCALSET_ARCHIVE)),)
+DETECTOR_REAL_NOTE_PATTERN_OPTIONAL_PROTECTED_PATHS += $(VOCALSET_DETECTED_ATTRIBUTE_ROWS)
+endif
+ifneq ($(wildcard $(INSTRUMENT_DETECTED_ATTRIBUTE_ROWS)),)
+DETECTOR_REAL_NOTE_PATTERN_OPTIONAL_PROTECTED_PATHS += $(INSTRUMENT_DETECTED_ATTRIBUTE_ROWS)
+endif
+DETECTOR_GUITAR_PATTERN_ROUTE_TARGETS :=
+ifneq ($(wildcard $(GUITAR_CHORD_MIX_MANIFEST)),)
+DETECTOR_GUITAR_PATTERN_ROUTE_TARGETS += find-guitar-chord-mix-route-patterns
+endif
+ifneq ($(wildcard $(GUITAR_TECHS_CHORD_MANIFEST)),)
+DETECTOR_GUITAR_PATTERN_ROUTE_TARGETS += find-guitar-techs-chord-route-patterns
+endif
+ifneq ($(wildcard $(EGFXSET_GUITAR_MANIFEST)),)
+DETECTOR_GUITAR_PATTERN_ROUTE_TARGETS += find-egfxset-guitar-route-patterns
+endif
+ifneq ($(wildcard $(GAPS_GUITAR_MANIFEST)),)
+DETECTOR_GUITAR_PATTERN_ROUTE_TARGETS += find-gaps-guitar-route-patterns
+endif
+ifneq ($(wildcard $(GAPS_GUITAR_FULL_MANIFEST)),)
+DETECTOR_GUITAR_PATTERN_ROUTE_TARGETS += find-gaps-guitar-full-route-patterns
+endif
+ifneq ($(wildcard $(GUITARSET_MANIFEST)),)
+DETECTOR_GUITAR_PATTERN_ROUTE_TARGETS += find-guitarset-route-patterns
+endif
+ifneq ($(wildcard $(GUITAR_TECHS_MUSIC_MANIFEST)),)
+DETECTOR_GUITAR_PATTERN_ROUTE_TARGETS += find-guitar-techs-music-route-patterns
+endif
+DETECTOR_REAL_NOTE_PATTERN_EXTRA_CANDIDATE_PATHS ?= $(DETECTOR_REAL_NOTE_PATTERN_OPTIONAL_CANDIDATE_PATHS)
+DETECTOR_REAL_NOTE_PATTERN_EXTRA_PROTECTED_PATHS ?= $(DETECTOR_REAL_NOTE_PATTERN_OPTIONAL_PROTECTED_PATHS)
+DETECTOR_IMPROVEMENT_ROUTE_SCAN_TARGETS := find-real-note-focused-row-confusion-patterns find-real-note-coverage-row-confusion-patterns find-real-note-focused-visual-row-confusion-patterns find-real-note-coverage-visual-row-confusion-patterns find-real-note-ownership-patterns evaluate-real-note-display-shadow-all evaluate-real-note-vocal-shadow-safety evaluate-real-note-vocal-display-fallback find-vocadito-full-mix-ownership-patterns find-vocadito-full-mix-broad-vocal-ownership-patterns find-vocadito-full-mix-visual-row-confusion-patterns $(DETECTOR_GUITAR_PATTERN_ROUTE_TARGETS) find-instrument-owner-patterns find-instrument-status-patterns find-drum-full-exact-attribute-patterns-cached
+TEST_FIXTURE_PARALLEL_TARGETS := test-real-note-samples test-direct-fit-small-fixture test-synthsod-fixture test-prepared-multitrack-fixture test-multtipop-audio-root-fixture
+SAMPLE_MANIFEST_SUMMARY_PATHS ?= $(sort $(wildcard $(BUILD_DIR)/*samples*/manifest.tsv $(BUILD_DIR)/*_samples/manifest.tsv $(BUILD_DIR)/*-manifest.tsv $(BUILD_DIR)/guitarset-manifest.tsv))
+.PHONY: test-detector-samples test-detector-samples-full test-detector-samples-parallel test-detector-samples-full-parallel
+.PHONY: summarize-sample-manifests test-sample-manifest-summary
 
-test-maps-piano-attribute-summary: tests/test_analyze_maps_piano_attributes.py scripts/analyze_maps_piano_attributes.py
-	$(PYTHON) tests/test_analyze_maps_piano_attributes.py
+ifneq ($(wildcard $(DRUM_SAMPLE_SOURCE_DIR)),)
+test-drum-samples-optional: test-drum-samples-parallel
+test-drum-samples-spread-optional: test-drum-samples-spread-parallel
+test-drum-machine-samples-optional: test-drum-machine-samples-parallel
+test-drum-samples-full-optional: test-drum-samples-full
+test-drum-samples-full-parallel-optional: test-drum-samples-full-parallel
+else
+test-drum-samples-optional:
+	printf '%s\n' "test-drum-samples: skipped; missing $(DRUM_SAMPLE_SOURCE_DIR)"
+test-drum-samples-spread-optional:
+	printf '%s\n' "test-drum-samples-spread: skipped; missing $(DRUM_SAMPLE_SOURCE_DIR)"
+test-drum-machine-samples-optional:
+	printf '%s\n' "test-drum-machine-samples: skipped; missing $(DRUM_SAMPLE_SOURCE_DIR)"
+test-drum-samples-full-optional:
+	printf '%s\n' "test-drum-samples-full: skipped; missing $(DRUM_SAMPLE_SOURCE_DIR)"
+test-drum-samples-full-parallel-optional:
+	printf '%s\n' "test-drum-samples-full-parallel: skipped; missing $(DRUM_SAMPLE_SOURCE_DIR)"
+endif
 
-test-instrument-family-attribute-summary: tests/test_summarize_instrument_family_attributes.py scripts/summarize_instrument_family_attributes.py
-	$(PYTHON) tests/test_summarize_instrument_family_attributes.py
+ifneq ($(wildcard $(GOOD_SOUNDS_ARCHIVE)),)
+test-good-sounds-samples-optional: test-good-sounds-samples-parallel
+else
+test-good-sounds-samples-optional:
+	printf '%s\n' "test-good-sounds-samples: skipped; missing $(GOOD_SOUNDS_ARCHIVE)"
+endif
 
-test-inspect-drum-candidate-rows: tests/test_inspect_drum_candidate_rows.py scripts/inspect_drum_candidate_rows.py
-	$(PYTHON) tests/test_inspect_drum_candidate_rows.py
+ifneq ($(wildcard $(IDMT_BASS_LINES_ARCHIVE)),)
+test-idmt-bass-lines-samples-optional: test-idmt-bass-lines-samples-parallel
+else
+test-idmt-bass-lines-samples-optional:
+	printf '%s\n' "test-idmt-bass-lines-samples: skipped; missing $(IDMT_BASS_LINES_ARCHIVE)"
+endif
 
-test-inspect-real-note-candidate-rows: tests/test_inspect_real_note_candidate_rows.py scripts/inspect_real_note_candidate_rows.py
-	$(PYTHON) tests/test_inspect_real_note_candidate_rows.py
+ifneq ($(wildcard $(IDMT_GUITAR_ARCHIVE)),)
+test-idmt-guitar-samples-optional: test-idmt-guitar-samples-parallel
+else
+test-idmt-guitar-samples-optional:
+	printf '%s\n' "test-idmt-guitar-samples: skipped; missing $(IDMT_GUITAR_ARCHIVE)"
+endif
 
-test-inspect-detector-coverage-candidates: tests/test_inspect_detector_coverage_candidates.py scripts/inspect_detector_coverage_candidates.py scripts/inspect_real_note_candidate_rows.py
-	$(PYTHON) tests/test_inspect_detector_coverage_candidates.py
+ifneq ($(wildcard $(MEDLEY_SOLOS_ARCHIVE)),)
+test-medley-solos-samples-optional: test-medley-solos-samples-parallel
+else
+test-medley-solos-samples-optional:
+	printf '%s\n' "test-medley-solos-samples: skipped; missing $(MEDLEY_SOLOS_ARCHIVE)"
+endif
 
-test-inspect-good-sounds-archive-coverage: tests/test_inspect_good_sounds_archive_coverage.py scripts/inspect_good_sounds_archive_coverage.py scripts/prepare_good_sounds_samples.py
-	$(PYTHON) tests/test_inspect_good_sounds_archive_coverage.py
+ifneq ($(wildcard $(MAPS_PIANO_ARCHIVE)),)
+test-maps-piano-samples-optional: test-maps-piano-samples-parallel
+test-maps-piano-note-samples-optional: test-maps-piano-note-samples-parallel
+else
+test-maps-piano-samples-optional:
+	printf '%s\n' "test-maps-piano-samples: skipped; missing $(MAPS_PIANO_ARCHIVE)"
+test-maps-piano-note-samples-optional:
+	printf '%s\n' "test-maps-piano-note-samples: skipped; missing $(MAPS_PIANO_ARCHIVE)"
+endif
 
-test-egmd-shard-check: tests/test_check_egmd_shards.py scripts/check_egmd_shards.py
-	$(PYTHON) tests/test_check_egmd_shards.py
+ifneq ($(or $(BACH10_MF0_SYNTH_SOURCE_ROOT),$(wildcard $(BACH10_MF0_SYNTH_ARCHIVE))),)
+test-bach10-mf0-synth-samples-optional: test-bach10-mf0-synth-samples-parallel
+else
+test-bach10-mf0-synth-samples-optional:
+	printf '%s\n' "test-bach10-mf0-synth-samples: skipped; missing $(BACH10_MF0_SYNTH_ARCHIVE)"
+endif
 
-test-maestro-shard-check: tests/test_check_maestro_shards.py scripts/check_maestro_shards.py
-	$(PYTHON) tests/test_check_maestro_shards.py
+ifneq ($(wildcard $(VOCALSET_ARCHIVE)),)
+test-vocalset-samples-optional: test-vocalset-samples-parallel
+test-vocalset-samples-full-mix-optional: test-vocalset-samples-full-mix-parallel
+else
+test-vocalset-samples-optional:
+	printf '%s\n' "test-vocalset-samples: skipped; missing $(VOCALSET_ARCHIVE)"
+test-vocalset-samples-full-mix-optional:
+	printf '%s\n' "test-vocalset-samples-full-mix: skipped; missing $(VOCALSET_ARCHIVE)"
+endif
 
-test-instrument-family-shard-check: tests/test_check_instrument_family_shards.py scripts/check_instrument_family_shards.py
-	$(PYTHON) tests/test_check_instrument_family_shards.py
+test-drum-real-world-samples-parallel: scripts/run_with_duration.sh
+	+$(RUN_WITH_DURATION) drum_real_world_samples_parallel $(MAKE) $(PARALLEL_TEST_MAKE_JOBS) $(DRUM_REAL_WORLD_SAMPLE_TARGETS)
 
-test-musicnet-shard-check: tests/test_check_musicnet_shards.py scripts/check_musicnet_shards.py
-	$(PYTHON) tests/test_check_musicnet_shards.py
+test-drum-real-world-samples-full-parallel: scripts/run_with_duration.sh
+	+$(RUN_WITH_DURATION) drum_real_world_samples_full_parallel $(MAKE) $(PARALLEL_TEST_MAKE_JOBS) $(DRUM_REAL_WORLD_SAMPLE_FULL_TARGETS)
 
-test-real-note-full-mix-shard-check: tests/test_check_real_note_full_mix_shards.py scripts/check_real_note_full_mix_shards.py
-	$(PYTHON) tests/test_check_real_note_full_mix_shards.py
+test-real-world-samples-parallel: scripts/run_with_duration.sh
+	+$(RUN_WITH_DURATION) real_world_samples_parallel $(MAKE) $(PARALLEL_TEST_MAKE_JOBS) $(REAL_WORLD_SAMPLE_TARGETS)
 
-test-real-note-sample-shard-check: tests/test_check_real_note_sample_shards.py scripts/check_real_note_sample_shards.py
-	$(PYTHON) tests/test_check_real_note_sample_shards.py
+test-real-world-samples-full-parallel: scripts/run_with_duration.sh
+	+$(RUN_WITH_DURATION) real_world_samples_full_parallel $(MAKE) $(PARALLEL_TEST_MAKE_JOBS) $(REAL_WORLD_SAMPLE_FULL_TARGETS)
 
-test-guitarset-shard-check: tests/test_check_guitarset_shards.py scripts/check_guitarset_shards.py
-	$(PYTHON) tests/test_check_guitarset_shards.py
+test-detector-samples-parallel: scripts/run_with_duration.sh
+	+$(RUN_WITH_DURATION) detector_samples_parallel $(MAKE) $(PARALLEL_TEST_MAKE_JOBS) $(DETECTOR_SAMPLE_REGRESSION_TARGETS)
 
-DRUM_PRIMARY_ROUTE_EXPECTED ?= hihat
-DRUM_PRIMARY_ROUTE_PRIMARY ?= none
-DRUM_PRIMARY_ROUTE_LIMIT ?= 5
+test-detector-samples: test-detector-samples-parallel
 
-.PHONY: inspect-drum-primary-route
-inspect-drum-primary-route: $(BUILD_DIR)/drum_primary_miss_attribute_rows.tsv scripts/inspect_drum_primary_route.py
-	$(PYTHON) scripts/inspect_drum_primary_route.py "$(BUILD_DIR)/drum_primary_miss_attribute_rows.tsv" --expected "$(DRUM_PRIMARY_ROUTE_EXPECTED)" --primary "$(DRUM_PRIMARY_ROUTE_PRIMARY)" --limit "$(DRUM_PRIMARY_ROUTE_LIMIT)"
+test-detector-samples-full-parallel: scripts/run_with_duration.sh
+	+$(RUN_WITH_DURATION) detector_samples_full_parallel $(MAKE) $(PARALLEL_TEST_MAKE_JOBS) $(DETECTOR_SAMPLE_FULL_REGRESSION_TARGETS)
 
-.PHONY: summarize-drum-primary-routes
-summarize-drum-primary-routes: $(BUILD_DIR)/drum_primary_miss_attribute_rows.tsv scripts/summarize_drum_primary_routes.py
-	$(PYTHON) scripts/summarize_drum_primary_routes.py "$(BUILD_DIR)/drum_primary_miss_attribute_rows.tsv"
+test-detector-samples-full: test-detector-samples-full-parallel
 
-.PHONY: inspect-analyzer-ride-hihat
-inspect-analyzer-ride-hihat: scripts/inspect_analyzer_section.py src/analyzer.cpp
-	$(PYTHON) scripts/inspect_analyzer_section.py --topic "ride_hihat"
+test-fixtures-parallel: $(BUILD_DIR)/analyzer_real_note_samples $(BUILD_DIR)/analyzer_urmp $(BUILD_DIR)/analyzer_musicnet $(BUILD_DIR)/analyzer_multtipop scripts/run_with_duration.sh
+	+$(RUN_WITH_DURATION) test_fixtures_parallel $(MAKE) $(PARALLEL_TEST_MAKE_JOBS) $(TEST_FIXTURE_PARALLEL_TARGETS)
 
-.PHONY: inspect-fret-zealot
-inspect-fret-zealot: scripts/inspect_fret_zealot.py
-	$(PYTHON) scripts/inspect_fret_zealot.py
+test-fixtures-parallel-isolated: scripts/run_with_duration.sh
+	+$(RUN_WITH_DURATION) test_fixtures_parallel_isolated $(MAKE) REAL_GOAL_FIXTURE_DIR="$(REAL_GOAL_PARALLEL_FIXTURE_DIR)" test-fixtures-parallel
 
-.PHONY: inspect-fret-zealot-packet
-inspect-fret-zealot-packet: scripts/inspect_source_range.py src/fret_control.cpp
-	$(PYTHON) scripts/inspect_source_range.py src/fret_control.cpp 390 500
+test-drum-real-world-samples: scripts/run_with_duration.sh
+	+$(MAKE) test-drum-real-world-samples-parallel
 
-.PHONY: inspect-fret-zealot-integration
-inspect-fret-zealot-integration: scripts/inspect_fret_zealot_integration.py
-	$(PYTHON) scripts/inspect_fret_zealot_integration.py
+test-drum-real-world-samples-full: scripts/run_with_duration.sh
+	+$(MAKE) test-drum-real-world-samples-full-parallel
 
-.PHONY: inspect-fret-zealot-frames
-inspect-fret-zealot-frames: scripts/inspect_fret_zealot_frames.py android/app/src/main/java/dev/benalu/musicanalyzer/FretZealotSdkController.java
-	$(PYTHON) scripts/inspect_fret_zealot_frames.py
+test-real-world-samples: scripts/run_with_duration.sh
+	+$(MAKE) test-real-world-samples-parallel
 
-.PHONY: inspect-fret-zealot-update-path
-inspect-fret-zealot-update-path: scripts/inspect_source_range.py android/app/src/main/java/dev/benalu/musicanalyzer/FretZealotSdkController.java
-	$(PYTHON) scripts/inspect_source_range.py android/app/src/main/java/dev/benalu/musicanalyzer/FretZealotSdkController.java 90 250
+test-configured-real-world-samples: tests/run_real_goal_gate.py
+	+$(PYTHON) tests/run_real_goal_gate.py optional-20 "$(MAKE)" $(REAL_GOAL_MAKE_JOBS)
 
-.PHONY: inspect-fret-zealot-android-tests
-inspect-fret-zealot-android-tests: scripts/inspect_source_range.py tests/check_android_project.py
-	$(PYTHON) scripts/inspect_source_range.py tests/check_android_project.py 1 90
-
-.PHONY: test-fret-zealot-android-dispatch
-test-fret-zealot-android-dispatch: tests/check_android_project.py
-	$(PYTHON) tests/check_android_project.py
-
-.PHONY: list-android-make-targets
-list-android-make-targets: scripts/list_android_make_targets.py Makefile
-	$(PYTHON) scripts/list_android_make_targets.py
-
-.PHONY: inspect-android-native-cmake
-inspect-android-native-cmake: scripts/inspect_source_range.py android/app/src/main/cpp/CMakeLists.txt
-	$(PYTHON) scripts/inspect_source_range.py android/app/src/main/cpp/CMakeLists.txt 1 220
-
-.PHONY: inspect-basic-pitch-android-guards
-inspect-basic-pitch-android-guards: scripts/inspect_basic_pitch_android_guards.py
-	$(PYTHON) scripts/inspect_basic_pitch_android_guards.py
-
-.PHONY: inspect-basic-pitch-runtime
-inspect-basic-pitch-runtime: scripts/inspect_source_range.py src/basic_pitch_onnx_runtime.cpp
-	$(PYTHON) scripts/inspect_source_range.py src/basic_pitch_onnx_runtime.cpp 1 230
-
-.PHONY: inspect-basic-pitch-runtime-header
-inspect-basic-pitch-runtime-header: scripts/inspect_source_range.py src/basic_pitch_onnx_runtime.hpp
-	$(PYTHON) scripts/inspect_source_range.py src/basic_pitch_onnx_runtime.hpp 1 180
-
-.PHONY: repository-state
-repository-state: scripts/report_repository_state.sh
-	$(SHELL) scripts/report_repository_state.sh
-
-.PHONY: report-analyzer-case-processes
-report-analyzer-case-processes: scripts/report_analyzer_case_processes.sh
-	$(SHELL) scripts/report_analyzer_case_processes.sh
-
-.PHONY: report-drum-pattern-processes
-report-drum-pattern-processes: scripts/report_drum_pattern_processes.sh
-	$(SHELL) scripts/report_drum_pattern_processes.sh
-
-.PHONY: report-egmd-processes
-report-egmd-processes: scripts/report_egmd_processes.sh
-	$(SHELL) scripts/report_egmd_processes.sh
-
-.PHONY: wait-for-drum-pattern-processes
-wait-for-drum-pattern-processes: scripts/wait_for_drum_pattern_processes.py
-	$(PYTHON) scripts/wait_for_drum_pattern_processes.py
-
-.PHONY: analyze-tom-snare-primary
-analyze-tom-snare-primary: $(BUILD_DIR)/drum_primary_miss_attribute_rows.tsv scripts/analyze_tom_snare_primary.py
-	$(PYTHON) scripts/analyze_tom_snare_primary.py
-
-.PHONY: inspect-analyzer-tom-snare
-inspect-analyzer-tom-snare: scripts/inspect_analyzer_section.py src/analyzer.cpp
-	$(PYTHON) scripts/inspect_analyzer_section.py --topic "tom_from_snare_primary_recovery"
-
-.PHONY: analyze-hihat-none
-analyze-hihat-none: $(BUILD_DIR)/drum_primary_miss_attribute_rows.tsv scripts/analyze_hihat_none.py
-	$(PYTHON) scripts/analyze_hihat_none.py
-
-.PHONY: inspect-drum-debug-flags
-inspect-drum-debug-flags: scripts/inspect_analyzer_section.py src/analyzer.hpp
-	$(PYTHON) scripts/inspect_analyzer_section.py --source src/analyzer.hpp --topic "DrumDebug"
-
-.PHONY: inspect-analyzer-hihat-activation
-inspect-analyzer-hihat-activation: scripts/inspect_analyzer_section.py src/analyzer.cpp
-	$(PYTHON) scripts/inspect_analyzer_section.py --topic "drum_level_[HiHat] ="
-
-.PHONY: inspect-analyzer-hihat-caps
-inspect-analyzer-hihat-caps: scripts/inspect_analyzer_section.py src/analyzer.cpp
-	$(PYTHON) scripts/inspect_analyzer_section.py --topic "cap_drum_level(HiHat"
-
-.PHONY: inspect-analyzer-drum-activation-block
-inspect-analyzer-drum-activation-block: scripts/inspect_source_range.py src/analyzer.cpp
-	$(PYTHON) scripts/inspect_source_range.py src/analyzer.cpp 31700 32200
-
-.PHONY: inspect-analyzer-drum-transient
+test-real-world-samples-full: scripts/run_with_duration.sh
+	+$(MAKE) test-real-world-samples-full-parallel

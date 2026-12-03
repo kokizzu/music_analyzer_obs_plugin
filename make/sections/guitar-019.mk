@@ -1,188 +1,241 @@
 
-test-instrument-sample-store: tests/test_configure_instrument_sample_store.py scripts/configure_instrument_sample_store.py
-	$(PYTHON) tests/test_configure_instrument_sample_store.py
 
-test-sample-build-migration: tests/test_migrate_sample_build_directories.py scripts/migrate_sample_build_directories.py
-	$(PYTHON) tests/test_migrate_sample_build_directories.py
+.PHONY: inspect-fret-zealot-diff
+inspect-fret-zealot-diff:
+	python3 scripts/inspect_fret_zealot_diff.py
 
-test-instrument-family-miss-inspector: tests/test_inspect_instrument_family_misses.py scripts/inspect_instrument_family_misses.py
-	$(PYTHON) tests/test_inspect_instrument_family_misses.py
+.PHONY: test-fret-zealot-auto-root-guard
+test-fret-zealot-auto-root-guard:
+	python3 tests/check_fret_zealot_auto_root_guard.py
 
-inspect-real-urmp: tests/inspect_urmp_dataset.py
-	MUSIC_ANALYZER_DATASET_ROOT=$(REAL_DATASET_ROOT) $(PYTHON) tests/inspect_urmp_dataset.py
+.PHONY: list-android-targets
+list-android-targets:
+	python3 scripts/list_android_targets.py
 
-inspect-real-urmp-full: tests/inspect_urmp_dataset.py
-	MUSIC_ANALYZER_DATASET_ROOT=$(REAL_DATASET_ROOT) MUSIC_ANALYZER_URMP_REQUIRED_PIECES=44 MUSIC_ANALYZER_URMP_REQUIRED_WINDOWS=176 $(PYTHON) tests/inspect_urmp_dataset.py
+.PHONY: inspect-android-project-guard
+inspect-android-project-guard:
+	python3 scripts/inspect_android_project_guard.py
 
-inspect-real-multitrack-20: inspect-real-urmp
+.PHONY: inspect-guitar-chord-mix-shards
+inspect-guitar-chord-mix-shards:
+	python3 scripts/inspect_guitar_chord_mix_shards.py
 
-inspect-real-multitrack-full: inspect-real-urmp-full
+.PHONY: inspect-guitarset-primary-measurement
+inspect-guitarset-primary-measurement:
+	python3 scripts/inspect_guitarset_primary_measurement.py
 
-inspect-urmp-fixture: $(URMP_FIXTURE_ARCHIVE) tests/inspect_urmp_dataset.py | $(BUILD_DIR)
-	rm -rf $(URMP_FIXTURE_DIR)
-	$(TAR) -xzf $(URMP_FIXTURE_ARCHIVE) -C $(BUILD_DIR)
-	+$(MAKE) decode-urmp-fixture
-	MUSIC_ANALYZER_URMP_ROOT=$(URMP_FIXTURE_DIR) MUSIC_ANALYZER_URMP_ALLOW_GENERATED_FIXTURE=1 $(PYTHON) tests/inspect_urmp_dataset.py
+.PHONY: debug-guitar-chord-primary-misses
+debug-guitar-chord-primary-misses:
+	python3 scripts/debug_guitar_chord_primary_misses.py
 
-decode-urmp-fixture:
-	$(FFMPEG) -version >/dev/null
-	find $(URMP_FIXTURE_DIR) -type f -name '*.flac' -print | while IFS= read -r flac; do \
-		wav=$${flac%.flac}.wav; \
-		$(FFMPEG) -nostdin -hide_banner -loglevel error -y -i "$$flac" "$$wav"; \
-	done
+.PHONY: collect-guitar-chord-primary-attributes
+collect-guitar-chord-primary-attributes:
+	python3 scripts/collect_guitar_chord_primary_attributes.py
 
-decode-direct-fit-small-fixture:
-	$(FFMPEG) -version >/dev/null
-	find $(DIRECT_FIT_SMALL_FIXTURE_DIR) -type f -name '*.flac' -print | while IFS= read -r flac; do \
-		wav=$${flac%.flac}.wav; \
-		$(FFMPEG) -nostdin -hide_banner -loglevel error -y -i "$$flac" "$$wav"; \
-	done
+.PHONY: summarize-guitar-chord-primary-attributes
+summarize-guitar-chord-primary-attributes:
+	python3 scripts/summarize_guitar_chord_primary_attributes.py
 
-update-urmp-fixture: tests/generate_urmp_fixture.py | $(BUILD_DIR)
-	$(PYTHON) tests/generate_urmp_fixture.py $(URMP_FIXTURE_DIR)
-	mkdir -p tests/fixtures
-	$(TAR) --sort=name --mtime='UTC 2026-01-01' --owner=0 --group=0 --numeric-owner -czf $(URMP_FIXTURE_ARCHIVE) -C $(BUILD_DIR) urmp-fixture
+.PHONY: inspect-chord-ranking
+inspect-chord-ranking:
+	python3 scripts/inspect_chord_ranking.py
 
-update-direct-fit-small-fixture: tests/generate_direct_fit_small_fixture.py | $(BUILD_DIR)
-	$(PYTHON) tests/generate_direct_fit_small_fixture.py $(DIRECT_FIT_SMALL_FIXTURE_DIR)
-	$(FFMPEG) -version >/dev/null
-	find $(DIRECT_FIT_SMALL_FIXTURE_DIR) -type f -name '*.wav' -print | while IFS= read -r wav; do \
-		flac=$${wav%.wav}.flac; \
-		$(FFMPEG) -nostdin -hide_banner -loglevel error -y -i "$$wav" "$$flac"; \
-		rm -f "$$wav"; \
-	done
-	mkdir -p tests/fixtures
-	$(TAR) --sort=name --mtime='UTC 2026-01-01' --owner=0 --group=0 --numeric-owner -czf $(DIRECT_FIT_SMALL_FIXTURE_ARCHIVE) -C $(BUILD_DIR) direct-fit-small-fixture
+.PHONY: inspect-chord-alias-order
+inspect-chord-alias-order:
+	python3 scripts/inspect_chord_alias_order.py
 
-install-user: all
-	@if pgrep -x obs >/dev/null 2>&1 || pgrep -x obs-studio >/dev/null 2>&1; then \
-		echo "OBS is running; refusing to copy $(BUILD_DIR)/music-analyzer-obs.so. Close OBS first."; \
-		exit 1; \
-	fi
-	mkdir -p $(OBS_USER_PLUGIN_DIR)
-	cp $(BUILD_DIR)/music-analyzer-obs.so $(OBS_USER_PLUGIN_DIR)/
-	mkdir -p $(OBS_USER_PLUGIN_DATA_DIR)
-	cp $(ONNXRUNTIME_LIBRARY) $(OBS_USER_PLUGIN_DATA_DIR)/libonnxruntime.so
-	cp $(BASIC_PITCH_ONNX_MODEL) $(OBS_USER_PLUGIN_DATA_DIR)/nmp.onnx
+.PHONY: inspect-guitar-primary-promotion
+inspect-guitar-primary-promotion:
+	python3 scripts/inspect_guitar_primary_promotion.py
 
-.PHONY: clean-legacy-basic-pitch-user-data
-# One-time cleanup for the path used before OBS_USER_PLUGIN_ROOT was resolved
-# correctly.  It targets only files installed by this plugin revision.
-clean-legacy-basic-pitch-user-data:
-	rm -rf "$(OBS_USER_PLUGIN_ROOT)/bin/data/basic_pitch"
+inspect-real-note-piano-guitar-attributes:
+	python3 scripts/inspect_real_note_sample_attributes.py keyboard_electronic_078-042-025
 
-clean:
-	rm -rf $(BUILD_DIR)
+.PHONY: inspect-hihat-detector
+inspect-hihat-detector:
+	python3 scripts/diagnose_hihat_detector.py
 
-clean-pycache:
-	find tests -type d -name '__pycache__' -prune -exec rm -rf {} +
-.PHONY: check-worktree
-check-worktree: scripts/check_worktree.sh
-	bash scripts/check_worktree.sh
+.PHONY: inspect-real-note-full-mix-replay
+inspect-real-note-full-mix-replay:
+	python3 scripts/diagnose_real_note_full_mix.py
 
-.PHONY: commit-verified
-commit-verified: scripts/commit_verified.sh
-	@test -n "$(COMMIT_MESSAGE)"
-	@test -n "$(COMMIT_PATHS)"
-	bash scripts/commit_verified.sh "$(COMMIT_MESSAGE)" $(COMMIT_PATHS)
+.PHONY: inspect-drum-fixture-debug
+inspect-drum-fixture-debug:
+	python3 scripts/diagnose_drum_fixture_debug.py
 
-.PHONY: push-current-branch
-push-current-branch: scripts/push_current_branch.sh
-	bash scripts/push_current_branch.sh
+.PHONY: debug-hf-hihat-fixtures
+debug-hf-hihat-fixtures:
+	sh scripts/run_hihat_fixture_debug.sh
 
-.PHONY: locate-gaps-guitar-sample
-locate-gaps-guitar-sample: scripts/locate_gaps_guitar_sample.sh
-	@test -n "$(SAMPLE_ID)"
-	bash scripts/locate_gaps_guitar_sample.sh "$(SAMPLE_ID)"
+.PHONY: debug-real-note-hihat-false-positives
+debug-real-note-hihat-false-positives:
+	sh scripts/run_real_note_hihat_false_debug.sh
 
-.PHONY: inspect-gaps-guitar-full-rows
-inspect-gaps-guitar-full-rows: build/gaps_guitar_full_attributes.tsv scripts/inspect_gaps_guitar_full_rows.sh
-	@test -n "$(SAMPLE_ID)"
-	bash scripts/inspect_gaps_guitar_full_rows.sh "$(SAMPLE_ID)"
+.PHONY: test-hihat-early-recovery-guard
+test-hihat-early-recovery-guard:
+	python3 tests/check_hihat_early_recovery_guard.py
 
-.PHONY: analyze-gaps-guitar-power-alias-candidates
-analyze-gaps-guitar-power-alias-candidates: build/gaps_guitar_full_attributes.tsv scripts/analyze_gaps_guitar_power_alias_candidates.py
-	$(PYTHON) scripts/analyze_gaps_guitar_power_alias_candidates.py "$(GAPS_GUITAR_FULL_ATTRIBUTE_TSV)" $(POWER_ALIAS_ARGS)
+test-tonal-hihat-regressions: build/analyzer_real_note_samples
+	python3 tests/check_tonal_hihat_regressions.py
 
-.PHONY: inspect-analyzer-symbol
-inspect-analyzer-symbol: scripts/inspect_analyzer_symbol.sh
-	@test -n "$(SYMBOL)"
-	bash scripts/inspect_analyzer_symbol.sh "$(SYMBOL)"
+inspect-hihat-early-recovery-guard:
+	python3 scripts/inspect_hihat_early_recovery_guard.py
 
-.PHONY: rebuild-analyzer-guitarset
-rebuild-analyzer-guitarset:
-	+$(MAKE) -B build/analyzer_guitarset
+inspect-hihat-recovery-change:
+	python3 scripts/inspect_hihat_recovery_change.py
 
-.PHONY: analyze-gaps-guitar-display-restore-candidates
-analyze-gaps-guitar-display-restore-candidates: build/gaps_guitar_full_attributes.tsv scripts/analyze_gaps_guitar_display_restore_candidates.py
-	$(PYTHON) scripts/analyze_gaps_guitar_display_restore_candidates.py "$(GAPS_GUITAR_FULL_ATTRIBUTE_TSV)" $(DISPLAY_RESTORE_ARGS)
+.PHONY: summarize-real-note-full-mix-shards
+summarize-real-note-full-mix-shards:
+	python3 scripts/summarize_real_note_full_mix_shards.py
 
-.PHONY: analyze-gaps-guitar-major-seventh-candidates
-analyze-gaps-guitar-major-seventh-candidates: build/gaps_guitar_full_attributes.tsv scripts/analyze_gaps_guitar_major_seventh_candidates.py
-	$(PYTHON) scripts/analyze_gaps_guitar_major_seventh_candidates.py "$(GAPS_GUITAR_FULL_ATTRIBUTE_TSV)" $(MAJOR_SEVENTH_ARGS)
-.PHONY: analyze-gaps-guitar-analysis-fifth-power-candidates
-analyze-gaps-guitar-analysis-fifth-power-candidates:
-	@python3 scripts/analyze_gaps_guitar_analysis_fifth_power_candidates.py build/gaps_guitar_full_attributes.tsv $(ANALYSIS_FIFTH_POWER_ARGS)
-.PHONY: analyze-gaps-guitar-low-root-power-candidates
-analyze-gaps-guitar-low-root-power-candidates:
-	@python3 scripts/analyze_gaps_guitar_low_root_power_candidates.py
-.PHONY: find-gaps-guitar-rows
-find-gaps-guitar-rows:
-	@test -n "$(EXPECTED)"
-	@python3 scripts/find_gaps_guitar_rows.py --expected "$(EXPECTED)" $(if $(MISSING),--missing "$(MISSING)") $(FIND_GAPS_GUITAR_ROWS_ARGS)
-.PHONY: analyze-gaps-guitar-analysis-note-candidates
-analyze-gaps-guitar-analysis-note-candidates:
-	@python3 scripts/analyze_gaps_guitar_analysis_note_candidates.py $(ANALYSIS_NOTE_ARGS) "$(GUITAR_ANALYSIS_NOTE_PATH)"
-.PHONY: analyze-gaps-guitar-analysis-minor-alias-candidates
-analyze-gaps-guitar-analysis-minor-alias-candidates:
-	@python3 scripts/analyze_gaps_guitar_analysis_minor_alias_candidates.py build/gaps_guitar_full_attributes.tsv $(ANALYSIS_MINOR_ALIAS_ARGS)
-.PHONY: analyze-gaps-guitar-analysis-add9-alias-candidates
-analyze-gaps-guitar-analysis-add9-alias-candidates:
-	@python3 scripts/analyze_gaps_guitar_analysis_add9_alias_candidates.py build/gaps_guitar_full_attributes.tsv $(ANALYSIS_ADD9_ALIAS_ARGS)
-.PHONY: analyze-guitar-rootless-dim-candidates
-analyze-guitar-rootless-dim-candidates:
-	@python3 scripts/analyze_guitar_rootless_dim_candidates.py $(ROOTLESS_DIM_ARGS) build/gaps_guitar_full_attributes.tsv build/guitar_techs_chord_attributes.tsv build/guitar_chord_mix_attributes.tsv
-.PHONY: test-gaps-guitar-regressions
-test-gaps-guitar-regressions: build/gaps_guitar_full_attributes.tsv
-	@python3 scripts/check_gaps_guitar_regressions.py build/gaps_guitar_full_attributes.tsv
-.PHONY: search-repo
-search-repo:
-	@sh scripts/search_repo.sh "$(QUERY)"
+.PHONY: debug-real-note-top-hihat-brass
+debug-real-note-top-hihat-brass:
+	sh scripts/run_real_note_sample_debug.sh brass_acoustic_059-043-075
 
-.PHONY: show-repo-lines
-show-repo-lines:
-	@sh scripts/show_repo_lines.sh "$(FILE)" "$(START)" "$(END)"
-inspect-analyzer-hihat-cap-sites:
-	$(PYTHON) scripts/inspect_hihat_cap_sites.py
-summarize-mdb-hihat-cap:
-	$(PYTHON) scripts/summarize_mdb_hihat_cap.py
-inspect-egmd-verbose-output:
-	$(PYTHON) scripts/inspect_egmd_verbose_output.py
-list-mdb-early-hihat-candidates:
-	$(PYTHON) scripts/list_mdb_early_hihat_candidates.py
-mine-mdb-drum-selectors:
-	$(MAKE) analyze-mdb-drum-windows
-	$(PYTHON) scripts/mine_mdb_drum_selectors.py
-inspect-analyzer-kick-cap-sites:
-	$(PYTHON) scripts/inspect_kick_cap_sites.py
-mine-mdb-drum-pair-selectors:
-	$(MAKE) analyze-mdb-drum-windows
-	$(PYTHON) scripts/mine_mdb_drum_pair_selectors.py
-list-mdb-snare-candidates:
-	$(MAKE) analyze-mdb-drum-windows
-	$(PYTHON) scripts/list_mdb_snare_candidates.py
-summarize-mdb-crash-recovery:
-	$(MAKE) analyze-mdb-drum-windows
-	$(PYTHON) scripts/summarize_mdb_crash_recovery.py
-analyze-star-drums-verbose-windows:
-	$(PYTHON) scripts/analyze_star_drum_verbose_windows.py
+debug-real-note-top-hihat-brass-016:
+	sh scripts/run_real_note_sample_debug.sh brass_acoustic_016-082-100
 
-list-star-hihat-misses:
-	$(MAKE) analyze-star-drums-verbose-windows
-	$(PYTHON) scripts/list_star_hihat_misses.py
-inspect-fret-zealot-auto-root:
-	python3 scripts/inspect_fret_zealot_auto_root.py
-report-idmt-drums-processes:
-	python3 scripts/report_idmt_drums_processes.py
-wait-idmt-drums-processes:
-	python3 scripts/wait_idmt_drums_processes.py
+debug-real-note-top-hihat-brass-016-mid:
+	sh scripts/run_real_note_sample_debug.sh brass_acoustic_016-069-100
+
+debug-real-note-piano-guitar-confusion:
+	sh scripts/run_real_note_sample_debug.sh keyboard_electronic_078-042-025
+inspect-guitar-chord-callsite:
+	python3 scripts/inspect_guitar_chord_callsite.py
+
+inspect-guitar-chord-finalization:
+	python3 scripts/inspect_guitar_chord_finalization.py
+
+inspect-drum-score-arbitration:
+	python3 scripts/inspect_drum_score_arbitration.py
+
+inspect-synthetic-drum-case-context:
+	python3 scripts/inspect_synthetic_drum_case_context.py
+
+inspect-analyzer-cases-runner:
+	python3 scripts/inspect_analyzer_cases_runner.py
+
+test-analyzer-synthetic-drums: build/analyzer_cases
+	env MUSIC_ANALYZER_CASE_GROUP=synthetic-drums build/analyzer_cases
+
+inspect-snare-caps:
+	python3 scripts/inspect_snare_caps.py
+
+inspect-snare-debug-fields:
+	python3 scripts/inspect_snare_debug_fields.py
+
+inspect-git-scope:
+	python3 scripts/inspect_git_scope.py
+
+plan-verified-guitar-anchor-commit:
+	python3 scripts/commit_verified_guitar_anchor.py plan
+
+inspect-verified-guitar-anchor-stage:
+	python3 scripts/commit_verified_guitar_anchor.py inspect
+
+stage-verified-guitar-anchor-commit:
+	python3 scripts/commit_verified_guitar_anchor.py stage
+
+commit-verified-guitar-anchor:
+	python3 scripts/commit_verified_guitar_anchor.py commit
+.PHONY: diagnose-fret-zealot-partial-scale
+diagnose-fret-zealot-partial-scale:
+	python3 scripts/diagnose_fret_zealot_partial_scale.py
+.PHONY: plan-stage-fret-zealot-batching
+plan-stage-fret-zealot-batching:
+	python3 scripts/plan_stage_fret_zealot_batching.py
+.PHONY: commit-verified-fret-zealot-batching
+commit-verified-fret-zealot-batching:
+	python3 scripts/commit_verified_fret_zealot_batching.py
+.PHONY: diagnose-upbeat-kick-suppression
+diagnose-upbeat-kick-suppression:
+	python3 scripts/diagnose_upbeat_kick_suppression.py
+.PHONY: commit-verified-drum-recovery
+commit-verified-drum-recovery:
+	python3 scripts/commit_verified_drum_recovery.py
+.PHONY: diagnose-guitar-extension-chords
+diagnose-guitar-extension-chords:
+	python3 scripts/diagnose_guitar_extension_chords.py
+diagnose-fret-zealot-led-queue:
+	python3 scripts/diagnose_fret_zealot_led_queue.py
+commit-verified-fret-zealot-fallback:
+	python3 scripts/commit_verified_fret_zealot_fallback.py
+diagnose-guitar-extension-template-selection:
+	python3 scripts/diagnose_guitar_extension_template_selection.py
+test-guitar-caged-voicings:
+	python3 scripts/run_analyzer_cases_guitar_caged.py
+diagnose-analyzer-cases-runner:
+	python3 scripts/diagnose_analyzer_cases_runner.py
+test-extended-chords:
+	python3 scripts/run_analyzer_cases_extended_chords.py
+.PHONY: diagnose-fret-zealot-partial-updates
+diagnose-fret-zealot-partial-updates: scripts/diagnose_fret_zealot_partial_updates.py
+	python3 scripts/diagnose_fret_zealot_partial_updates.py
+.PHONY: test-fret-zealot-batch-settle
+test-fret-zealot-batch-settle: scripts/check_fret_zealot_batch_settle.py
+	python3 scripts/check_fret_zealot_batch_settle.py
+.PHONY: diagnose-android-fret-zealot-checks
+diagnose-android-fret-zealot-checks: scripts/diagnose_android_fret_zealot_checks.py
+	python3 scripts/diagnose_android_fret_zealot_checks.py
+.PHONY: diagnose-fret-zealot-auto-sender
+diagnose-fret-zealot-auto-sender: scripts/diagnose_fret_zealot_auto_sender.py
+	python3 scripts/diagnose_fret_zealot_auto_sender.py
+.PHONY: commit-fret-zealot-batch-pacing
+commit-fret-zealot-batch-pacing: scripts/commit_verified_fret_zealot_batch_pacing.py
+	python3 scripts/commit_verified_fret_zealot_batch_pacing.py
+.PHONY: diagnose-guitar-residue-clear
+diagnose-guitar-residue-clear: scripts/diagnose_guitar_residue_clear.py
+	python3 scripts/diagnose_guitar_residue_clear.py
+.PHONY: diagnose-extended-chord-test-diff
+diagnose-extended-chord-test-diff: scripts/diagnose_extended_chord_test_diff.py
+	python3 scripts/diagnose_extended_chord_test_diff.py
+.PHONY: commit-guitar-extension-recovery
+commit-guitar-extension-recovery: scripts/commit_verified_guitar_extension_recovery.py
+	python3 scripts/commit_verified_guitar_extension_recovery.py
+.PHONY: diagnose-piano-minor-chord-case
+diagnose-piano-minor-chord-case: scripts/diagnose_piano_minor_chord_case.py
+	python3 scripts/diagnose_piano_minor_chord_case.py
+.PHONY: test-public-multitrack-style
+test-public-multitrack-style: build/analyzer_cases scripts/run_analyzer_cases_public_multitrack_style.py
+	python3 scripts/run_analyzer_cases_public_multitrack_style.py
+.PHONY: report-real-world-samples-process
+report-real-world-samples-process: scripts/report_real_world_samples_process.py
+	python3 scripts/report_real_world_samples_process.py
+.PHONY: wait-real-world-samples-process
+wait-real-world-samples-process: scripts/wait_real_world_samples_process.py
+	python3 scripts/wait_real_world_samples_process.py
+.PHONY: inspect-other-new-note-filter
+inspect-other-new-note-filter:
+	python3 scripts/inspect_other_new_note_filter.py
+
+.PHONY: inspect-monophonic-other-tests
+inspect-monophonic-other-tests:
+	python3 scripts/inspect_monophonic_other_tests.py
+
+
+.PHONY: locate-urmp-fixture
+locate-urmp-fixture:
+	python3 scripts/locate_urmp_fixture.py
+
+.PHONY: inspect-quiet-monophonic-visual-test
+inspect-quiet-monophonic-visual-test:
+	python3 scripts/inspect_quiet_monophonic_visual_test.py
+
+.PHONY: inspect-detector-improvement-routes-target
+inspect-detector-improvement-routes-target:
+	python3 scripts/inspect_detector_improvement_routes_target.py
+.PHONY: inspect-makefile-text
+inspect-makefile-text: scripts/inspect_makefile_text.py
+	@$(PYTHON) scripts/inspect_makefile_text.py
+
+.PHONY: inspect-hihat-suppression-path
+inspect-hihat-suppression-path: scripts/inspect_hihat_suppression_path.py
+	@$(PYTHON) scripts/inspect_hihat_suppression_path.py
+
+.PHONY: inspect-hihat-caps
+inspect-hihat-caps: scripts/inspect_hihat_caps.py
+	@$(PYTHON) scripts/inspect_hihat_caps.py
+
+.PHONY: inspect-hihat-initial-classification
+inspect-hihat-initial-classification: scripts/inspect_hihat_initial_classification.py
+	@$(PYTHON) scripts/inspect_hihat_initial_classification.py

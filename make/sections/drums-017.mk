@@ -1,140 +1,169 @@
 
-test-real-note-octave-display-aliases: tests/test_measure_real_note_octave_display_aliases.py scripts/measure_real_note_octave_display_aliases.py
-	$(PYTHON) tests/test_measure_real_note_octave_display_aliases.py
+ANALYSIS_SCRIPT_TEST_TARGETS += test-sample-manifest-summary
+ANALYSIS_SCRIPT_TEST_TARGETS += test-inspect-drum-candidate-rows
+ANALYSIS_SCRIPT_TEST_TARGETS += test-inspect-real-note-candidate-rows
+ANALYSIS_SCRIPT_TEST_TARGETS += test-inspect-detector-coverage-candidates test-compare-drum-primary-scores
+ANALYSIS_SCRIPT_TEST_TARGETS += test-inspect-good-sounds-archive-coverage
+ANALYSIS_SCRIPT_TEST_TARGETS += test-inspect-polyphonic-candidate-capacity test-inspect-harmonic-product-octave-evidence test-detection-accuracy-report test-summarize-isolated-guitar-visual
+ANALYSIS_SCRIPT_TEST_TARGETS += test-inspect-tempo-candidate-feasibility
+ANALYSIS_SCRIPT_TEST_TARGETS += test-inspect-urmp-bass-timing
+ANALYSIS_SCRIPT_TEST_TARGETS += test-search-egmd-false-positive-caps
+ANALYSIS_SCRIPT_TEST_TARGETS += test-audit-drum-false-positive-caps
+ANALYSIS_SCRIPT_TEST_TARGETS += test-audit-drum-false-positive-contexts
+ANALYSIS_SCRIPT_TEST_TARGETS += test-audit-chord-primary-components
 
-test-sample-manifest-summary: tests/test_summarize_sample_manifests.py scripts/summarize_sample_manifests.py scripts/run_with_duration.sh
-	$(RUN_WITH_DURATION) test_sample_manifest_summary $(PYTHON) tests/test_summarize_sample_manifests.py
+test-drum-sample-shard-check: tests/test_check_drum_sample_shards.py scripts/check_drum_sample_shards.py
+	$(PYTHON) tests/test_check_drum_sample_shards.py
 
-test-instrument-sample-attribute-summary: tests/test_summarize_instrument_sample_attributes.py scripts/summarize_instrument_sample_attributes.py
-	$(PYTHON) tests/test_summarize_instrument_sample_attributes.py
+test-maps-piano-attribute-summary: tests/test_analyze_maps_piano_attributes.py scripts/analyze_maps_piano_attributes.py
+	$(PYTHON) tests/test_analyze_maps_piano_attributes.py
 
-test-instrument-sample-owner-buckets: tests/test_inspect_instrument_sample_owner_buckets.py scripts/inspect_instrument_sample_owner_buckets.py
-	$(PYTHON) tests/test_inspect_instrument_sample_owner_buckets.py
+test-instrument-family-attribute-summary: tests/test_summarize_instrument_family_attributes.py scripts/summarize_instrument_family_attributes.py
+	$(PYTHON) tests/test_summarize_instrument_family_attributes.py
 
-test-filter-instrument-attribute-rows: tests/test_filter_instrument_attribute_rows.py scripts/filter_instrument_attribute_rows.py
-	$(PYTHON) tests/test_filter_instrument_attribute_rows.py
+test-inspect-drum-candidate-rows: tests/test_inspect_drum_candidate_rows.py scripts/inspect_drum_candidate_rows.py
+	$(PYTHON) tests/test_inspect_drum_candidate_rows.py
 
-test-filter-drum-attribute-rows: tests/test_filter_drum_attribute_rows.py scripts/filter_drum_attribute_rows.py
-	$(PYTHON) tests/test_filter_drum_attribute_rows.py
+test-inspect-real-note-candidate-rows: tests/test_inspect_real_note_candidate_rows.py scripts/inspect_real_note_candidate_rows.py
+	$(PYTHON) tests/test_inspect_real_note_candidate_rows.py
 
-test-instrument-owner-patterns: tests/test_find_instrument_owner_patterns.py scripts/find_instrument_owner_patterns.py
-	$(PYTHON) tests/test_find_instrument_owner_patterns.py
+test-inspect-detector-coverage-candidates: tests/test_inspect_detector_coverage_candidates.py scripts/inspect_detector_coverage_candidates.py scripts/inspect_real_note_candidate_rows.py
+	$(PYTHON) tests/test_inspect_detector_coverage_candidates.py
 
-test-refresh-analyzer-detected-attribute-rows: tests/test_refresh_analyzer_detected_attribute_rows.py scripts/refresh_analyzer_detected_attribute_rows.py
-	$(PYTHON) tests/test_refresh_analyzer_detected_attribute_rows.py
+test-inspect-good-sounds-archive-coverage: tests/test_inspect_good_sounds_archive_coverage.py scripts/inspect_good_sounds_archive_coverage.py scripts/prepare_good_sounds_samples.py
+	$(PYTHON) tests/test_inspect_good_sounds_archive_coverage.py
 
-test-print-analyzer-detected-attributes: tests/test_print_analyzer_detected_attributes.py scripts/print_analyzer_detected_attributes.py
-	$(PYTHON) tests/test_print_analyzer_detected_attributes.py
+test-egmd-shard-check: tests/test_check_egmd_shards.py scripts/check_egmd_shards.py
+	$(PYTHON) tests/test_check_egmd_shards.py
 
-test-analyzer-pattern-report: tests/test_report_analyzer_attribute_patterns.py scripts/report_analyzer_attribute_patterns.py
-	$(PYTHON) tests/test_report_analyzer_attribute_patterns.py
+test-maestro-shard-check: tests/test_check_maestro_shards.py scripts/check_maestro_shards.py
+	$(PYTHON) tests/test_check_maestro_shards.py
 
-test-detector-route-report-summary: tests/test_summarize_detector_route_report.py scripts/summarize_detector_route_report.py
-	$(PYTHON) tests/test_summarize_detector_route_report.py
+test-instrument-family-shard-check: tests/test_check_instrument_family_shards.py scripts/check_instrument_family_shards.py
+	$(PYTHON) tests/test_check_instrument_family_shards.py
 
-test-measure-analyzer-patterns-target: tests/test_measure_analyzer_patterns_makefile.py Makefile
-	$(PYTHON) tests/test_measure_analyzer_patterns_makefile.py
+test-musicnet-shard-check: tests/test_check_musicnet_shards.py scripts/check_musicnet_shards.py
+	$(PYTHON) tests/test_check_musicnet_shards.py
 
-test-build-sharded-tsv: tests/test_build_sharded_tsv.py scripts/build_sharded_tsv.sh
-	$(PYTHON) tests/test_build_sharded_tsv.py
+test-real-note-full-mix-shard-check: tests/test_check_real_note_full_mix_shards.py scripts/check_real_note_full_mix_shards.py
+	$(PYTHON) tests/test_check_real_note_full_mix_shards.py
 
-test-egmd-miss-analysis: tests/test_analyze_egmd_misses.py scripts/analyze_egmd_misses.py
-	$(PYTHON) tests/test_analyze_egmd_misses.py
+test-real-note-sample-shard-check: tests/test_check_real_note_sample_shards.py scripts/check_real_note_sample_shards.py
+	$(PYTHON) tests/test_check_real_note_sample_shards.py
 
-test-egmd-drum-attribute-summary: tests/test_summarize_egmd_drum_attributes.py scripts/summarize_egmd_drum_attributes.py
-	$(PYTHON) tests/test_summarize_egmd_drum_attributes.py
+test-guitarset-shard-check: tests/test_check_guitarset_shards.py scripts/check_guitarset_shards.py
+	$(PYTHON) tests/test_check_guitarset_shards.py
 
-.PHONY: test-egmd-drum-recovery-eval evaluate-mdb-drum-recovery evaluate-star-drum-recovery
-test-egmd-drum-recovery-eval: tests/test_evaluate_egmd_drum_recovery.py scripts/evaluate_egmd_drum_recovery.py scripts/summarize_egmd_drum_attributes.py
-	$(PYTHON) tests/test_evaluate_egmd_drum_recovery.py
+DRUM_PRIMARY_ROUTE_EXPECTED ?= hihat
+DRUM_PRIMARY_ROUTE_PRIMARY ?= none
+DRUM_PRIMARY_ROUTE_LIMIT ?= 5
 
-.PHONY: test-search-egmd-false-positive-caps
-test-search-egmd-false-positive-caps: tests/test_search_egmd_false_positive_caps.py scripts/search_egmd_false_positive_caps.py scripts/evaluate_egmd_drum_recovery.py
-	$(PYTHON) tests/test_search_egmd_false_positive_caps.py
+.PHONY: inspect-drum-primary-route
+inspect-drum-primary-route: $(BUILD_DIR)/drum_primary_miss_attribute_rows.tsv scripts/inspect_drum_primary_route.py
+	$(PYTHON) scripts/inspect_drum_primary_route.py "$(BUILD_DIR)/drum_primary_miss_attribute_rows.tsv" --expected "$(DRUM_PRIMARY_ROUTE_EXPECTED)" --primary "$(DRUM_PRIMARY_ROUTE_PRIMARY)" --limit "$(DRUM_PRIMARY_ROUTE_LIMIT)"
 
-evaluate-mdb-drum-recovery: analyze-mdb-drums-misses scripts/evaluate_egmd_drum_recovery.py scripts/summarize_egmd_drum_attributes.py
-	$(PYTHON) scripts/evaluate_egmd_drum_recovery.py "$(MDB_DRUMS_MISS_LOG)" $(DRUM_RECOVERY_ARGS)
+.PHONY: summarize-drum-primary-routes
+summarize-drum-primary-routes: $(BUILD_DIR)/drum_primary_miss_attribute_rows.tsv scripts/summarize_drum_primary_routes.py
+	$(PYTHON) scripts/summarize_drum_primary_routes.py "$(BUILD_DIR)/drum_primary_miss_attribute_rows.tsv"
 
-evaluate-star-drum-recovery: analyze-star-drums-misses scripts/evaluate_egmd_drum_recovery.py scripts/summarize_egmd_drum_attributes.py
-	$(PYTHON) scripts/evaluate_egmd_drum_recovery.py "$(STAR_DRUMS_MISS_LOG)" $(DRUM_RECOVERY_ARGS)
+.PHONY: inspect-analyzer-ride-hihat
+inspect-analyzer-ride-hihat: scripts/inspect_analyzer_section.py src/analyzer.cpp
+	$(PYTHON) scripts/inspect_analyzer_section.py --topic "ride_hihat"
 
-test-drum-debug-row-analysis: tests/test_analyze_drum_debug_rows.py scripts/analyze_drum_debug_rows.py
-	$(PYTHON) tests/test_analyze_drum_debug_rows.py
+.PHONY: inspect-fret-zealot
+inspect-fret-zealot: scripts/inspect_fret_zealot.py
+	$(PYTHON) scripts/inspect_fret_zealot.py
 
-test-drum-primary-analysis: tests/test_analyze_drum_primary_debug.py tests/test_evaluate_drum_rule_grid.py tests/test_evaluate_drum_tom_bleed_caps.py tests/test_find_drum_attribute_patterns.py scripts/analyze_drum_primary_debug.py scripts/evaluate_drum_rule_grid.py scripts/evaluate_drum_tom_bleed_caps.py scripts/find_drum_attribute_patterns.py
-	$(PYTHON) tests/test_analyze_drum_primary_debug.py
-	$(PYTHON) tests/test_evaluate_drum_rule_grid.py
-	$(PYTHON) tests/test_evaluate_drum_tom_bleed_caps.py
-	$(PYTHON) tests/test_find_drum_attribute_patterns.py
+.PHONY: inspect-fret-zealot-packet
+inspect-fret-zealot-packet: scripts/inspect_source_range.py src/fret_control.cpp
+	$(PYTHON) scripts/inspect_source_range.py src/fret_control.cpp 390 500
 
-test-drum-gate-matrix-summary: tests/test_summarize_drum_gate_matrix.py scripts/summarize_drum_gate_matrix.py
-	$(PYTHON) tests/test_summarize_drum_gate_matrix.py
+.PHONY: inspect-fret-zealot-integration
+inspect-fret-zealot-integration: scripts/inspect_fret_zealot_integration.py
+	$(PYTHON) scripts/inspect_fret_zealot_integration.py
 
-test-compare-drum-primary-scores: tests/test_compare_drum_primary_scores.py scripts/compare_drum_primary_scores.py
-	$(PYTHON) tests/test_compare_drum_primary_scores.py
+.PHONY: inspect-fret-zealot-frames
+inspect-fret-zealot-frames: scripts/inspect_fret_zealot_frames.py android/app/src/main/java/dev/benalu/musicanalyzer/FretZealotSdkController.java
+	$(PYTHON) scripts/inspect_fret_zealot_frames.py
 
-test-compare-drum-gate-summaries: tests/test_compare_drum_gate_summaries.py scripts/compare_drum_gate_summaries.py
-	$(PYTHON) tests/test_compare_drum_gate_summaries.py
+.PHONY: inspect-fret-zealot-update-path
+inspect-fret-zealot-update-path: scripts/inspect_source_range.py android/app/src/main/java/dev/benalu/musicanalyzer/FretZealotSdkController.java
+	$(PYTHON) scripts/inspect_source_range.py android/app/src/main/java/dev/benalu/musicanalyzer/FretZealotSdkController.java 90 250
 
-test-drum-active-threshold-simulation: tests/test_simulate_drum_active_thresholds.py scripts/simulate_drum_active_thresholds.py
-	$(PYTHON) tests/test_simulate_drum_active_thresholds.py
+.PHONY: inspect-fret-zealot-android-tests
+inspect-fret-zealot-android-tests: scripts/inspect_source_range.py tests/check_android_project.py
+	$(PYTHON) scripts/inspect_source_range.py tests/check_android_project.py 1 90
 
-test-drum-active-false-summary: tests/test_summarize_drum_active_false_rows.py scripts/summarize_drum_active_false_rows.py
-	$(PYTHON) tests/test_summarize_drum_active_false_rows.py
+.PHONY: test-fret-zealot-android-dispatch
+test-fret-zealot-android-dispatch: tests/check_android_project.py
+	$(PYTHON) tests/check_android_project.py
 
-test-drum-rule-flag-summary: tests/test_summarize_drum_rule_flags.py scripts/summarize_drum_rule_flags.py
-	$(PYTHON) tests/test_summarize_drum_rule_flags.py
+.PHONY: list-android-make-targets
+list-android-make-targets: scripts/list_android_make_targets.py Makefile
+	$(PYTHON) scripts/list_android_make_targets.py
 
-test-drum-active-false-patterns: tests/test_find_drum_active_false_patterns.py scripts/find_drum_active_false_patterns.py
-	$(PYTHON) tests/test_find_drum_active_false_patterns.py
+.PHONY: inspect-android-native-cmake
+inspect-android-native-cmake: scripts/inspect_source_range.py android/app/src/main/cpp/CMakeLists.txt
+	$(PYTHON) scripts/inspect_source_range.py android/app/src/main/cpp/CMakeLists.txt 1 220
 
-test-real-goal-script: tests/test_run_real_goal_gate.py tests/run_real_goal_gate.py
-	$(PYTHON) tests/test_run_real_goal_gate.py
+.PHONY: inspect-basic-pitch-android-guards
+inspect-basic-pitch-android-guards: scripts/inspect_basic_pitch_android_guards.py
+	$(PYTHON) scripts/inspect_basic_pitch_android_guards.py
 
-prepare-real-goal-fixtures-parallel: $(URMP_FIXTURE_ARCHIVE) tests/generate_musicnet_fixture.py tests/generate_medleydb_fixture.py tests/generate_musdb_fixture.py tests/generate_slakh_fixture.py tests/generate_choralsynth_fixture.py tests/generate_cocochorales_fixture.py tests/generate_synthsod_fixture.py tests/generate_polyvocal_fixture.py tests/generate_prepared_multitrack_fixture.py tests/generate_multtipop_fixture.py tests/generate_spheres_fixture.py tests/generate_guitarset_fixture.py tests/generate_maestro_fixture.py tests/generate_egmd_fixture.py scripts/run_with_duration.sh | $(BUILD_DIR)
-	rm -rf $(REAL_GOAL_FIXTURE_DIR)
-	mkdir -p $(REAL_GOAL_FIXTURE_DIR)
-	+$(RUN_WITH_DURATION) real_goal_fixture_generation_parallel $(MAKE) $(PARALLEL_TEST_MAKE_JOBS) $(REAL_GOAL_FIXTURE_PREP_TARGETS)
+.PHONY: inspect-basic-pitch-runtime
+inspect-basic-pitch-runtime: scripts/inspect_source_range.py src/basic_pitch_onnx_runtime.cpp
+	$(PYTHON) scripts/inspect_source_range.py src/basic_pitch_onnx_runtime.cpp 1 230
 
-prepare-real-goal-urmp-fixture: $(URMP_FIXTURE_ARCHIVE) | $(BUILD_DIR)
-	$(TAR) -xzf $(URMP_FIXTURE_ARCHIVE) -C $(REAL_GOAL_FIXTURE_DIR)
-	+$(MAKE) decode-urmp-fixture URMP_FIXTURE_DIR=$(REAL_GOAL_URMP_FIXTURE_DIR)
+.PHONY: inspect-basic-pitch-runtime-header
+inspect-basic-pitch-runtime-header: scripts/inspect_source_range.py src/basic_pitch_onnx_runtime.hpp
+	$(PYTHON) scripts/inspect_source_range.py src/basic_pitch_onnx_runtime.hpp 1 180
 
-prepare-real-goal-musicnet-fixture: tests/generate_musicnet_fixture.py | $(BUILD_DIR)
-	$(PYTHON) tests/generate_musicnet_fixture.py $(REAL_GOAL_MUSICNET_FIXTURE_DIR)
+.PHONY: repository-state
+repository-state: scripts/report_repository_state.sh
+	$(SHELL) scripts/report_repository_state.sh
 
-prepare-real-goal-medleydb-fixture: tests/generate_medleydb_fixture.py | $(BUILD_DIR)
-	$(PYTHON) tests/generate_medleydb_fixture.py $(REAL_GOAL_MEDLEYDB_FIXTURE_DIR)
+.PHONY: report-analyzer-case-processes
+report-analyzer-case-processes: scripts/report_analyzer_case_processes.sh
+	$(SHELL) scripts/report_analyzer_case_processes.sh
 
-prepare-real-goal-musdb-fixture: tests/generate_musdb_fixture.py | $(BUILD_DIR)
-	$(PYTHON) tests/generate_musdb_fixture.py $(REAL_GOAL_MUSDB_FIXTURE_DIR)
+.PHONY: report-drum-pattern-processes
+report-drum-pattern-processes: scripts/report_drum_pattern_processes.sh
+	$(SHELL) scripts/report_drum_pattern_processes.sh
 
-prepare-real-goal-slakh-fixture: tests/generate_slakh_fixture.py | $(BUILD_DIR)
-	$(PYTHON) tests/generate_slakh_fixture.py $(REAL_GOAL_SLAKH_FIXTURE_DIR)
+.PHONY: report-egmd-processes
+report-egmd-processes: scripts/report_egmd_processes.sh
+	$(SHELL) scripts/report_egmd_processes.sh
 
-prepare-real-goal-choralsynth-fixture: tests/generate_choralsynth_fixture.py | $(BUILD_DIR)
-	$(PYTHON) tests/generate_choralsynth_fixture.py $(REAL_GOAL_CHORALSYNTH_FIXTURE_DIR)
+.PHONY: wait-for-drum-pattern-processes
+wait-for-drum-pattern-processes: scripts/wait_for_drum_pattern_processes.py
+	$(PYTHON) scripts/wait_for_drum_pattern_processes.py
 
-prepare-real-goal-cocochorales-fixture: tests/generate_cocochorales_fixture.py | $(BUILD_DIR)
-	$(PYTHON) tests/generate_cocochorales_fixture.py $(REAL_GOAL_COCOCHORALES_FIXTURE_DIR)
+.PHONY: analyze-tom-snare-primary
+analyze-tom-snare-primary: $(BUILD_DIR)/drum_primary_miss_attribute_rows.tsv scripts/analyze_tom_snare_primary.py
+	$(PYTHON) scripts/analyze_tom_snare_primary.py
 
-prepare-real-goal-synthsod-fixture: tests/generate_synthsod_fixture.py | $(BUILD_DIR)
-	$(PYTHON) tests/generate_synthsod_fixture.py $(REAL_GOAL_SYNTHSOD_FIXTURE_DIR)
+.PHONY: inspect-analyzer-tom-snare
+inspect-analyzer-tom-snare: scripts/inspect_analyzer_section.py src/analyzer.cpp
+	$(PYTHON) scripts/inspect_analyzer_section.py --topic "tom_from_snare_primary_recovery"
 
-prepare-real-goal-polyvocal-fixture: tests/generate_polyvocal_fixture.py | $(BUILD_DIR)
-	$(PYTHON) tests/generate_polyvocal_fixture.py $(REAL_GOAL_POLYVOCAL_FIXTURE_DIR)
+.PHONY: analyze-hihat-none
+analyze-hihat-none: $(BUILD_DIR)/drum_primary_miss_attribute_rows.tsv scripts/analyze_hihat_none.py
+	$(PYTHON) scripts/analyze_hihat_none.py
 
-prepare-real-goal-prepared-multitrack-fixture: tests/generate_prepared_multitrack_fixture.py | $(BUILD_DIR)
-	$(PYTHON) tests/generate_prepared_multitrack_fixture.py $(REAL_GOAL_PREPARED_MULTITRACK_FIXTURE_DIR)
+.PHONY: inspect-drum-debug-flags
+inspect-drum-debug-flags: scripts/inspect_analyzer_section.py src/analyzer.hpp
+	$(PYTHON) scripts/inspect_analyzer_section.py --source src/analyzer.hpp --topic "DrumDebug"
 
-prepare-real-goal-multtipop-fixture: tests/generate_multtipop_fixture.py | $(BUILD_DIR)
-	$(PYTHON) tests/generate_multtipop_fixture.py $(REAL_GOAL_MULTTIPOP_FIXTURE_DIR) --with-audio
+.PHONY: inspect-analyzer-hihat-activation
+inspect-analyzer-hihat-activation: scripts/inspect_analyzer_section.py src/analyzer.cpp
+	$(PYTHON) scripts/inspect_analyzer_section.py --topic "drum_level_[HiHat] ="
 
-prepare-real-goal-spheres-fixture: tests/generate_spheres_fixture.py | $(BUILD_DIR)
-	$(PYTHON) tests/generate_spheres_fixture.py $(REAL_GOAL_SPHERES_FIXTURE_DIR)
+.PHONY: inspect-analyzer-hihat-caps
+inspect-analyzer-hihat-caps: scripts/inspect_analyzer_section.py src/analyzer.cpp
+	$(PYTHON) scripts/inspect_analyzer_section.py --topic "cap_drum_level(HiHat"
 
-prepare-real-goal-guitarset-fixture: tests/generate_guitarset_fixture.py | $(BUILD_DIR)
-	$(PYTHON) tests/generate_guitarset_fixture.py $(REAL_GOAL_GUITARSET_FIXTURE_DIR)
+.PHONY: inspect-analyzer-drum-activation-block
+inspect-analyzer-drum-activation-block: scripts/inspect_source_range.py src/analyzer.cpp
+	$(PYTHON) scripts/inspect_source_range.py src/analyzer.cpp 31700 32200
 
-prepare-real-goal-maestro-fixture: tests/generate_maestro_fixture.py | $(BUILD_DIR)
-	$(PYTHON) tests/generate_maestro_fixture.py $(REAL_GOAL_MAESTRO_FIXTURE_DIR)
+.PHONY: inspect-analyzer-drum-transient

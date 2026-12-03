@@ -1,3 +1,5 @@
+# Workflow Makefile modules; include order preserves source semantics.
+# See make/README.md. Use scripts/makefile_source.py for source inspection.
 # Ordered Makefile sections; definition order is significant.
 # See make/README.md. Use scripts/makefile_source.py for source inspection.
 .PHONY: plan-basic-pitch-other-vocal-recovery-commit commit-basic-pitch-other-vocal-recovery push-basic-pitch-other-vocal-recovery
@@ -127,7 +129,3 @@ queue-filobass-bpm-after-download: scripts/measure_filobass_after_download.sh
 
 queue-candombe-bpm-after-download: scripts/measure_candombe_after_download.sh
 	$(SHELL) scripts/start_approved_corpus_downloads.sh "$(MAKE)" "$(BUILD_DIR)" measure-candombe-bpm-after-download
-
-.PHONY: measure-filobass-bpm-after-download
-measure-filobass-bpm-after-download: scripts/measure_filobass_after_download.sh
-	$(SHELL) scripts/measure_filobass_after_download.sh "$(MAKE)" "$(BUILD_DIR)"

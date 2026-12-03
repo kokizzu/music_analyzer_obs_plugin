@@ -1,74 +1,75 @@
 
-inspect-esmuc-choir-dataset-archive: validate-esmuc-choir-dataset-archive scripts/inspect_esmuc_choir_dataset_archive.py
-	$(PYTHON) scripts/inspect_esmuc_choir_dataset_archive.py --archive "$(ESMUC_CHOIR_DATASET_ARCHIVE)" $(ESMUC_CHOIR_DATASET_INSPECT_ARGS)
 
-validate-choral-singing-dataset-archive: $(CHORAL_SINGING_DATASET_ARCHIVE) scripts/validate_choral_singing_dataset.py
-	$(PYTHON) scripts/validate_choral_singing_dataset.py --archive "$(CHORAL_SINGING_DATASET_ARCHIVE)" --expected-md5 "$(CHORAL_SINGING_DATASET_ARCHIVE_MD5)"
+validate-mir1k-dataset-archive: $(MIR1K_DATASET_ARCHIVE) scripts/validate_mir1k_dataset.py
+	$(PYTHON) scripts/validate_mir1k_dataset.py --archive "$(MIR1K_DATASET_ARCHIVE)" --expected-md5 "$(MIR1K_DATASET_ARCHIVE_MD5)"
 
-extract-choral-singing-dataset: validate-choral-singing-dataset-archive scripts/extract_choral_singing_dataset.py
-	$(PYTHON) scripts/extract_choral_singing_dataset.py --archive "$(CHORAL_SINGING_DATASET_ARCHIVE)" --output "$(CHORAL_SINGING_DATASET_EXTRACT_DIR)"
+extract-mir1k-dataset: validate-mir1k-dataset-archive scripts/extract_mir1k_dataset.py
+	$(PYTHON) scripts/extract_mir1k_dataset.py --archive "$(MIR1K_DATASET_ARCHIVE)" --output "$(MIR1K_DATASET_EXTRACT_DIR)"
 
-prepare-choral-singing-dataset: extract-choral-singing-dataset scripts/prepare_choral_singing_dataset_manifest.py
-	$(PYTHON) scripts/prepare_choral_singing_dataset_manifest.py --root "$(CHORAL_SINGING_DATASET_EXTRACT_DIR)/ChoralSingingDataset" --output "$(CHORAL_SINGING_DATASET_PREPARED_DIR)" --minimum-pieces 12
+clean-mir1k-dataset-staging: scripts/extract_mir1k_dataset.py
+	$(PYTHON) scripts/extract_mir1k_dataset.py --archive "$(MIR1K_DATASET_ARCHIVE)" --output "$(MIR1K_DATASET_EXTRACT_DIR)" --discard-stale-staging
 
-inspect-choral-singing-dataset: prepare-choral-singing-dataset
-	MUSIC_ANALYZER_PREPARED_MULTITRACK_ROOT="$(CHORAL_SINGING_DATASET_PREPARED_DIR)" MUSIC_ANALYZER_PREPARED_MULTITRACK_REQUIRED_PIECES=12 $(MAKE) -s inspect-real-prepared-multitrack
+prepare-mir1k-vocal-mix-samples: extract-mir1k-dataset scripts/prepare_mir1k_vocal_mix_samples.py
+	$(PYTHON) scripts/prepare_mir1k_vocal_mix_samples.py --root "$(MIR1K_DATASET_EXTRACT_DIR)" --output "$(MIR1K_DATASET_SAMPLE_DIR)" --limit "$(MIR1K_DATASET_SAMPLE_LIMIT)" --minimum-samples "$(MIR1K_DATASET_MIN_SAMPLES)"
 
-measure-choral-singing-dataset: $(BUILD_DIR)/analyzer_musicnet prepare-choral-singing-dataset tests/prepare_prepared_multitrack_musicnet_fixture.py scripts/summarize_dagstuhl_choirset_measurement.py | $(BUILD_DIR)
-	MUSIC_ANALYZER_PREPARED_MULTITRACK_ROOT="$(CHORAL_SINGING_DATASET_PREPARED_DIR)" MUSIC_ANALYZER_PREPARED_MULTITRACK_REQUIRED_PIECES=12 MUSIC_ANALYZER_PREPARED_MULTITRACK_PREPARE_PIECES=12 $(PYTHON) tests/prepare_prepared_multitrack_musicnet_fixture.py "$(CHORAL_SINGING_DATASET_MUSICNET_DIR)"
-	MUSIC_ANALYZER_MUSICNET_ROOT="$(CHORAL_SINGING_DATASET_MUSICNET_DIR)" MUSIC_ANALYZER_MUSICNET_REQUIRED=1 MUSIC_ANALYZER_MUSICNET_REQUIRED_RECORDINGS=12 MUSIC_ANALYZER_MUSICNET_MIN_RECALL_PERCENT=0 MUSIC_ANALYZER_MUSICNET_MIN_PRECISION_PERCENT=0 MUSIC_ANALYZER_MUSICNET_MIN_CHORD_RECALL_PERCENT=0 MUSIC_ANALYZER_MUSICNET_MIN_GLOBAL_CHORD_PRECISION_PERCENT=0 MUSIC_ANALYZER_MUSICNET_ATTRIBUTE_TSV="$(CHORAL_SINGING_DATASET_ATTRIBUTE_OUTPUT)" $(BUILD_DIR)/analyzer_musicnet
-	+$(MAKE) summarize-choral-singing-dataset
+measure-mir1k-vocal-mix: $(BUILD_DIR)/analyzer_real_note_samples prepare-mir1k-vocal-mix-samples scripts/run_with_duration.sh | $(BUILD_DIR)
+	$(RUN_WITH_DURATION) analyzer_mir1k_vocal_mix env MUSIC_ANALYZER_REAL_NOTE_SAMPLES_REQUIRED=1 MUSIC_ANALYZER_REAL_NOTE_FULL_MIX=1 MUSIC_ANALYZER_REAL_NOTE_SAMPLE_ROOT="$(MIR1K_DATASET_SAMPLE_DIR)" MUSIC_ANALYZER_REAL_NOTE_REQUIRED_SAMPLES="$(MIR1K_DATASET_MIN_SAMPLES)" MUSIC_ANALYZER_REAL_NOTE_MIN_BASS=0 MUSIC_ANALYZER_REAL_NOTE_MIN_GUITAR=0 MUSIC_ANALYZER_REAL_NOTE_MIN_PIANO=0 MUSIC_ANALYZER_REAL_NOTE_MIN_VOCALS=0 MUSIC_ANALYZER_REAL_NOTE_MIN_OTHER=0 MUSIC_ANALYZER_REAL_NOTE_MIN_ANY_HIT_PERCENT=0 MUSIC_ANALYZER_REAL_NOTE_MIN_EXPECTED_ROW_PERCENT=0 MUSIC_ANALYZER_REAL_NOTE_MIN_FIRST_ROW_PERCENT=0 MUSIC_ANALYZER_REAL_NOTE_MIN_BASS_EXPECTED_ROW_PERCENT=0 MUSIC_ANALYZER_REAL_NOTE_MIN_GUITAR_EXPECTED_ROW_PERCENT=0 MUSIC_ANALYZER_REAL_NOTE_MIN_PIANO_EXPECTED_ROW_PERCENT=0 MUSIC_ANALYZER_REAL_NOTE_MIN_VOCALS_EXPECTED_ROW_PERCENT=0 MUSIC_ANALYZER_REAL_NOTE_MIN_OTHER_EXPECTED_ROW_PERCENT=0 MUSIC_ANALYZER_REAL_NOTE_MIN_BASS_FIRST_ROW_PERCENT=0 MUSIC_ANALYZER_REAL_NOTE_MIN_GUITAR_FIRST_ROW_PERCENT=0 MUSIC_ANALYZER_REAL_NOTE_MIN_PIANO_FIRST_ROW_PERCENT=0 MUSIC_ANALYZER_REAL_NOTE_MIN_VOCALS_FIRST_ROW_PERCENT=0 MUSIC_ANALYZER_REAL_NOTE_MIN_OTHER_FIRST_ROW_PERCENT=0 MUSIC_ANALYZER_REAL_NOTE_MAX_DRUM_ACTIVE_PERCENT=100 MUSIC_ANALYZER_REAL_NOTE_MAX_FAILURES=999999 MUSIC_ANALYZER_REAL_NOTE_ATTRIBUTE_TSV="$(MIR1K_DATASET_ATTRIBUTE_OUTPUT)" $(BUILD_DIR)/analyzer_real_note_samples > "$(MIR1K_DATASET_MEASUREMENT_OUTPUT)"
 
-summarize-choral-singing-dataset: $(CHORAL_SINGING_DATASET_ATTRIBUTE_OUTPUT) prepare-choral-singing-dataset scripts/summarize_dagstuhl_choirset_measurement.py
-	$(PYTHON) scripts/summarize_dagstuhl_choirset_measurement.py --corpus-label CSD --attributes "$(CHORAL_SINGING_DATASET_ATTRIBUTE_OUTPUT)" --manifest "$(CHORAL_SINGING_DATASET_PREPARED_DIR)/manifest.json" --output "$(CHORAL_SINGING_DATASET_MEASUREMENT_OUTPUT)"
+inspect-mir1k-vocal-mix-measurement: scripts/inspect_mir1k_measurement.py
+	$(PYTHON) scripts/inspect_mir1k_measurement.py --measurement "$(MIR1K_DATASET_MEASUREMENT_OUTPUT)" --attributes "$(MIR1K_DATASET_ATTRIBUTE_OUTPUT)"
 
-export-choral-singing-dataset-pattern-rows: $(CHORAL_SINGING_DATASET_ATTRIBUTE_OUTPUT) prepare-choral-singing-dataset scripts/export_dagstuhl_choirset_pattern_rows.py | $(BUILD_DIR)
-	$(PYTHON) scripts/export_dagstuhl_choirset_pattern_rows.py --attributes "$(CHORAL_SINGING_DATASET_ATTRIBUTE_OUTPUT)" --manifest "$(CHORAL_SINGING_DATASET_PREPARED_DIR)/manifest.json" --output "$(CHORAL_SINGING_DATASET_PATTERN_OUTPUT)"
+inspect-mir1k-dataset-archive: validate-mir1k-dataset-archive scripts/inspect_mir1k_dataset_archive.py
+	$(PYTHON) scripts/inspect_mir1k_dataset_archive.py --archive "$(MIR1K_DATASET_ARCHIVE)" $(MIR1K_DATASET_INSPECT_ARGS)
 
-inspect-choral-singing-dataset-cross-corpus-ownership: export-choral-singing-dataset-pattern-rows scripts/inspect_vocal_ownership_cross_corpus.py | $(BUILD_DIR)
-	@for path in "$(DAGSTUHL_CHOIRSET_PATTERN_OUTPUT)" "$(VOCADITO_FULL_MIX_ATTRIBUTE_TSV)" "$(VOCALSET_FULL_MIX_ATTRIBUTE_TSV)"; do test -s "$$path" || { printf '%s\n' "missing cached cross-corpus vocal input: $$path"; exit 2; }; done
-	$(PYTHON) scripts/inspect_vocal_ownership_cross_corpus.py --input "DCS=$(DAGSTUHL_CHOIRSET_PATTERN_OUTPUT)" --input "CSD=$(CHORAL_SINGING_DATASET_PATTERN_OUTPUT)" --input "Vocadito=$(VOCADITO_FULL_MIX_ATTRIBUTE_TSV)" --input "VocalSet=$(VOCALSET_FULL_MIX_ATTRIBUTE_TSV)" --output "$(CHORAL_SINGING_DATASET_CROSS_CORPUS_OWNERSHIP_OUTPUT)"
-	@cat "$(CHORAL_SINGING_DATASET_CROSS_CORPUS_OWNERSHIP_OUTPUT)"
+inspect-mir1k-dataset-download: scripts/inspect_mir1k_download.py
+	$(PYTHON) scripts/inspect_mir1k_download.py --archive "$(MIR1K_DATASET_ARCHIVE)" --lock-dir "$(MIR1K_DATASET_DOWNLOAD_LOCK_DIR)"
 
-find-choral-singing-dataset-shared-vocal-ownership-patterns: $(CHORAL_SINGING_DATASET_SHARED_OWNERSHIP_PATTERN_REPORT)
-	@cat "$(CHORAL_SINGING_DATASET_SHARED_OWNERSHIP_PATTERN_REPORT)"
+validate-esmuc-choir-dataset-archive: $(ESMUC_CHOIR_DATASET_ARCHIVE) scripts/validate_esmuc_choir_dataset.py
+	$(PYTHON) scripts/validate_esmuc_choir_dataset.py --archive "$(ESMUC_CHOIR_DATASET_ARCHIVE)" --expected-md5 "$(ESMUC_CHOIR_DATASET_ARCHIVE_MD5)"
 
-$(CHORAL_SINGING_DATASET_SHARED_OWNERSHIP_PATTERN_REPORT): Makefile export-choral-singing-dataset-pattern-rows $(DAGSTUHL_CHOIRSET_PATTERN_OUTPUT) $(BUILD_DIR)/real_note_full_mix_attributes.tsv $(VOCADITO_FULL_MIX_ATTRIBUTE_TSV) $(VOCALSET_FULL_MIX_ATTRIBUTE_TSV) scripts/find_real_note_attribute_patterns.py | $(BUILD_DIR)
-	@for path in "$(DAGSTUHL_CHOIRSET_PATTERN_OUTPUT)" "$(BUILD_DIR)/real_note_full_mix_attributes.tsv" "$(VOCADITO_FULL_MIX_ATTRIBUTE_TSV)" "$(VOCALSET_FULL_MIX_ATTRIBUTE_TSV)"; do test -s "$$path" || { printf '%s\n' "missing cached shared-vocal pattern input: $$path"; exit 2; }; done
-	@tmp="$@.$$$$.tmp"; $(PYTHON) scripts/find_real_note_attribute_patterns.py "$(DAGSTUHL_CHOIRSET_PATTERN_OUTPUT)" --extra-candidate-path "$(CHORAL_SINGING_DATASET_PATTERN_OUTPUT)" --extra-candidate-path "$(VOCADITO_FULL_MIX_ATTRIBUTE_TSV)" --extra-candidate-path "$(VOCALSET_FULL_MIX_ATTRIBUTE_TSV)" --extra-protected-path "$(BUILD_DIR)/real_note_full_mix_attributes.tsv" --bucket "ownership_miss:vocals/*->*" $(REAL_NOTE_RUNTIME_ROW_CONFUSION_EXCLUDES) --jobs "$(REAL_NOTE_PATTERN_JOBS)" --limit 16 --min-positive-samples 3 --max-negative-samples 0 --max-conditions 2 --show-examples 1 --show-near-misses 8 --protected-scope all --profile-fields 6 > "$$tmp" 2>&1; status="$$?"; mv "$$tmp" "$@"; exit "$$status"
+extract-esmuc-choir-dataset: validate-esmuc-choir-dataset-archive scripts/extract_esmuc_choir_dataset.py
+	$(PYTHON) scripts/extract_esmuc_choir_dataset.py --archive "$(ESMUC_CHOIR_DATASET_ARCHIVE)" --output "$(ESMUC_CHOIR_DATASET_EXTRACT_DIR)"
 
-inspect-choral-singing-dataset-archive: $(CHORAL_SINGING_DATASET_INSPECTION_OUTPUT)
-	@cat "$(CHORAL_SINGING_DATASET_INSPECTION_OUTPUT)"
+clean-esmuc-choir-dataset-staging: scripts/extract_esmuc_choir_dataset.py
+	$(PYTHON) scripts/extract_esmuc_choir_dataset.py --archive "$(ESMUC_CHOIR_DATASET_ARCHIVE)" --output "$(ESMUC_CHOIR_DATASET_EXTRACT_DIR)" --discard-stale-staging
 
-$(CHORAL_SINGING_DATASET_INSPECTION_OUTPUT): validate-choral-singing-dataset-archive scripts/inspect_choral_singing_dataset_archive.py | $(BUILD_DIR)
-	$(PYTHON) scripts/inspect_choral_singing_dataset_archive.py --archive "$(CHORAL_SINGING_DATASET_ARCHIVE)" $(CHORAL_SINGING_DATASET_INSPECT_ARGS) > "$@"
+prepare-esmuc-choir-dataset: extract-esmuc-choir-dataset scripts/prepare_esmuc_choir_dataset_manifest.py
+	$(PYTHON) scripts/prepare_esmuc_choir_dataset_manifest.py --root "$(ESMUC_CHOIR_DATASET_EXTRACT_DIR)" --output "$(ESMUC_CHOIR_DATASET_PREPARED_DIR)" --minimum-pieces 19
 
-validate-dagstuhl-choirset-archive: $(DAGSTUHL_CHOIRSET_VALIDATION_OUTPUT)
-	@cat "$(DAGSTUHL_CHOIRSET_VALIDATION_OUTPUT)"
+inspect-esmuc-choir-dataset: prepare-esmuc-choir-dataset
+	MUSIC_ANALYZER_PREPARED_MULTITRACK_ROOT="$(ESMUC_CHOIR_DATASET_PREPARED_DIR)" MUSIC_ANALYZER_PREPARED_MULTITRACK_REQUIRED_PIECES=19 $(MAKE) -s inspect-real-prepared-multitrack
 
-$(DAGSTUHL_CHOIRSET_VALIDATION_OUTPUT): $(DAGSTUHL_CHOIRSET_ARCHIVE) scripts/validate_dagstuhl_choirset.py | $(BUILD_DIR)
-	$(PYTHON) scripts/validate_dagstuhl_choirset.py --archive "$(DAGSTUHL_CHOIRSET_ARCHIVE)" --expected-md5 "$(DAGSTUHL_CHOIRSET_ARCHIVE_MD5)" > "$@"
+measure-esmuc-choir-dataset: $(BUILD_DIR)/analyzer_musicnet prepare-esmuc-choir-dataset tests/prepare_prepared_multitrack_musicnet_fixture.py scripts/summarize_dagstuhl_choirset_measurement.py | $(BUILD_DIR)
+	MUSIC_ANALYZER_PREPARED_MULTITRACK_ROOT="$(ESMUC_CHOIR_DATASET_PREPARED_DIR)" MUSIC_ANALYZER_PREPARED_MULTITRACK_REQUIRED_PIECES=19 MUSIC_ANALYZER_PREPARED_MULTITRACK_PREPARE_PIECES=19 $(PYTHON) tests/prepare_prepared_multitrack_musicnet_fixture.py "$(ESMUC_CHOIR_DATASET_MUSICNET_DIR)"
+	MUSIC_ANALYZER_MUSICNET_ROOT="$(ESMUC_CHOIR_DATASET_MUSICNET_DIR)" MUSIC_ANALYZER_MUSICNET_REQUIRED=1 MUSIC_ANALYZER_MUSICNET_REQUIRED_RECORDINGS=19 MUSIC_ANALYZER_MUSICNET_MIN_RECALL_PERCENT=0 MUSIC_ANALYZER_MUSICNET_MIN_PRECISION_PERCENT=0 MUSIC_ANALYZER_MUSICNET_MIN_CHORD_RECALL_PERCENT=0 MUSIC_ANALYZER_MUSICNET_MIN_GLOBAL_CHORD_PRECISION_PERCENT=0 MUSIC_ANALYZER_MUSICNET_ATTRIBUTE_TSV="$(ESMUC_CHOIR_DATASET_ATTRIBUTE_OUTPUT)" $(BUILD_DIR)/analyzer_musicnet
+	+$(MAKE) summarize-esmuc-choir-dataset
 
-extract-dagstuhl-choirset: validate-dagstuhl-choirset-archive scripts/extract_dagstuhl_choirset.py
-	$(PYTHON) scripts/extract_dagstuhl_choirset.py --archive "$(DAGSTUHL_CHOIRSET_ARCHIVE)" --output "$(DAGSTUHL_CHOIRSET_EXTRACT_DIR)"
+summarize-esmuc-choir-dataset: $(ESMUC_CHOIR_DATASET_ATTRIBUTE_OUTPUT) prepare-esmuc-choir-dataset scripts/summarize_dagstuhl_choirset_measurement.py
+	$(PYTHON) scripts/summarize_dagstuhl_choirset_measurement.py --corpus-label ESMUC --attributes "$(ESMUC_CHOIR_DATASET_ATTRIBUTE_OUTPUT)" --manifest "$(ESMUC_CHOIR_DATASET_PREPARED_DIR)/manifest.json" --output "$(ESMUC_CHOIR_DATASET_MEASUREMENT_OUTPUT)"
 
-prepare-dagstuhl-choirset: extract-dagstuhl-choirset scripts/prepare_dagstuhl_choirset_manifest.py scripts/run_with_lock.sh
-	$(SHELL) scripts/run_with_lock.sh "$(DAGSTUHL_CHOIRSET_PREPARE_LOCK_DIR)" -- $(PYTHON) scripts/prepare_dagstuhl_choirset_manifest.py --root "$(DAGSTUHL_CHOIRSET_EXTRACT_DIR)/DagstuhlChoirSet" --output "$(DAGSTUHL_CHOIRSET_PREPARED_DIR)"
+export-esmuc-choir-dataset-pattern-rows: $(ESMUC_CHOIR_DATASET_ATTRIBUTE_OUTPUT) prepare-esmuc-choir-dataset scripts/export_dagstuhl_choirset_pattern_rows.py | $(BUILD_DIR)
+	$(PYTHON) scripts/export_dagstuhl_choirset_pattern_rows.py --attributes "$(ESMUC_CHOIR_DATASET_ATTRIBUTE_OUTPUT)" --manifest "$(ESMUC_CHOIR_DATASET_PREPARED_DIR)/manifest.json" --output "$(ESMUC_CHOIR_DATASET_PATTERN_OUTPUT)"
 
-inspect-dagstuhl-choirset: prepare-dagstuhl-choirset
-	MUSIC_ANALYZER_PREPARED_MULTITRACK_ROOT="$(DAGSTUHL_CHOIRSET_PREPARED_DIR)" $(MAKE) -s inspect-real-prepared-multitrack
+.PHONY: inspect-high-vocal-octave-evidence-cached test-inspect-high-vocal-octave-evidence inspect-polyphonic-candidate-capacity test-inspect-polyphonic-candidate-capacity inspect-harmonic-product-octave-evidence-cached test-inspect-harmonic-product-octave-evidence
 
-measure-dagstuhl-choirset: $(BUILD_DIR)/analyzer_musicnet prepare-dagstuhl-choirset tests/prepare_prepared_multitrack_musicnet_fixture.py scripts/summarize_dagstuhl_choirset_measurement.py | $(BUILD_DIR)
-	MUSIC_ANALYZER_PREPARED_MULTITRACK_ROOT="$(DAGSTUHL_CHOIRSET_PREPARED_DIR)" MUSIC_ANALYZER_PREPARED_MULTITRACK_REQUIRED_PIECES=20 MUSIC_ANALYZER_PREPARED_MULTITRACK_PREPARE_PIECES=20 $(PYTHON) tests/prepare_prepared_multitrack_musicnet_fixture.py "$(DAGSTUHL_CHOIRSET_MUSICNET_DIR)"
-	MUSIC_ANALYZER_MUSICNET_ROOT="$(DAGSTUHL_CHOIRSET_MUSICNET_DIR)" MUSIC_ANALYZER_MUSICNET_REQUIRED=1 MUSIC_ANALYZER_MUSICNET_MIN_RECALL_PERCENT=0 MUSIC_ANALYZER_MUSICNET_MIN_PRECISION_PERCENT=0 MUSIC_ANALYZER_MUSICNET_MIN_CHORD_RECALL_PERCENT=0 MUSIC_ANALYZER_MUSICNET_MIN_GLOBAL_CHORD_PRECISION_PERCENT=0 MUSIC_ANALYZER_MUSICNET_ATTRIBUTE_TSV="$(DAGSTUHL_CHOIRSET_ATTRIBUTE_OUTPUT)" $(BUILD_DIR)/analyzer_musicnet
-	$(PYTHON) scripts/summarize_dagstuhl_choirset_measurement.py --attributes "$(DAGSTUHL_CHOIRSET_ATTRIBUTE_OUTPUT)" --manifest "$(DAGSTUHL_CHOIRSET_PREPARED_DIR)/manifest.json" --output "$(DAGSTUHL_CHOIRSET_MEASUREMENT_OUTPUT)"
+inspect-polyphonic-candidate-capacity: $(POLYPHONIC_CANDIDATE_CAPACITY_AUDIT)
+	@cat "$(POLYPHONIC_CANDIDATE_CAPACITY_AUDIT)"
 
-test-dagstuhl-choirset-20: measure-dagstuhl-choirset
+$(POLYPHONIC_CANDIDATE_CAPACITY_AUDIT): scripts/inspect_polyphonic_candidate_capacity.py | $(BUILD_DIR)
+	@for path in "$(DAGSTUHL_CHOIRSET_ATTRIBUTE_OUTPUT)" "$(CHORAL_SINGING_DATASET_ATTRIBUTE_OUTPUT)" "$(ESMUC_CHOIR_DATASET_ATTRIBUTE_OUTPUT)"; do test -s "$$path" || { printf '%s\n' "missing cached polyphonic capacity input: $$path"; exit 2; }; done
+	@tmp="$@.$$$$.tmp"; $(PYTHON) scripts/inspect_polyphonic_candidate_capacity.py "$(DAGSTUHL_CHOIRSET_ATTRIBUTE_OUTPUT)" "$(CHORAL_SINGING_DATASET_ATTRIBUTE_OUTPUT)" "$(ESMUC_CHOIR_DATASET_ATTRIBUTE_OUTPUT)" > "$$tmp" && mv "$$tmp" "$@"
 
-export-dagstuhl-choirset-pattern-rows: measure-dagstuhl-choirset scripts/export_dagstuhl_choirset_pattern_rows.py | $(BUILD_DIR)
-	$(PYTHON) scripts/export_dagstuhl_choirset_pattern_rows.py --attributes "$(DAGSTUHL_CHOIRSET_ATTRIBUTE_OUTPUT)" --manifest "$(DAGSTUHL_CHOIRSET_PREPARED_DIR)/manifest.json" --output "$(DAGSTUHL_CHOIRSET_PATTERN_OUTPUT)"
+inspect-harmonic-product-octave-evidence-cached: scripts/inspect_harmonic_product_octave_evidence.py | $(BUILD_DIR)
+	@for path in "$(DAGSTUHL_CHOIRSET_ATTRIBUTE_OUTPUT)" "$(CHORAL_SINGING_DATASET_ATTRIBUTE_OUTPUT)" "$(ESMUC_CHOIR_DATASET_ATTRIBUTE_OUTPUT)"; do test -s "$$path" || { printf '%s\n' "missing cached harmonic-product audit input: $$path"; exit 2; }; done
+	@$(PYTHON) scripts/inspect_harmonic_product_octave_evidence.py --input "DCS=$(DAGSTUHL_CHOIRSET_ATTRIBUTE_OUTPUT)" --input "CSD=$(CHORAL_SINGING_DATASET_ATTRIBUTE_OUTPUT)" --input "ESMUC=$(ESMUC_CHOIR_DATASET_ATTRIBUTE_OUTPUT)" --output "$(HARMONIC_PRODUCT_OCTAVE_AUDIT)"
 
-inspect-dagstuhl-cross-corpus-ownership: export-dagstuhl-choirset-pattern-rows scripts/inspect_vocal_ownership_cross_corpus.py | $(BUILD_DIR)
-	@for path in "$(VOCADITO_FULL_MIX_ATTRIBUTE_TSV)" "$(VOCALSET_FULL_MIX_ATTRIBUTE_TSV)"; do test -s "$$path" || { printf '%s\n' "missing cached cross-corpus vocal input: $$path"; exit 2; }; done
-	$(PYTHON) scripts/inspect_vocal_ownership_cross_corpus.py --input "DCS=$(DAGSTUHL_CHOIRSET_PATTERN_OUTPUT)" --input "Vocadito=$(VOCADITO_FULL_MIX_ATTRIBUTE_TSV)" --input "VocalSet=$(VOCALSET_FULL_MIX_ATTRIBUTE_TSV)" --output "$(DAGSTUHL_CHOIRSET_CROSS_CORPUS_OWNERSHIP_OUTPUT)"
-	@cat "$(DAGSTUHL_CHOIRSET_CROSS_CORPUS_OWNERSHIP_OUTPUT)"
+test-inspect-harmonic-product-octave-evidence: tests/test_inspect_harmonic_product_octave_evidence.py scripts/inspect_harmonic_product_octave_evidence.py
+	$(PYTHON) tests/test_inspect_harmonic_product_octave_evidence.py
+
+test-inspect-polyphonic-candidate-capacity: tests/test_inspect_polyphonic_candidate_capacity.py scripts/inspect_polyphonic_candidate_capacity.py
+	$(PYTHON) tests/test_inspect_polyphonic_candidate_capacity.py
+
+inspect-high-vocal-octave-evidence-cached: scripts/inspect_high_vocal_octave_evidence.py
+	@for path in "$(DAGSTUHL_CHOIRSET_PATTERN_OUTPUT)" "$(CHORAL_SINGING_DATASET_PATTERN_OUTPUT)" "$(ESMUC_CHOIR_DATASET_PATTERN_OUTPUT)" "$(BUILD_DIR)/real_note_full_mix_attributes.tsv"; do test -s "$$path" || { printf '%s\n' "missing cached high-vocal audit input: $$path"; exit 2; }; done
+	$(PYTHON) scripts/inspect_high_vocal_octave_evidence.py --candidate "DCS=$(DAGSTUHL_CHOIRSET_PATTERN_OUTPUT)" --candidate "CSD=$(CHORAL_SINGING_DATASET_PATTERN_OUTPUT)" --candidate "ESMUC=$(ESMUC_CHOIR_DATASET_PATTERN_OUTPUT)" --protected "$(BUILD_DIR)/real_note_full_mix_attributes.tsv" --output "$(HIGH_VOCAL_OCTAVE_AUDIT)"
+	@cat "$(HIGH_VOCAL_OCTAVE_AUDIT)"

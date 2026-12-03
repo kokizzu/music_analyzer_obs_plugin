@@ -1,152 +1,121 @@
-inspect-analyzer-drum-transient: scripts/inspect_analyzer_section.py src/analyzer.cpp
-	$(PYTHON) scripts/inspect_analyzer_section.py --topic "drum_transient ="
 
-.PHONY: inspect-analyzer-drum-transient-threshold
-inspect-analyzer-drum-transient-threshold: scripts/inspect_analyzer_section.py src/analyzer.cpp
-	$(PYTHON) scripts/inspect_analyzer_section.py --topic "kDrumTransientRatio"
 
-.PHONY: evaluate-hihat-activation-candidate
-evaluate-hihat-activation-candidate: $(BUILD_DIR)/drum_primary_miss_attribute_rows.tsv scripts/evaluate_hihat_activation_candidate.py
-	$(PYTHON) scripts/evaluate_hihat_activation_candidate.py
+find-dagstuhl-shared-vocal-ownership-patterns: $(DAGSTUHL_CHOIRSET_SHARED_OWNERSHIP_PATTERN_REPORT)
+	@cat "$(DAGSTUHL_CHOIRSET_SHARED_OWNERSHIP_PATTERN_REPORT)"
 
-.PHONY: inspect-mdb-drum-shards
-inspect-mdb-drum-shards: scripts/inspect_mdb_drum_shards.py
-	$(PYTHON) scripts/inspect_mdb_drum_shards.py
+$(DAGSTUHL_CHOIRSET_SHARED_OWNERSHIP_PATTERN_REPORT): Makefile export-dagstuhl-choirset-pattern-rows $(BUILD_DIR)/real_note_full_mix_attributes.tsv $(VOCADITO_FULL_MIX_ATTRIBUTE_TSV) $(VOCALSET_FULL_MIX_ATTRIBUTE_TSV) scripts/find_real_note_attribute_patterns.py | $(BUILD_DIR)
+	@for path in "$(BUILD_DIR)/real_note_full_mix_attributes.tsv" "$(VOCADITO_FULL_MIX_ATTRIBUTE_TSV)" "$(VOCALSET_FULL_MIX_ATTRIBUTE_TSV)"; do test -s "$$path" || { printf '%s\n' "missing cached shared-vocal pattern input: $$path"; exit 2; }; done
+	@tmp="$@.$$$$.tmp"; $(PYTHON) scripts/find_real_note_attribute_patterns.py "$(DAGSTUHL_CHOIRSET_PATTERN_OUTPUT)" --extra-candidate-path "$(VOCADITO_FULL_MIX_ATTRIBUTE_TSV)" --extra-candidate-path "$(VOCALSET_FULL_MIX_ATTRIBUTE_TSV)" --extra-protected-path "$(BUILD_DIR)/real_note_full_mix_attributes.tsv" --bucket "ownership_miss:vocals/*->*" $(REAL_NOTE_RUNTIME_ROW_CONFUSION_EXCLUDES) --jobs "$(REAL_NOTE_PATTERN_JOBS)" --limit 16 --min-positive-samples 3 --max-negative-samples 0 --max-conditions 2 --show-examples 1 --show-near-misses 8 --protected-scope all --profile-fields 6 > "$$tmp" 2>&1; status="$$?"; mv "$$tmp" "$@"; exit "$$status"
 
-.PHONY: inspect-egmd-test-options
-inspect-egmd-test-options: scripts/inspect_egmd_test_options.py tests/analyzer_egmd.cpp
-	$(PYTHON) scripts/inspect_egmd_test_options.py
+find-dagstuhl-choirset-ownership-patterns: $(DAGSTUHL_CHOIRSET_OWNERSHIP_PATTERN_REPORT)
+	@cat "$(DAGSTUHL_CHOIRSET_OWNERSHIP_PATTERN_REPORT)"
 
-.PHONY: inspect-mdb-hihat-misses
-inspect-mdb-hihat-misses: scripts/inspect_mdb_hihat_misses.py
-	$(PYTHON) scripts/inspect_mdb_hihat_misses.py
+$(DAGSTUHL_CHOIRSET_OWNERSHIP_PATTERN_REPORT): export-dagstuhl-choirset-pattern-rows scripts/find_real_note_attribute_patterns.py | $(BUILD_DIR)
+	@for path in $(DAGSTUHL_CHOIRSET_PATTERN_EXTRA_PROTECTED_PATHS); do test -s "$$path" || { printf '%s\n' "missing cached protected DCS pattern input: $$path"; exit 2; }; done
+	@tmp="$@.$$$$.tmp"; $(PYTHON) scripts/find_real_note_attribute_patterns.py "$(DAGSTUHL_CHOIRSET_PATTERN_OUTPUT)" $(DAGSTUHL_CHOIRSET_PATTERN_EXTRA_PROTECTED_ARGS) --bucket "ownership_miss:vocals/*->*" --jobs "$(REAL_NOTE_PATTERN_JOBS)" $(or $(PATTERN_ARGS),$(MEASURE_REAL_NOTE_BROAD_VOCAL_PATTERN_ARGS)) > "$$tmp" 2>&1; status="$$?"; mv "$$tmp" "$@"; exit "$$status"
 
-.PHONY: mine-mdb-hihat-selectors
-mine-mdb-hihat-selectors: analyze-mdb-drum-windows scripts/mine_mdb_hihat_selectors.py
-	$(PYTHON) scripts/mine_mdb_hihat_selectors.py
+inspect-dagstuhl-vocal-evidence: measure-dagstuhl-choirset scripts/inspect_dagstuhl_vocal_evidence.py
+	$(PYTHON) scripts/inspect_dagstuhl_vocal_evidence.py --attributes "$(DAGSTUHL_CHOIRSET_ATTRIBUTE_OUTPUT)"
 
-.PHONY: inspect-mdb-drum-target
-inspect-mdb-drum-target: scripts/inspect_source_range.py Makefile
-	$(PYTHON) scripts/inspect_source_range.py Makefile 3440 3520
+inspect-dagstuhl-choirset-archive: $(DAGSTUHL_CHOIRSET_INSPECTION_OUTPUT)
+	@cat "$(DAGSTUHL_CHOIRSET_INSPECTION_OUTPUT)"
 
-.PHONY: inspect-egmd-recovery-evaluator
-inspect-egmd-recovery-evaluator: scripts/inspect_source_range.py scripts/evaluate_egmd_drum_recovery.py
-	$(PYTHON) scripts/inspect_source_range.py scripts/evaluate_egmd_drum_recovery.py 1 360
+$(DAGSTUHL_CHOIRSET_INSPECTION_OUTPUT): $(DAGSTUHL_CHOIRSET_VALIDATION_OUTPUT) scripts/inspect_dagstuhl_choirset_archive.py | $(BUILD_DIR)
+	$(PYTHON) scripts/inspect_dagstuhl_choirset_archive.py --archive "$(DAGSTUHL_CHOIRSET_ARCHIVE)" > "$@"
 
-.PHONY: stop-analyzer-case-processes
-stop-analyzer-case-processes: scripts/stop_analyzer_case_processes.py
-	$(PYTHON) scripts/stop_analyzer_case_processes.py
+test-dagstuhl-choirset-archive: tests/test_validate_dagstuhl_choirset.py scripts/validate_dagstuhl_choirset.py
+	$(PYTHON) tests/test_validate_dagstuhl_choirset.py
 
-.PHONY: inspect-fret-zealot-dispatch
-inspect-fret-zealot-dispatch: scripts/inspect_fret_zealot_dispatch.py
-	$(PYTHON) scripts/inspect_fret_zealot_dispatch.py
+test-validate-choral-singing-dataset: tests/test_validate_choral_singing_dataset.py scripts/validate_choral_singing_dataset.py
+	$(PYTHON) tests/test_validate_choral_singing_dataset.py
 
-test-analysis-scripts-parallel: scripts/run_with_duration.sh
-	+$(RUN_WITH_DURATION) test_analysis_scripts_parallel $(MAKE) $(PARALLEL_TEST_MAKE_JOBS) $(ANALYSIS_SCRIPT_TEST_TARGETS)
+test-validate-esmuc-choir-dataset: tests/test_validate_esmuc_choir_dataset.py scripts/validate_esmuc_choir_dataset.py
+	$(PYTHON) tests/test_validate_esmuc_choir_dataset.py
 
-test-parallel: scripts/run_with_duration.sh
-	+$(RUN_WITH_DURATION) test_parallel $(MAKE) $(PARALLEL_TEST_MAKE_JOBS) test-analysis-scripts-parallel test-core-parallel test-standalone
+test-extract-esmuc-choir-dataset: tests/test_extract_esmuc_choir_dataset.py scripts/extract_esmuc_choir_dataset.py scripts/validate_esmuc_choir_dataset.py
+	$(PYTHON) tests/test_extract_esmuc_choir_dataset.py
 
-TEST_FAST_TARGETS := test-parallel test-detector-samples-parallel test-fret-control test-real-goal-fixture test-fixtures-parallel-isolated
+test-prepare-esmuc-choir-dataset: tests/test_prepare_esmuc_choir_dataset_manifest.py scripts/prepare_esmuc_choir_dataset_manifest.py
+	$(PYTHON) tests/test_prepare_esmuc_choir_dataset_manifest.py
 
-test: scripts/run_with_duration.sh
-	+$(RUN_WITH_DURATION) test_fast $(MAKE) $(PARALLEL_TEST_MAKE_JOBS) $(TEST_BINS) $(TEST_FAST_TARGETS)
+test-inspect-esmuc-choir-dataset-archive: tests/test_inspect_esmuc_choir_dataset_archive.py scripts/inspect_esmuc_choir_dataset_archive.py
+	$(PYTHON) tests/test_inspect_esmuc_choir_dataset_archive.py
 
-inspect-real-dataset-catalog: tests/inspect_real_dataset_catalog.py tests/real_dataset_catalog.json docs/real_audio_dataset_candidates.md
-	$(PYTHON) tests/inspect_real_dataset_catalog.py
+test-validate-mir1k-dataset: tests/test_validate_mir1k_dataset.py scripts/validate_mir1k_dataset.py
+	$(PYTHON) tests/test_validate_mir1k_dataset.py
 
-inspect-real-goal-coverage: tests/inspect_real_goal_coverage.py tests/real_dataset_catalog.json docs/real_audio_dataset_candidates.md README.md Makefile src/analyzer.cpp tests/analyzer_urmp.cpp tests/inspect_urmp_dataset.py tests/generate_direct_fit_small_fixture.py tests/analyzer_musicnet.cpp tests/analyzer_multtipop.cpp tests/analyzer_guitarset.cpp tests/prepare_guitarset_manifest.py tests/analyzer_maestro.cpp tests/analyzer_egmd.cpp tests/run_real_goal_gate.py tests/print_real_dataset_sources.py tests/inspect_musicnet_remote.py tests/inspect_medleydb_dataset.py tests/prepare_medleydb_musicnet_fixture.py tests/inspect_musdb_dataset.py tests/inspect_slakh_dataset.py tests/prepare_slakh_musicnet_fixture.py tests/inspect_choralsynth_dataset.py tests/prepare_choralsynth_musicnet_fixture.py tests/inspect_cocochorales_dataset.py tests/prepare_cocochorales_musicnet_fixture.py tests/inspect_synthsod_remote.py tests/prepare_synthsod_archives.py tests/inspect_synthsod_dataset.py tests/prepare_synthsod_musicnet_fixture.py tests/generate_synthsod_fixture.py tests/inspect_polyvocal_dataset.py tests/prepare_polyvocal_musicnet_fixture.py tests/inspect_prepared_multitrack_dataset.py tests/prepare_prepared_multitrack_musicnet_fixture.py tests/generate_prepared_multitrack_fixture.py tests/inspect_multtipop_dataset.py tests/inspect_spheres_dataset.py tests/inspect_guitarset_dataset.py
-	$(PYTHON) tests/inspect_real_goal_coverage.py
+test-validate-scms-dataset: tests/test_validate_scms_dataset.py scripts/validate_scms_dataset.py
+	$(PYTHON) tests/test_validate_scms_dataset.py
 
-real-dataset-sources: tests/print_real_dataset_sources.py tests/real_dataset_catalog.json docs/real_audio_dataset_candidates.md
-	$(PYTHON) tests/print_real_dataset_sources.py
+test-inspect-scms-dataset: tests/test_inspect_scms_dataset_archive.py scripts/inspect_scms_dataset_archive.py
+	$(PYTHON) tests/test_inspect_scms_dataset_archive.py
 
-inspect-real-medleydb: tests/inspect_medleydb_dataset.py
-	$(PYTHON) tests/inspect_medleydb_dataset.py
+test-extract-scms-dataset: tests/test_extract_scms_dataset.py scripts/extract_scms_dataset.py
+	$(PYTHON) tests/test_extract_scms_dataset.py
 
-inspect-real-musdb: tests/inspect_musdb_dataset.py
-	$(PYTHON) tests/inspect_musdb_dataset.py
+test-prepare-scms-vocal-mix-samples: tests/test_prepare_scms_vocal_mix_samples.py scripts/prepare_scms_vocal_mix_samples.py
+	$(PYTHON) tests/test_prepare_scms_vocal_mix_samples.py
 
-inspect-real-slakh: tests/inspect_slakh_dataset.py
-	$(PYTHON) tests/inspect_slakh_dataset.py
+test-start-scms-dataset-download: tests/test_start_scms_dataset_download.py scripts/start_scms_dataset_download.sh
+	$(PYTHON) tests/test_start_scms_dataset_download.py
 
-inspect-real-choralsynth: tests/inspect_choralsynth_dataset.py
-	$(PYTHON) tests/inspect_choralsynth_dataset.py
+test-start-scms-vocal-measurement: tests/test_start_scms_vocal_measurement.py scripts/start_scms_vocal_measurement.sh
+	$(PYTHON) tests/test_start_scms_vocal_measurement.py
 
-inspect-real-cocochorales: tests/inspect_cocochorales_dataset.py
-	$(PYTHON) tests/inspect_cocochorales_dataset.py
+test-extract-mir1k-dataset: tests/test_extract_mir1k_dataset.py scripts/extract_mir1k_dataset.py scripts/validate_mir1k_dataset.py
+	$(PYTHON) tests/test_extract_mir1k_dataset.py
 
-inspect-real-synthsod-remote: tests/inspect_synthsod_remote.py
-	$(PYTHON) tests/inspect_synthsod_remote.py
+test-prepare-mir1k-vocal-mix-samples: tests/test_prepare_mir1k_vocal_mix_samples.py scripts/prepare_mir1k_vocal_mix_samples.py
+	$(PYTHON) tests/test_prepare_mir1k_vocal_mix_samples.py
 
-inspect-real-synthsod: tests/inspect_synthsod_dataset.py
-	$(PYTHON) tests/inspect_synthsod_dataset.py
+test-inspect-mir1k-dataset-archive: tests/test_inspect_mir1k_dataset_archive.py scripts/inspect_mir1k_dataset_archive.py
+	$(PYTHON) tests/test_inspect_mir1k_dataset_archive.py
 
-extract-real-synthsod-archives: tests/prepare_synthsod_archives.py | $(BUILD_DIR)
-	$(PYTHON) tests/prepare_synthsod_archives.py $(SYNTHSOD_ARCHIVE_EXTRACT_DIR)
+test-inspect-mir1k-download: tests/test_inspect_mir1k_download.py scripts/inspect_mir1k_download.py
+	$(PYTHON) tests/test_inspect_mir1k_download.py
 
-inspect-real-polyvocal: tests/inspect_polyvocal_dataset.py
-	$(PYTHON) tests/inspect_polyvocal_dataset.py
+test-extract-choral-singing-dataset: tests/test_extract_choral_singing_dataset.py scripts/extract_choral_singing_dataset.py scripts/validate_choral_singing_dataset.py
+	$(PYTHON) tests/test_extract_choral_singing_dataset.py
 
-inspect-real-prepared-multitrack: tests/inspect_prepared_multitrack_dataset.py
-	$(PYTHON) tests/inspect_prepared_multitrack_dataset.py
+test-prepare-choral-singing-dataset: tests/test_prepare_choral_singing_dataset_manifest.py scripts/prepare_choral_singing_dataset_manifest.py
+	$(PYTHON) tests/test_prepare_choral_singing_dataset_manifest.py
 
-inspect-real-multtipop: tests/inspect_multtipop_dataset.py
-	$(PYTHON) tests/inspect_multtipop_dataset.py
+test-inspect-choral-singing-dataset-archive: tests/test_inspect_choral_singing_dataset_archive.py scripts/inspect_choral_singing_dataset_archive.py
+	$(PYTHON) tests/test_inspect_choral_singing_dataset_archive.py
 
-inspect-real-spheres: tests/inspect_spheres_dataset.py
-	$(PYTHON) tests/inspect_spheres_dataset.py
+test-extract-dagstuhl-choirset: tests/test_extract_dagstuhl_choirset.py scripts/extract_dagstuhl_choirset.py scripts/validate_dagstuhl_choirset.py
+	$(PYTHON) tests/test_extract_dagstuhl_choirset.py
 
-inspect-real-guitarset: tests/inspect_guitarset_dataset.py
-	$(PYTHON) tests/inspect_guitarset_dataset.py
+test-prepare-dagstuhl-choirset: tests/test_prepare_dagstuhl_choirset_manifest.py scripts/prepare_dagstuhl_choirset_manifest.py
+	$(PYTHON) tests/test_prepare_dagstuhl_choirset_manifest.py
 
-inspect-real-maestro: $(BUILD_DIR)/analyzer_maestro
-	MUSIC_ANALYZER_MAESTRO_REQUIRED=1 MUSIC_ANALYZER_MAESTRO_INSPECT_ONLY=1 $(BUILD_DIR)/analyzer_maestro
+test-summarize-dagstuhl-choirset: tests/test_summarize_dagstuhl_choirset_measurement.py scripts/summarize_dagstuhl_choirset_measurement.py
+	$(PYTHON) tests/test_summarize_dagstuhl_choirset_measurement.py
 
-inspect-real-egmd: $(BUILD_DIR)/analyzer_egmd
-	MUSIC_ANALYZER_EGMD_REQUIRED=1 MUSIC_ANALYZER_EGMD_INSPECT_ONLY=1 $(BUILD_DIR)/analyzer_egmd
+test-export-dagstuhl-choirset-pattern-rows: tests/test_export_dagstuhl_choirset_pattern_rows.py scripts/export_dagstuhl_choirset_pattern_rows.py
+	$(PYTHON) tests/test_export_dagstuhl_choirset_pattern_rows.py
 
-inspect-real-musicnet: $(BUILD_DIR)/analyzer_musicnet
-	MUSIC_ANALYZER_MUSICNET_REQUIRED=1 MUSIC_ANALYZER_MUSICNET_INSPECT_ONLY=1 $(BUILD_DIR)/analyzer_musicnet
+test-inspect-vocal-ownership-cross-corpus: tests/test_inspect_vocal_ownership_cross_corpus.py scripts/inspect_vocal_ownership_cross_corpus.py
+	$(PYTHON) tests/test_inspect_vocal_ownership_cross_corpus.py
 
-inspect-real-musicnet-full: $(BUILD_DIR)/analyzer_musicnet
-	MUSIC_ANALYZER_MUSICNET_REQUIRED=1 MUSIC_ANALYZER_MUSICNET_REQUIRED_RECORDINGS=330 MUSIC_ANALYZER_MUSICNET_REQUIRED_WINDOWS=1320 MUSIC_ANALYZER_MUSICNET_INSPECT_ONLY=1 $(BUILD_DIR)/analyzer_musicnet
+test-inspect-vocal-exact-note-cross-corpus: tests/test_inspect_vocal_exact_note_cross_corpus.py scripts/inspect_vocal_exact_note_cross_corpus.py
+	$(PYTHON) tests/test_inspect_vocal_exact_note_cross_corpus.py
 
-inspect-real-musicnet-remote: tests/inspect_musicnet_remote.py
-	$(PYTHON) tests/inspect_musicnet_remote.py
+.PHONY: inspect-vocal-exact-note-cross-corpus test-inspect-vocal-exact-note-cross-corpus
 
-test-musicnet-remote: tests/test_inspect_musicnet_remote.py tests/inspect_musicnet_remote.py
-	$(PYTHON) tests/test_inspect_musicnet_remote.py
+test-inspect-dagstuhl-vocal-evidence: tests/test_inspect_dagstuhl_vocal_evidence.py scripts/inspect_dagstuhl_vocal_evidence.py
+	$(PYTHON) tests/test_inspect_dagstuhl_vocal_evidence.py
 
-test-medleydb-inspector: tests/test_inspect_medleydb_dataset.py tests/inspect_medleydb_dataset.py
-	$(PYTHON) tests/test_inspect_medleydb_dataset.py
+$(DAGSTUHL_CHOIRSET_ARCHIVE): scripts/validate_dagstuhl_choirset.py
+	mkdir -p "$(DAGSTUHL_CHOIRSET_SOURCE_DIR)"
+	if [ -s "$@" ] && ! $(PYTHON) scripts/validate_dagstuhl_choirset.py --archive "$@" --expected-md5 "$(DAGSTUHL_CHOIRSET_ARCHIVE_MD5)" >/dev/null 2>&1; then mv -f "$@" "$@.part"; fi
+	if [ ! -s "$@" ]; then if command -v "$(ARIA2C)" >/dev/null 2>&1; then "$(ARIA2C)" --continue=true --allow-overwrite=true --auto-file-renaming=false --max-tries=5 --retry-wait=5 --max-connection-per-server="$(DAGSTUHL_CHOIRSET_DOWNLOAD_CONNECTIONS)" --split="$(DAGSTUHL_CHOIRSET_DOWNLOAD_CONNECTIONS)" --min-split-size=8M --file-allocation=none --dir "$(DAGSTUHL_CHOIRSET_SOURCE_DIR)" --out "DagstuhlChoirSet.zip.part" "$(DAGSTUHL_CHOIRSET_ARCHIVE_URL)"; else $(CURL) -fL --continue-at - --output "$@.part" "$(DAGSTUHL_CHOIRSET_ARCHIVE_URL)"; fi; fi
+	$(PYTHON) scripts/validate_dagstuhl_choirset.py --archive "$@.part" --expected-md5 "$(DAGSTUHL_CHOIRSET_ARCHIVE_MD5)"
+	mv -f "$@.part" "$@"
 
-test-medleydb-prepare: tests/test_prepare_medleydb_musicnet_fixture.py tests/prepare_medleydb_musicnet_fixture.py tests/inspect_medleydb_dataset.py tests/generate_medleydb_fixture.py
-	$(PYTHON) tests/test_prepare_medleydb_musicnet_fixture.py
-
-test-musdb-inspector: tests/test_inspect_musdb_dataset.py tests/inspect_musdb_dataset.py tests/generate_musdb_fixture.py
-	$(PYTHON) tests/test_inspect_musdb_dataset.py
-
-test-slakh-inspector: tests/test_inspect_slakh_dataset.py tests/inspect_slakh_dataset.py tests/generate_slakh_fixture.py
-	$(PYTHON) tests/test_inspect_slakh_dataset.py
-
-test-slakh-prepare: tests/test_prepare_slakh_musicnet_fixture.py tests/prepare_slakh_musicnet_fixture.py tests/inspect_slakh_dataset.py tests/generate_slakh_fixture.py
-	$(PYTHON) tests/test_prepare_slakh_musicnet_fixture.py
-
-test-choralsynth-inspector: tests/test_inspect_choralsynth_dataset.py tests/inspect_choralsynth_dataset.py tests/generate_choralsynth_fixture.py
-	$(PYTHON) tests/test_inspect_choralsynth_dataset.py
-
-test-choralsynth-prepare: tests/test_prepare_choralsynth_musicnet_fixture.py tests/prepare_choralsynth_musicnet_fixture.py tests/inspect_choralsynth_dataset.py tests/generate_choralsynth_fixture.py
-	$(PYTHON) tests/test_prepare_choralsynth_musicnet_fixture.py
-
-test-cocochorales-inspector: tests/test_inspect_cocochorales_dataset.py tests/inspect_cocochorales_dataset.py tests/generate_cocochorales_fixture.py
-	$(PYTHON) tests/test_inspect_cocochorales_dataset.py
-
-test-cocochorales-prepare: tests/test_prepare_cocochorales_musicnet_fixture.py tests/prepare_cocochorales_musicnet_fixture.py tests/inspect_cocochorales_dataset.py tests/generate_cocochorales_fixture.py
-	$(PYTHON) tests/test_prepare_cocochorales_musicnet_fixture.py
-
-test-synthsod-remote: tests/test_inspect_synthsod_remote.py tests/inspect_synthsod_remote.py
-	$(PYTHON) tests/test_inspect_synthsod_remote.py
-
-test-synthsod-archive-extract: tests/test_prepare_synthsod_archives.py tests/prepare_synthsod_archives.py tests/inspect_synthsod_dataset.py tests/generate_synthsod_fixture.py
-	$(PYTHON) tests/test_prepare_synthsod_archives.py
+$(CHORAL_SINGING_DATASET_ARCHIVE): scripts/validate_choral_singing_dataset.py
+	mkdir -p "$(CHORAL_SINGING_DATASET_SOURCE_DIR)"
+	if [ -s "$@" ] && ! $(PYTHON) scripts/validate_choral_singing_dataset.py --archive "$@" --expected-md5 "$(CHORAL_SINGING_DATASET_ARCHIVE_MD5)" >/dev/null 2>&1; then mv -f "$@" "$@.part"; fi
+	if [ ! -s "$@" ]; then if command -v "$(ARIA2C)" >/dev/null 2>&1; then "$(ARIA2C)" --continue=true --allow-overwrite=true --auto-file-renaming=false --max-tries=5 --retry-wait=5 --max-connection-per-server="$(CHORAL_SINGING_DATASET_DOWNLOAD_CONNECTIONS)" --split="$(CHORAL_SINGING_DATASET_DOWNLOAD_CONNECTIONS)" --min-split-size=8M --file-allocation=none --dir "$(CHORAL_SINGING_DATASET_SOURCE_DIR)" --out "ChoralSingingDataset.zip.part" "$(CHORAL_SINGING_DATASET_ARCHIVE_URL)"; else $(CURL) -fL --continue-at - --output "$@.part" "$(CHORAL_SINGING_DATASET_ARCHIVE_URL)"; fi; fi
+	if [ -s "$@.part" ]; then $(PYTHON) scripts/validate_choral_singing_dataset.py --archive "$@.part" --expected-md5 "$(CHORAL_SINGING_DATASET_ARCHIVE_MD5)"; mv -f "$@.part" "$@"; fi
+	test -s "$@"

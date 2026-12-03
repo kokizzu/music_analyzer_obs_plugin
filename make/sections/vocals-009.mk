@@ -1,209 +1,204 @@
 
-.PHONY: status-guitarset-miss-analysis
-status-guitarset-miss-analysis:
-	python3 scripts/status_guitarset_miss_analysis.py
 
-.PHONY: summarize-latest-guitarset-miss-run
-summarize-latest-guitarset-miss-run:
-	python3 scripts/summarize_latest_guitarset_miss_run.py
+.PHONY: inspect-makefile-drum-targets
+inspect-makefile-drum-targets: scripts/inspect_analyzer_section.py
+	@$(PYTHON) scripts/inspect_analyzer_section.py --source Makefile --topic "analyzer_drum_samples"
 
-.PHONY: inspect-guitarset-basic-pitch-usage
-inspect-guitarset-basic-pitch-usage:
-	python3 scripts/inspect_guitarset_basic_pitch_usage.py
+.PHONY: inspect-makefile-test-drum-targets
+inspect-makefile-test-drum-targets: scripts/inspect_analyzer_section.py
+	@$(PYTHON) scripts/inspect_analyzer_section.py --source Makefile --topic "test-drum-samples"
 
-.PHONY: summarize-current-real-audio-fixture-coverage
-summarize-current-real-audio-fixture-coverage:
-	python3 scripts/summarize_current_real_audio_fixture_coverage.py
+.PHONY: report-real-drum-test-status
+report-real-drum-test-status: scripts/report_real_drum_test_status.py
+	@$(PYTHON) scripts/report_real_drum_test_status.py
 
-.PHONY: plan-idmt-bass-import
-plan-idmt-bass-import:
-	python3 scripts/plan_idmt_bass_import.py
+.PHONY: inspect-egmd-drum-debug-output
+inspect-egmd-drum-debug-output: scripts/inspect_analyzer_section.py
+	@$(PYTHON) scripts/inspect_analyzer_section.py --source tests/analyzer_egmd.cpp --topic "drum_debug_rule_flags"
 
-.PHONY: import-idmt-bass-archive
-import-idmt-bass-archive:
-	python3 scripts/import_idmt_bass_archive.py
+.PHONY: report-dense-hihat-recovery
+report-dense-hihat-recovery: scripts/report_dense_hihat_recovery.py
+	@$(PYTHON) scripts/report_dense_hihat_recovery.py
 
-.PHONY: inspect-idmt-bass-layout
-inspect-idmt-bass-layout:
-	python3 scripts/inspect_idmt_bass_layout.py
+.PHONY: measure-mdb-dense-hihat-recovery
+measure-mdb-dense-hihat-recovery: $(BUILD_DIR)/analyzer_egmd prepare-mdb-drums-samples scripts/run_with_duration.sh scripts/report_dense_hihat_recovery.py
+	$(RUN_WITH_DURATION) analyzer_mdb_dense_hihat_recovery env MUSIC_ANALYZER_EGMD_ROOT="$(MDB_DRUMS_SAMPLE_DIR)" MUSIC_ANALYZER_EGMD_REQUIRED=1 MUSIC_ANALYZER_EGMD_REQUIRED_RECORDINGS="$(MDB_DRUMS_MIN_RECORDINGS)" MUSIC_ANALYZER_EGMD_REQUIRED_WINDOWS="80" MUSIC_ANALYZER_EGMD_MIN_RECALL_PERCENT=0 MUSIC_ANALYZER_EGMD_MIN_WINDOW_RECALL_PERCENT=0 MUSIC_ANALYZER_EGMD_MIN_PRECISION_PERCENT=0 MUSIC_ANALYZER_EGMD_MAX_FALSE_POSITIVE_WINDOWS_PERCENT=100 MUSIC_ANALYZER_EGMD_VERBOSE_ALL=1 $(BUILD_DIR)/analyzer_egmd > "$(BUILD_DIR)/mdb_dense_hihat_recovery.out" 2> "$(BUILD_DIR)/mdb_dense_hihat_recovery.log"
+	@$(PYTHON) scripts/report_dense_hihat_recovery.py
 
-.PHONY: status-idmt-bass-import
-status-idmt-bass-import:
-	python3 scripts/status_idmt_bass_import.py
+.PHONY: inspect-hihat-test-diagnostics
+inspect-hihat-test-diagnostics: scripts/inspect_hihat_test_diagnostics.py
+	@$(PYTHON) scripts/inspect_hihat_test_diagnostics.py
+.PHONY: inspect-real-note-harness
+inspect-real-note-harness:
+	python3 scripts/inspect_real_note_harness.py
+.PHONY: analyze-real-note-ownership
+analyze-real-note-ownership: build/analyzer_real_note_samples
+	python3 scripts/analyze_real_note_ownership.py
 
-.PHONY: stop-idmt-bass-import
-stop-idmt-bass-import:
-	python3 scripts/stop_idmt_bass_import.py
+.PHONY: report-real-note-ownership
+report-real-note-ownership:
+	python3 scripts/analyze_real_note_ownership.py --report
 
-.PHONY: import-idmt-bass-single-track-archive
-import-idmt-bass-single-track-archive:
-	python3 scripts/import_idmt_bass_single_track_archive.py
+.PHONY: report-real-note-shard-errors
+report-real-note-shard-errors:
+	python3 scripts/analyze_real_note_ownership.py --shard-errors
+.PHONY: debug-real-note-sample
+debug-real-note-sample: build/analyzer_real_note_samples
+	python3 scripts/debug_real_note_sample.py
 
-.PHONY: inspect-idmt-bass-single-track-layout
-inspect-idmt-bass-single-track-layout:
-	python3 scripts/inspect_idmt_bass_single_track_layout.py
+.PHONY: debug-real-note-guitar-reference
+debug-real-note-guitar-reference: build/analyzer_real_note_samples
+	python3 scripts/debug_real_note_sample.py guitar_acoustic_010-046-025
+.PHONY: inspect-full-mix-arbitration
+inspect-full-mix-arbitration:
+	python3 scripts/inspect_full_mix_arbitration.py
+.PHONY: analyze-real-note-guitar-ownership
+analyze-real-note-guitar-ownership: build/analyzer_real_note_samples
+	python3 scripts/analyze_real_note_guitar_ownership.py
+.PHONY: analyze-real-note-guitar-misses
+analyze-real-note-guitar-misses: build/analyzer_real_note_samples
+	python3 scripts/analyze_real_note_guitar_misses.py
+.PHONY: test-real-note-guitar-full-mix-recall
+test-real-note-guitar-full-mix-recall: analyze-real-note-guitar-misses
+	python3 scripts/check_real_note_guitar_full_mix_recall.py
+.PHONY: report-real-note-guitar-misses
+report-real-note-guitar-misses:
+	python3 scripts/analyze_real_note_guitar_misses.py --report
+.PHONY: analyze-real-note-piano-guitar-routes
+analyze-real-note-piano-guitar-routes: build/analyzer_real_note_samples
+	python3 scripts/analyze_real_note_piano_guitar_routes.py
+.PHONY: inspect-full-mix-guitar-row
+inspect-full-mix-guitar-row:
+	python3 scripts/inspect_full_mix_guitar_row.py
+analyze-real-note-low-guitar-shapes:
+	python3 scripts/analyze_real_note_low_guitar_shapes.py
+report-low-guitar-shape-separation:
+	python3 scripts/report_low_guitar_shape_separation.py
+test-real-note-low-electronic-piano-guitar-shadow: build/analyzer_real_note_samples
+	python3 scripts/check_real_note_low_electronic_piano_guitar_shadow.py
+inspect-full-mix-ownership-classifier:
+	python3 scripts/inspect_full_mix_ownership_classifier.py
+report-piano-guitar-owner-aliases:
+	python3 scripts/report_piano_guitar_owner_aliases.py
+report-same-pitch-guitar-owner-separation:
+	python3 scripts/report_same_pitch_guitar_owner_separation.py
+list-fixture-import-tools:
+	python3 scripts/list_fixture_import_tools.py
+report-real-audio-fixture-coverage:
+	python3 scripts/summarize_real_audio_fixture_coverage.py
+report-guitarset-miss-process:
+	python3 scripts/report_guitarset_miss_process.py
+inspect-guitarset-chord-selection:
+	python3 scripts/inspect_guitarset_chord_selection.py
+guitarset-debug-windows: build/analyzer_guitarset
+	python3 scripts/run_guitarset_debug_windows.py
+report-guitarset-major-minor-debug:
+	python3 scripts/report_guitarset_major_minor_debug.py
 
-.PHONY: collect-mir1k-clean-vocal-attributes
-collect-mir1k-clean-vocal-attributes:
-	python3 scripts/run_mir1k_vocal_fixture_test.py --full-mix --attributes
+.PHONY: check-fret-zealot-auto-recovery
+check-fret-zealot-auto-recovery:
+	python3 scripts/check_fret_zealot_auto_recovery.py
+.PHONY: stop-low-electronic-piano-guitar-shadow
+stop-low-electronic-piano-guitar-shadow:
+	python3 scripts/stop_low_electronic_piano_guitar_shadow.py
+.PHONY: inspect-real-note-vocal-routes
+inspect-real-note-vocal-routes:
+	python3 scripts/inspect_real_note_vocal_routes.py
+.PHONY: inspect-full-mix-vocal-scoring
+inspect-full-mix-vocal-scoring:
+	python3 scripts/inspect_full_mix_vocal_scoring.py
+.PHONY: inspect-vocal-display-weight
+inspect-vocal-display-weight:
+	python3 scripts/inspect_vocal_display_weight.py
+.PHONY: inspect-full-mix-debug-candidate
+inspect-full-mix-debug-candidate:
+	python3 scripts/inspect_full_mix_debug_candidate.py
+.PHONY: inspect-real-note-debug-output
+inspect-real-note-debug-output:
+	python3 scripts/inspect_real_note_debug_output.py
+.PHONY: collect-real-note-vocal-attributes
+collect-real-note-vocal-attributes: build/analyzer_real_note_samples
+	python3 scripts/collect_real_note_vocal_attributes.py
+.PHONY: inspect-full-mix-vocal-profile
+inspect-full-mix-vocal-profile:
+	python3 scripts/inspect_full_mix_vocal_profile.py
+.PHONY: inspect-vocal-row-population
+inspect-vocal-row-population:
+	python3 scripts/inspect_vocal_row_population.py
+.PHONY: status-guitar-chord-primary-collection
+status-guitar-chord-primary-collection:
+	python3 scripts/status_guitar_chord_primary_collection.py
+.PHONY: find-high-soprano-vocal-mirror-flag
+find-high-soprano-vocal-mirror-flag:
+	python3 scripts/find_high_soprano_vocal_mirror_flag.py
+.PHONY: status-real-note-full-mix
+status-real-note-full-mix:
+	python3 scripts/status_real_note_full_mix.py
+.PHONY: plan-mir1k-vocal-fixtures
+plan-mir1k-vocal-fixtures:
+	python3 scripts/plan_mir1k_vocal_fixtures.py
+.PHONY: import-mir1k-vocal-archive
+import-mir1k-vocal-archive:
+	python3 scripts/import_mir1k_vocal_archive.py
+.PHONY: status-mir1k-vocal-import
+status-mir1k-vocal-import:
+	python3 scripts/status_mir1k_vocal_import.py
+.PHONY: inspect-mir1k-vocal-layout
+inspect-mir1k-vocal-layout:
+	python3 scripts/inspect_mir1k_vocal_layout.py
 
-.PHONY: summarize-mir1k-clean-vocal-attributes
-summarize-mir1k-clean-vocal-attributes:
-	python3 scripts/summarize_mir1k_vocal_attributes.py
+.PHONY: inspect-mir1k-vocal-pitch-labels
+inspect-mir1k-vocal-pitch-labels:
+	python3 scripts/inspect_mir1k_vocal_pitch_labels.py
 
-.PHONY: inspect-full-mix-owner-scoring
-inspect-full-mix-owner-scoring:
-	python3 scripts/inspect_full_mix_owner_scoring.py
+.PHONY: inspect-real-note-sample-test-contract
+inspect-real-note-sample-test-contract:
+	python3 scripts/inspect_real_note_sample_test_contract.py
 
-.PHONY: collect-real-note-full-mix-attributes
-collect-real-note-full-mix-attributes:
-	python3 scripts/collect_real_note_full_mix_attributes.py
+.PHONY: prepare-mir1k-vocal-fixtures
+prepare-mir1k-vocal-fixtures:
+	python3 scripts/prepare_mir1k_vocal_fixtures.py
 
-.PHONY: summarize-real-note-full-mix-attributes
-summarize-real-note-full-mix-attributes:
-	python3 scripts/summarize_real_note_full_mix_attributes.py
+.PHONY: test-mir1k-clean-vocal-fixtures
+test-mir1k-clean-vocal-fixtures:
+	python3 scripts/run_mir1k_vocal_fixture_test.py
 
-.PHONY: status-real-note-full-mix-attribute-collection
-status-real-note-full-mix-attribute-collection:
-	python3 scripts/status_real_note_full_mix_attribute_collection.py
+.PHONY: test-mir1k-clean-vocal-fixtures-full-mix
+test-mir1k-clean-vocal-fixtures-full-mix:
+	python3 scripts/run_mir1k_vocal_fixture_test.py --full-mix
 
-.PHONY: compare-mir1k-vocal-feature-distributions
-compare-mir1k-vocal-feature-distributions:
-	python3 scripts/compare_mir1k_vocal_feature_distributions.py
+.PHONY: test-mir1k-vocal-mix-fixtures-full-mix
+test-mir1k-vocal-mix-fixtures-full-mix:
+	python3 scripts/run_mir1k_vocal_fixture_test.py --full-mix --mixed-fixtures
 
-.PHONY: evaluate-mir1k-vocal-recovery-rules
-evaluate-mir1k-vocal-recovery-rules:
-	python3 scripts/evaluate_mir1k_vocal_recovery_rules.py
+.PHONY: measure-mir1k-vocal-mix-fixtures-full-mix
+measure-mir1k-vocal-mix-fixtures-full-mix:
+	python3 scripts/run_mir1k_vocal_fixture_test.py --full-mix --mixed-fixtures --measure-only
 
-.PHONY: plan-mir1k-vocal-test-fixtures
-inspect-mir1k-vocal-fixture-pipeline:
-	python3 scripts/inspect_mir1k_vocal_fixture_pipeline.py
+.PHONY: probe-mir1k-vocal-linear-separation
+probe-mir1k-vocal-linear-separation:
+	python3 scripts/probe_mir1k_vocal_linear_separation.py
 
-.PHONY: inspect-mir1k-vocal-fixture-pipeline
-plan-mir1k-vocal-test-fixtures:
-	python3 scripts/sync_mir1k_vocal_test_fixtures.py plan
+.PHONY: inspect-full-mix-ownership-application
+inspect-full-mix-ownership-application:
+	python3 scripts/inspect_full_mix_ownership_application.py
 
-.PHONY: apply-mir1k-vocal-test-fixtures
-apply-mir1k-vocal-test-fixtures:
-	python3 scripts/sync_mir1k_vocal_test_fixtures.py apply
+.PHONY: probe-mir1k-vocal-tree-separation
+probe-mir1k-vocal-tree-separation:
+	python3 scripts/probe_mir1k_vocal_tree_separation.py
 
-.PHONY: test-mir1k-vocal-full-mix
-test-mir1k-vocal-full-mix: $(BUILD_DIR)/analyzer_real_note_samples tests/fixtures/mir1k_clean_vocals/manifest.tsv scripts/run_with_duration.sh
-	$(RUN_WITH_DURATION) analyzer_mir1k_vocal_full_mix env MUSIC_ANALYZER_REAL_NOTE_SAMPLES_REQUIRED=1 MUSIC_ANALYZER_REAL_NOTE_REQUIRED_SAMPLES=221 MUSIC_ANALYZER_REAL_NOTE_FULL_MIX=1 MUSIC_ANALYZER_REAL_NOTE_SAMPLE_ROOT="tests/fixtures/mir1k_clean_vocals" MUSIC_ANALYZER_REAL_NOTE_MIN_VOCALS=221 MUSIC_ANALYZER_REAL_NOTE_MIN_VOCALS_EXPECTED_ROW_PERCENT=70 $(BUILD_DIR)/analyzer_real_note_samples
-.PHONY: stage-mir1k-vocal-fixture-gate
-stage-mir1k-vocal-fixture-gate: scripts/stage_mir1k_vocal_fixture_gate.py
-	python3 scripts/stage_mir1k_vocal_fixture_gate.py
-.PHONY: commit-mir1k-vocal-fixture-gate
-commit-mir1k-vocal-fixture-gate: scripts/commit_mir1k_vocal_fixture_gate.py
-	python3 scripts/commit_mir1k_vocal_fixture_gate.py
+.PHONY: stage-mir1k-vocal-fixture-commit
+stage-mir1k-vocal-fixture-commit:
+	python3 scripts/stage_mir1k_vocal_fixture_commit.py
 
-MIR1K_VOCAL_ATTRIBUTE_TSV ?= $(BUILD_DIR)/mir1k_vocal_full_mix_attributes.tsv
-.PHONY: collect-mir1k-vocal-full-mix-attributes
-collect-mir1k-vocal-full-mix-attributes: $(BUILD_DIR)/analyzer_real_note_samples tests/fixtures/mir1k_clean_vocals/manifest.tsv scripts/run_with_duration.sh
-	$(RUN_WITH_DURATION) analyzer_mir1k_vocal_full_mix_attributes env MUSIC_ANALYZER_REAL_NOTE_SAMPLES_REQUIRED=1 MUSIC_ANALYZER_REAL_NOTE_REQUIRED_SAMPLES=221 MUSIC_ANALYZER_REAL_NOTE_FULL_MIX=1 MUSIC_ANALYZER_REAL_NOTE_SAMPLE_ROOT="tests/fixtures/mir1k_clean_vocals" MUSIC_ANALYZER_REAL_NOTE_MIN_VOCALS=221 MUSIC_ANALYZER_REAL_NOTE_MAX_FAILURES=999999 MUSIC_ANALYZER_REAL_NOTE_ATTRIBUTE_TSV="$(MIR1K_VOCAL_ATTRIBUTE_TSV)" $(BUILD_DIR)/analyzer_real_note_samples
-	@printf '%s\n' "attribute TSV: $(MIR1K_VOCAL_ATTRIBUTE_TSV)"
+.PHONY: commit-push-mir1k-vocal-fixture
+commit-push-mir1k-vocal-fixture:
+	python3 scripts/commit_push_mir1k_vocal_fixture.py
 
-.PHONY: summarize-mir1k-vocal-ownership
-summarize-mir1k-vocal-ownership: $(MIR1K_VOCAL_ATTRIBUTE_TSV) build/real_note_full_mix_attributes.tsv scripts/summarize_mir1k_vocal_ownership.py
-	python3 scripts/summarize_mir1k_vocal_ownership.py
+.PHONY: inspect-runtime-model-assets
+inspect-runtime-model-assets:
+	python3 scripts/inspect_runtime_model_assets.py
 
-.PHONY: plan-clean-mir1k-vocal-test-fixture-stale
-plan-clean-mir1k-vocal-test-fixture-stale:
-	python3 scripts/clean_mir1k_vocal_test_fixture_stale.py plan
-
-.PHONY: apply-clean-mir1k-vocal-test-fixture-stale
-apply-clean-mir1k-vocal-test-fixture-stale:
-	python3 scripts/clean_mir1k_vocal_test_fixture_stale.py apply
-
-.PHONY: status-detection-data-worktree
-status-detection-data-worktree:
-	python3 scripts/status_detection_data_worktree.py
-
-.PHONY: show-mir1k-makefile-blocks
-show-mir1k-makefile-blocks:
-	python3 scripts/show_mir1k_makefile_blocks.py
-.PHONY: inspect-fret-zealot-scale-path
-inspect-fret-zealot-scale-path:
-	@python3 scripts/inspect_fret_zealot_scale_path.py
-
-.PHONY: inspect-fret-zealot-controller
-inspect-fret-zealot-controller:
-	@python3 scripts/inspect_fret_zealot_controller.py
-
-.PHONY: inspect-fret-zealot-callers
-inspect-fret-zealot-callers:
-	@python3 scripts/inspect_fret_zealot_callers.py
-
-.PHONY: test-fret-zealot-frame-settle
-test-fret-zealot-frame-settle:
-	@python3 tests/check_fret_zealot_frame_settle.py
-
-.PHONY: show-fret-zealot-worktree-diff
-show-fret-zealot-worktree-diff:
-	@python3 scripts/show_fret_zealot_worktree_diff.py
-
-.PHONY: check-idmt-bass-single-track-setup
-check-idmt-bass-single-track-setup:
-	@python3 scripts/check_idmt_bass_single_track_setup.py
-
-.PHONY: inspect-idmt-bass-single-track-importer
-inspect-idmt-bass-single-track-importer:
-	@python3 scripts/inspect_idmt_bass_single_track_importer.py
-
-.PHONY: diagnose-idmt-bass-single-track-archive
-diagnose-idmt-bass-single-track-archive:
-	@python3 scripts/diagnose_idmt_bass_single_track_archive.py
-
-.PHONY: status-idmt-bass-single-track-import
-status-idmt-bass-single-track-import:
-	@python3 scripts/status_idmt_bass_single_track_import.py
-
-.PHONY: summarize-idmt-bass-single-track-annotations
-summarize-idmt-bass-single-track-annotations:
-	@python3 scripts/summarize_idmt_bass_single_track_annotations.py
-
-.PHONY: inspect-real-note-fixture-pipeline
-inspect-real-note-fixture-pipeline:
-	@python3 scripts/inspect_real_note_fixture_pipeline.py
-
-.PHONY: prepare-idmt-bass-single-track-fixture test-prepare-idmt-bass-single-track-fixture measure-idmt-bass-single-track test-idmt-bass-single-track
-prepare-idmt-bass-single-track-fixture: import-idmt-bass-single-track-archive
-	@python3 scripts/prepare_idmt_bass_single_track_fixture.py
-
-test-prepare-idmt-bass-single-track-fixture: prepare-idmt-bass-single-track-fixture
-	@python3 tests/test_prepare_idmt_bass_single_track_fixture.py
-
-measure-idmt-bass-single-track: $(BUILD_DIR)/analyzer_real_note_samples test-prepare-idmt-bass-single-track-fixture
-	@python3 scripts/run_idmt_bass_single_track_measurement.py
-
-test-idmt-bass-single-track: $(BUILD_DIR)/analyzer_real_note_samples test-prepare-idmt-bass-single-track-fixture
-	@python3 scripts/run_idmt_bass_single_track_measurement.py --min-recall 95
-
-.PHONY: status-idmt-bass-single-track-measurement
-status-idmt-bass-single-track-measurement:
-	@python3 scripts/status_idmt_bass_single_track_measurement.py
-
-.PHONY: summarize-idmt-bass-single-track-measurement
-summarize-idmt-bass-single-track-measurement:
-	@python3 scripts/summarize_idmt_bass_single_track_measurement.py
-
-.PHONY: inspect-bass-tuning-detector
-inspect-bass-tuning-detector:
-	@python3 scripts/inspect_bass_tuning_detector.py
-
-IDMT_BASS_SAMPLE_ID ?= idmt_bass_005_056
-.PHONY: inspect-idmt-bass-sample-attributes
-inspect-idmt-bass-sample-attributes:
-	@python3 scripts/inspect_idmt_bass_sample_attributes.py --sample-id "$(IDMT_BASS_SAMPLE_ID)"
-
-.PHONY: inspect-idmt-bass-high-register-attributes
-inspect-idmt-bass-high-register-attributes:
-	@python3 scripts/inspect_idmt_bass_sample_attributes.py --sample-id idmt_bass_017_004
-
-.PHONY: debug-idmt-bass-single-track-sample
-debug-idmt-bass-single-track-sample: $(BUILD_DIR)/analyzer_real_note_samples test-prepare-idmt-bass-single-track-fixture
-	@python3 scripts/run_idmt_bass_single_track_measurement.py --debug-sample "$(IDMT_BASS_SAMPLE_ID)"
-
-.PHONY: debug-idmt-bass-high-register-sample
-debug-idmt-bass-high-register-sample: $(BUILD_DIR)/analyzer_real_note_samples test-prepare-idmt-bass-single-track-fixture
-	@python3 scripts/run_idmt_bass_single_track_measurement.py --debug-sample idmt_bass_017_004
+.PHONY: inspect-basic-pitch-vocal-fusion-contract
+inspect-basic-pitch-vocal-fusion-contract:
+	python3 scripts/inspect_basic_pitch_vocal_fusion_contract.py
