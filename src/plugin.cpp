@@ -1,4 +1,5 @@
 #include "analyzer.hpp"
+#include "runtime_ini.hpp"
 #include "beat_this_sidecar_client.hpp"
 #include "visualizer_renderer.hpp"
 
@@ -18,6 +19,7 @@
 #include <cstdio>
 #include <cstring>
 #include <mutex>
+#include <memory>
 #include <new>
 #include <string>
 #include <thread>
@@ -166,6 +168,9 @@ struct FilterData {
 	std::atomic<bool> parent_name_resolved{false};
 	std::atomic<uint64_t> direct_audio_frames_seen{0};
 	std::atomic<bool> beat_this_sidecar_enabled{false};
+	std::atomic<bool> vocal_detection_enabled{false};
+	std::atomic<bool> other_detection_enabled{false};
+	std::atomic<bool> debug_audio{false};
 	uint32_t samples_until_analysis = 2400;
 	char source_name[64] = {};
 	char pending_source_name[64] = {};
@@ -215,6 +220,58 @@ struct FilterData {
 };
 
 void master_audio_callback(void *param, size_t, struct audio_data *audio);
+
+obs_data_t *apply_obs_ini(obs_data_t *settings, const char *section_name)
+{
+	char *path = obs_module_config_path("MusicAnalyzer.ini");
+	if (!path) return nullptr;
+	const auto ini = mao::read_runtime_ini(path, [](const std::string &message) {
+		blog(LOG_WARNING, "Music Analyzer configuration: %s", message.c_str());
+	});
+	bfree(path);
+	const auto section = ini.find(section_name);
+	if (section == ini.end()) return nullptr;
+	// INI overrides must not become permanent user settings in the OBS scene.
+	settings = obs_data_create_from_json(obs_data_get_json_with_defaults(settings));
+	if (!settings) return nullptr;
+	const bool overlay = std::strcmp(section_name, "obs_overlay") == 0;
+	const std::map<std::string, std::pair<long long, long long>> integers = overlay ?
+		std::map<std::string, std::pair<long long, long long>>{
+			{"width", {320, 1920}}, {"height", {mao::kDefaultVisualizerHeight, 1080}},
+			{"update_fps", {1, 30}}, {"background_opacity_percent", {0, 100}}} :
+		std::map<std::string, std::pair<long long, long long>>{
+			{"update_ms", {20, 250}}, {"window_ms", {20, 170}}, {"sensitivity", {50, 200}},
+			{"beat_this_timeout_ms", {500, 10000}}};
+	const std::vector<std::string> booleans = overlay ? std::vector<std::string>{"show_vocal_row"} :
+		std::vector<std::string>{"legacy_window", "enable_basic_pitch_vocal_fusion", "enable_vocal_detection",
+			"enable_other_detection", "enable_beat_this_sidecar", "debug_audio"};
+	const std::vector<std::string> strings = overlay ? std::vector<std::string>{} :
+		std::vector<std::string>{"basic_pitch_runtime_library", "basic_pitch_model", "beat_this_python",
+			"beat_this_runner", "beat_this_runtime_root", "beat_this_model_cache_root", "beat_this_checkpoint"};
+	for (const auto &entry : section->second) {
+		const auto &key = entry.first;
+		const auto &value = entry.second;
+		bool valid = false;
+		const auto number = integers.find(key);
+		if (number != integers.end()) {
+			try {
+				std::size_t used = 0;
+				const long long parsed = std::stoll(value, &used);
+				valid = used == value.size() && parsed >= number->second.first && parsed <= number->second.second;
+				if (valid) obs_data_set_int(settings, key.c_str(), parsed);
+			} catch (const std::exception &) { valid = false; }
+		} else if (std::find(booleans.begin(), booleans.end(), key) != booleans.end()) {
+			bool parsed = false;
+			valid = mao::ini_bool(value, parsed);
+			if (valid) obs_data_set_bool(settings, key.c_str(), parsed);
+		} else if (std::find(strings.begin(), strings.end(), key) != strings.end()) {
+			obs_data_set_string(settings, key.c_str(), value.c_str());
+			valid = true;
+		}
+		if (!valid) blog(LOG_WARNING, "Music Analyzer configuration: invalid/unknown %s.%s", section_name, key.c_str());
+	}
+	return settings;
+}
 
 mao::BeatThisSidecarConfig read_beat_this_sidecar_config(obs_data_t *settings)
 {
@@ -390,6 +447,10 @@ void copy_ring_to_pending(FilterData *filter, const char *source_label)
 			static_cast<uint32_t>(mao::kLegacyAnalysisWindow) :
 			0;
 	filter->pending_settings.input_mode = mao::AnalysisInputMode::Auto;
+	filter->pending_settings.enable_vocal_detection =
+		filter->vocal_detection_enabled.load(std::memory_order_relaxed);
+	filter->pending_settings.enable_other_detection =
+		filter->other_detection_enabled.load(std::memory_order_relaxed);
 	filter->pending_settings.basic_pitch_vocal_fusion_enabled = filter->basic_pitch_vocal_fusion_enabled;
 	filter->pending_settings.basic_pitch_runtime_library = filter->basic_pitch_runtime_library;
 	filter->pending_settings.basic_pitch_model = filter->basic_pitch_model;
@@ -467,6 +528,8 @@ void publish_filter_ready(FilterData *filter)
 			static_cast<uint32_t>(mao::kLegacyAnalysisWindow) :
 			0;
 	settings.input_mode = mao::AnalysisInputMode::Auto;
+	settings.enable_vocal_detection = filter->vocal_detection_enabled.load(std::memory_order_relaxed);
+	settings.enable_other_detection = filter->other_detection_enabled.load(std::memory_order_relaxed);
 
 	{
 		std::lock_guard<std::mutex> lock(filter->worker_mutex);
@@ -612,6 +675,9 @@ void analyzer_worker(FilterData *filter)
 		snapshot.audio_frames = audio_frames;
 		snapshot.analyzed_windows = analyzed_windows;
 		apply_beat_this_sidecar_fallback(filter, &snapshot);
+		if (filter->debug_audio.load(std::memory_order_relaxed))
+			blog(LOG_DEBUG, "Music Analyzer: source=%s frames=%llu rms=%.6f dropped=%llu", source_name,
+			     static_cast<unsigned long long>(audio_frames), snapshot.rms, static_cast<unsigned long long>(dropped));
 		publish_snapshot(snapshot);
 	}
 }
@@ -628,7 +694,10 @@ void refresh_audio_config(FilterData *filter)
 
 void *filter_create(obs_data_t *settings, obs_source_t *source)
 {
+	std::unique_ptr<obs_data_t, decltype(&obs_data_release)> configured(apply_obs_ini(settings, "obs_filter"), obs_data_release);
+	if (configured) settings = configured.get();
 	auto *filter = new FilterData();
+	filter->debug_audio = obs_data_get_bool(settings, "debug_audio");
 	filter->source = source;
 	filter->parent_name_resolved.store(refresh_source_name(filter), std::memory_order_relaxed);
 	refresh_audio_config(filter);
@@ -646,6 +715,10 @@ void *filter_create(obs_data_t *settings, obs_source_t *source)
 	filter->legacy_window.store(obs_data_get_bool(settings, "legacy_window"), std::memory_order_relaxed);
 	filter->sensitivity_percent.store(static_cast<uint32_t>(std::clamp<long long>(obs_data_get_int(settings, "sensitivity"), 50, 200)),
 				  std::memory_order_relaxed);
+	filter->vocal_detection_enabled.store(obs_data_get_bool(settings, "enable_vocal_detection"),
+				      std::memory_order_relaxed);
+	filter->other_detection_enabled.store(obs_data_get_bool(settings, "enable_other_detection"),
+				      std::memory_order_relaxed);
 	update_basic_pitch_vocal_fusion_config(filter, settings);
 	update_beat_this_sidecar_config(filter, settings);
 
@@ -684,14 +757,15 @@ void filter_destroy(void *data)
 
 void filter_defaults(obs_data_t *settings)
 {
+	obs_data_set_default_bool(settings, "debug_audio", false);
 	obs_data_set_default_int(settings, "update_ms", 50);
 	obs_data_set_default_int(settings, "window_ms", mao::kDefaultAnalysisWindowMs);
 	obs_data_set_default_bool(settings, "legacy_window", false);
 	obs_data_set_default_int(settings, "sensitivity", 100);
-	// This is a bounded causal worker gate, not a broad note overlay: the
-	// cross-corpus owner-evidence replay permits only the zero-false Vocal
-	// mirrors. Keep the explicit control so an existing filter can opt out.
-	obs_data_set_default_bool(settings, "enable_basic_pitch_vocal_fusion", true);
+	// Keep the expensive optional Vocal mirror disabled unless explicitly enabled.
+	obs_data_set_default_bool(settings, "enable_basic_pitch_vocal_fusion", false);
+	obs_data_set_default_bool(settings, "enable_vocal_detection", false);
+	obs_data_set_default_bool(settings, "enable_other_detection", false);
 	obs_data_set_default_string(settings, "basic_pitch_runtime_library", "");
 	obs_data_set_default_string(settings, "basic_pitch_model", "");
 	obs_data_set_default_bool(settings, "enable_beat_this_sidecar", false);
@@ -707,19 +781,21 @@ void migrate_unset_basic_pitch_vocal_fusion(obs_data_t *settings)
 {
 	if (!settings || obs_data_has_user_value(settings, "enable_basic_pitch_vocal_fusion"))
 		return;
-	// Filters created before the guarded Vocal fusion existed have no user
-	// choice for this key. Adopt the safe default, but never replace an
-	// explicit opt-out saved by the user.
-	obs_data_set_bool(settings, "enable_basic_pitch_vocal_fusion", true);
+	// Filters created before the optional Vocal paths existed have no user choice
+	// for this key. Keep the new default quiet; never replace an explicit value.
+	obs_data_set_bool(settings, "enable_basic_pitch_vocal_fusion", false);
 }
 
 obs_properties_t *filter_properties(void *)
 {
 	obs_properties_t *props = obs_properties_create();
+	obs_properties_add_bool(props, "debug_audio", "Verbose audio diagnostics");
 	obs_properties_add_int_slider(props, "update_ms", "Analyzer interval (ms)", 20, 250, 5);
 	obs_properties_add_int_slider(props, "window_ms", "Analysis window (ms)", 20, 170, 5);
 	obs_properties_add_bool(props, "legacy_window", "Use legacy 4096-sample analysis window");
 	obs_properties_add_int_slider(props, "sensitivity", "Drum sensitivity (%)", 50, 200, 5);
+	obs_properties_add_bool(props, "enable_vocal_detection", "Enable vocal detection (diagnostic)");
+	obs_properties_add_bool(props, "enable_other_detection", "Enable Other detection (diagnostic)");
 	obs_properties_add_bool(props, "enable_basic_pitch_vocal_fusion",
 			       "Enable zero-false-gated Basic Pitch Vocal fusion");
 	obs_properties_add_path(props, "basic_pitch_runtime_library", "Basic Pitch ONNX Runtime library",
@@ -745,6 +821,9 @@ void filter_update(void *data, obs_data_t *settings)
 	if (!filter)
 		return;
 
+	std::unique_ptr<obs_data_t, decltype(&obs_data_release)> configured(apply_obs_ini(settings, "obs_filter"), obs_data_release);
+	if (configured) settings = configured.get();
+	filter->debug_audio = obs_data_get_bool(settings, "debug_audio");
 	refresh_audio_config(filter);
 	const uint32_t sample_rate = filter->sample_rate.load(std::memory_order_relaxed);
 	const long long update_ms = std::clamp<long long>(obs_data_get_int(settings, "update_ms"), 20, 250);
@@ -757,6 +836,10 @@ void filter_update(void *data, obs_data_t *settings)
 	filter->legacy_window.store(obs_data_get_bool(settings, "legacy_window"), std::memory_order_relaxed);
 	filter->sensitivity_percent.store(static_cast<uint32_t>(std::clamp<long long>(obs_data_get_int(settings, "sensitivity"), 50, 200)),
 				  std::memory_order_relaxed);
+	filter->vocal_detection_enabled.store(obs_data_get_bool(settings, "enable_vocal_detection"),
+				      std::memory_order_relaxed);
+	filter->other_detection_enabled.store(obs_data_get_bool(settings, "enable_other_detection"),
+				      std::memory_order_relaxed);
 	migrate_unset_basic_pitch_vocal_fusion(settings);
 	update_basic_pitch_vocal_fusion_config(filter, settings);
 	update_beat_this_sidecar_config(filter, settings);
@@ -823,13 +906,20 @@ uint32_t visualizer_setting_width(obs_data_t *settings)
 uint32_t visualizer_setting_height(obs_data_t *settings)
 {
 	long long configured_height = obs_data_get_int(settings, "height");
+	const bool show_vocal_row = obs_data_get_bool(settings, "show_vocal_row");
+	if (show_vocal_row && configured_height == mao::kDefaultVisualizerHeight) {
+		configured_height = mao::kVisualizerHeightWithVocalRow;
+		obs_data_set_int(settings, "height", configured_height);
+	}
 	// Existing sources saved either former default. Migrate those exact values
 	// to the compact canvas, without changing a user-selected custom height.
-	if (configured_height == 540 || configured_height == 520 || configured_height == 490) {
+	if (!show_vocal_row &&
+	    (configured_height == 540 || configured_height == 520 || configured_height == 490 ||
+	     configured_height == mao::kVisualizerHeightWithVocalRow)) {
 		configured_height = mao::kDefaultVisualizerHeight;
 		obs_data_set_int(settings, "height", configured_height);
 	}
-	return static_cast<uint32_t>(std::clamp<long long>(configured_height, 480, 1080));
+	return static_cast<uint32_t>(std::clamp<long long>(configured_height, mao::kDefaultVisualizerHeight, 1080));
 }
 
 uint8_t visualizer_background_opacity(obs_data_t *settings)
@@ -848,8 +938,10 @@ uint8_t visualizer_background_opacity(obs_data_t *settings)
 
 void *visualizer_create(obs_data_t *settings, obs_source_t *)
 {
+	std::unique_ptr<obs_data_t, decltype(&obs_data_release)> configured(apply_obs_ini(settings, "obs_overlay"), obs_data_release);
+	if (configured) settings = configured.get();
 	auto *visualizer = new VisualizerData();
-	visualizer->renderer.show_other_row = false;
+	visualizer->renderer.show_vocal_row = obs_data_get_bool(settings, "show_vocal_row");
 	const uint32_t width = visualizer_setting_width(settings);
 	const uint32_t height = visualizer_setting_height(settings);
 	visualizer->renderer.background_opacity = visualizer_background_opacity(settings);
@@ -882,6 +974,7 @@ void visualizer_defaults(obs_data_t *settings)
 {
 	obs_data_set_default_int(settings, "width", mao::kDefaultVisualizerWidth);
 	obs_data_set_default_int(settings, "height", mao::kDefaultVisualizerHeight);
+	obs_data_set_default_bool(settings, "show_vocal_row", false);
 	obs_data_set_default_int(settings, "background_opacity_percent", 44);
 	obs_data_set_default_int(settings, "update_fps", 10);
 }
@@ -890,7 +983,8 @@ obs_properties_t *visualizer_properties(void *)
 {
 	obs_properties_t *props = obs_properties_create();
 	obs_properties_add_int(props, "width", "Width", 320, 1920, 10);
-	obs_properties_add_int(props, "height", "Height", 480, 1080, 10);
+	obs_properties_add_int(props, "height", "Height", mao::kDefaultVisualizerHeight, 1080, 10);
+	obs_properties_add_bool(props, "show_vocal_row", "Show vocal row (diagnostic)");
 	obs_properties_add_int_slider(props, "background_opacity_percent", "Background opacity (%)", 0, 100, 1);
 	obs_properties_add_int_slider(props, "update_fps", "Visualizer update FPS", 1, 30, 1);
 	return props;
@@ -902,9 +996,12 @@ void visualizer_update(void *data, obs_data_t *settings)
 	if (!visualizer)
 		return;
 
+	std::unique_ptr<obs_data_t, decltype(&obs_data_release)> configured(apply_obs_ini(settings, "obs_overlay"), obs_data_release);
+	if (configured) settings = configured.get();
 	std::lock_guard<std::mutex> lock(visualizer->mutex);
 	const uint32_t width = visualizer_setting_width(settings);
 	const uint32_t height = visualizer_setting_height(settings);
+	visualizer->renderer.show_vocal_row = obs_data_get_bool(settings, "show_vocal_row");
 	visualizer->renderer.background_opacity = visualizer_background_opacity(settings);
 	visualizer->update_fps = static_cast<uint32_t>(std::clamp<long long>(obs_data_get_int(settings, "update_fps"), 1, 30));
 	if (width != visualizer->renderer.width || height != visualizer->renderer.height) {

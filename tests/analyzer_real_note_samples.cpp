@@ -645,13 +645,18 @@ std::string full_mix_debug_line(const mao::AnalysisSnapshot &snapshot, int expec
 		     << "/conf=" << debug.ownership_confidence
 		     << "/bkvo=" << debug.bass_score << "," << debug.keyboard_score << ","
 		     << debug.guitar_score << "," << debug.vocal_score << "," << debug.other_score
+		     << "/onset=" << debug.onset_strength << "/decay=" << debug.decay_rate
+		     << "/stable=" << debug.pitch_stability << "/sim=" << debug.simultaneous_onset
 		     << "/spec=" << debug.spectral_level << "/pitch=" << debug.pitch_confidence
-		     << "/per=" << debug.periodicity << "/harm=" << debug.harmonicity
-		     << "/fit=" << debug.harmonic_fit_error << "/cent=" << debug.spectral_centroid
-		     << "/slope=" << debug.spectral_slope << "/noise=" << debug.local_noise_level
+		 << "/per=" << debug.periodicity << "/harm=" << debug.harmonicity
+		 << "/fit=" << debug.harmonic_fit_error << "/cent=" << debug.spectral_centroid
+		 << "/slope=" << debug.spectral_slope << "/noise=" << debug.local_noise_level
+		 << "/hprod=" << debug.harmonic_product_score
 		     << "/partials=" << debug.harmonic_ratios[0] << "," << debug.harmonic_ratios[1]
 		     << "," << debug.harmonic_ratios[2] << "," << debug.harmonic_ratios[3]
-		     << "," << debug.harmonic_ratios[4];
+		     << "," << debug.harmonic_ratios[4]
+		     << "/tone=" << (debug.vocal_tone_profile_supported ? 1 : 0)
+		     << "/vrej=" << (debug.vocal_rejected_for_polyphony ? 1 : 0);
 	}
 	return line.str();
 }
@@ -694,6 +699,27 @@ std::string full_mix_guitar_display_provenance_line(const mao::AnalysisSnapshot 
 			continue;
 		line << " guitarsrc=" << (record.mirrored ? "mirror" : "direct") << ":"
 		     << debug_note_label(record.display_midi) << "<-"
+		     << debug_note_label(record.source_midi) << "/"
+		     << instrument_kind_name(record.source_owner) << "/score=" << record.score;
+	}
+	return line.str();
+}
+
+std::string full_mix_vocal_display_provenance_line(const mao::AnalysisSnapshot &snapshot,
+									int expected_midi)
+{
+	if (expected_midi < mao::kFirstAnalyzedMidi || expected_midi > mao::kLastAnalyzedMidi)
+		return "";
+	std::ostringstream line;
+	const std::size_t count = std::min<std::size_t>(
+		snapshot.full_mix_vocal_display_provenance_count,
+		snapshot.full_mix_vocal_display_provenance.size());
+	for (std::size_t i = 0; i < count; ++i) {
+		const mao::FullMixDisplayProvenance &record =
+			snapshot.full_mix_vocal_display_provenance[i];
+		line << " vocalsrc=" << (record.mirrored ? "mirror" : "direct") << ":"
+		     << debug_note_label(record.display_midi)
+		     << (record.display_midi == expected_midi ? "*" : "") << "<-"
 		     << debug_note_label(record.source_midi) << "/"
 		     << instrument_kind_name(record.source_owner) << "/score=" << record.score;
 	}
@@ -776,15 +802,17 @@ std::string snapshot_note_debug_line(const mao::AnalysisSnapshot &snapshot, int 
 {
 	std::ostringstream line;
 	line << "amb=" << grid_debug_label(snapshot.ambiguous_notes)
-	     << " bass=" << snapshot.bass.label << "[" << grid_debug_label(snapshot.bass_notes) << "]"
-	     << " keys=" << snapshot.keyboard.label << "[" << grid_debug_label(snapshot.keyboard_notes) << "]"
-	     << " guitar=" << snapshot.guitar.label << "[" << grid_debug_label(snapshot.guitar_notes) << "]"
-	     << " vocal=" << snapshot.vocal.label << "[" << grid_debug_label(snapshot.vocal_notes) << "]"
-	     << " other=" << snapshot.other.label << "[" << grid_debug_label(snapshot.other_notes) << "]"
+		 << " bass=" << snapshot.bass.label << "[" << grid_debug_label(snapshot.bass_notes) << "]"
+		 << " keys=" << snapshot.keyboard.label << "[" << grid_debug_label(snapshot.keyboard_notes) << "]"
+		 << " guitar=" << snapshot.guitar.label << "[" << grid_debug_label(snapshot.guitar_notes) << "]"
+		 << " vocal=" << snapshot.vocal.label << "[" << grid_debug_label(snapshot.vocal_notes) << "]"
+		 << " vvis=[" << grid_debug_label(snapshot.vocal_notes, true) << "]"
+		 << " other=" << snapshot.other.label << "[" << grid_debug_label(snapshot.other_notes) << "]"
 	     << " rms=" << snapshot.rms << " low=" << snapshot.low_energy << " mid=" << snapshot.mid_energy
 	     << " high=" << snapshot.high_energy;
 	line << full_mix_debug_line(snapshot, expected_midi);
 	line << full_mix_keyboard_display_provenance_line(snapshot, expected_midi);
+	line << full_mix_vocal_display_provenance_line(snapshot, expected_midi);
 	return line.str();
 }
 
@@ -809,13 +837,23 @@ std::string drum_debug_line(const mao::AnalysisSnapshot &snapshot)
 		text += part;
 	}
 	char part[256] = {};
-	std::snprintf(part, sizeof(part),
-		      " | rms=%.4f low=%.2f mid=%.2f high=%.2f transient=%.2f onset=%.2f body=%.2f/%.2f/%.2f crack=%.2f shape=%d",
-		      snapshot.rms, snapshot.low_energy, snapshot.mid_energy, snapshot.high_energy,
-		      snapshot.drum_debug_transient_ratio, snapshot.drum_debug_onset,
-		      snapshot.drum_debug_kick_body, snapshot.drum_debug_snare_body,
-		      snapshot.drum_debug_tom_body, snapshot.drum_debug_snare_crack,
-		      snapshot.drum_debug_body_shape);
+			std::snprintf(part, sizeof(part),
+				      " | rms=%.4f low=%.2f mid=%.2f high=%.2f transient=%.2f onset=%.2f body=%.2f/%.2f/%.2f crack=%.2f shape=%d support=%d%d%d%d%d%d%d tonal=%d named=%d vocal_conf=%.2f",
+			      snapshot.rms, snapshot.low_energy, snapshot.mid_energy, snapshot.high_energy,
+			      snapshot.drum_debug_transient_ratio, snapshot.drum_debug_onset,
+			      snapshot.drum_debug_kick_body, snapshot.drum_debug_snare_body,
+			      snapshot.drum_debug_tom_body, snapshot.drum_debug_snare_crack,
+			      snapshot.drum_debug_body_shape,
+			      snapshot.drum_debug_shape_supported[0] ? 1 : 0,
+			      snapshot.drum_debug_shape_supported[1] ? 1 : 0,
+			      snapshot.drum_debug_shape_supported[2] ? 1 : 0,
+			      snapshot.drum_debug_shape_supported[3] ? 1 : 0,
+			      snapshot.drum_debug_shape_supported[4] ? 1 : 0,
+			      snapshot.drum_debug_shape_supported[5] ? 1 : 0,
+			      snapshot.drum_debug_shape_supported[6] ? 1 : 0,
+				      snapshot.drum_debug_tonal_suppressed ? 1 : 0,
+				      snapshot.drum_debug_named_source ? 1 : 0,
+				      snapshot.vocal.confidence);
 	text += part;
 	return text;
 }
@@ -1273,13 +1311,13 @@ void append_attribute_rows(std::vector<std::string> &lines, const SampleRow &row
 	}
 }
 
-mao::AnalysisSnapshot analyze_buffer(const mao_test::Buffer &buffer, uint32_t sample_rate,
-				     mao::AnalysisInputMode mode, const char *source, int frames = 4)
+mao::AnalysisSnapshot analyze_buffer(mao::AnalysisEngine &engine, const mao_test::Buffer &buffer,
+					 uint32_t sample_rate, mao::AnalysisInputMode mode, const char *source,
+					 int frames = 1)
 {
-	mao::AnalysisEngine engine;
 	mao::AnalysisSettings settings = mao_test::default_settings();
 	settings.sample_rate = sample_rate;
-	settings.analysis_interval_seconds = 0.05f;
+	settings.analysis_interval_seconds = 0.10f;
 	settings.analysis_window_samples = 0;
 	settings.analysis_window_seconds = kDefaultWindowSeconds;
 	settings.input_mode = mode;
@@ -1290,20 +1328,22 @@ mao::AnalysisSnapshot analyze_buffer(const mao_test::Buffer &buffer, uint32_t sa
 	return snapshot;
 }
 
-mao::AnalysisSnapshot analyze_buffer_attack(const mao_test::Buffer &buffer, uint32_t sample_rate,
-					    mao::AnalysisInputMode mode, const char *source)
+mao::AnalysisSnapshot analyze_buffer_attack(mao::AnalysisEngine &engine, const mao_test::Buffer &buffer,
+								    uint32_t sample_rate, mao::AnalysisInputMode mode,
+								    const char *source, bool pre_roll)
 {
-	mao::AnalysisEngine engine;
 	mao::AnalysisSettings settings = mao_test::default_settings();
 	settings.sample_rate = sample_rate;
-	settings.analysis_interval_seconds = 0.05f;
+	settings.analysis_interval_seconds = 0.10f;
 	settings.analysis_window_samples = 0;
 	settings.analysis_window_seconds = kDefaultWindowSeconds;
 	settings.input_mode = mode;
 
 	// Pre-roll exactly one silent interval so the next snapshot captures the live onset.
-	mao_test::Buffer silence = {};
-	engine.analyze(silence.data(), silence.size(), settings, source, 0);
+	if (pre_roll) {
+		mao_test::Buffer silence = {};
+		engine.analyze(silence.data(), silence.size(), settings, source, 0);
+	}
 	return engine.analyze(buffer.data(), buffer.size(), settings, source, 0);
 }
 
@@ -1335,6 +1375,10 @@ int main()
 	const std::string family_filter = family_filter_env && *family_filter_env ? family_filter_env : "";
 	const bool required = std::getenv("MUSIC_ANALYZER_REAL_NOTE_SAMPLES_REQUIRED") != nullptr;
 	const bool verbose_misses = std::getenv("MUSIC_ANALYZER_REAL_NOTE_VERBOSE_MISSES") != nullptr;
+	const bool verbose_first_row_misses =
+		std::getenv("MUSIC_ANALYZER_REAL_NOTE_VERBOSE_FIRST_ROW_MISSES") != nullptr;
+	const bool verbose_visual_misses =
+		std::getenv("MUSIC_ANALYZER_REAL_NOTE_VERBOSE_VISUAL_MISSES") != nullptr;
 	const bool verbose_drums = std::getenv("MUSIC_ANALYZER_REAL_NOTE_VERBOSE_DRUMS") != nullptr;
 	const char *debug_sample_id_env = std::getenv("MUSIC_ANALYZER_REAL_NOTE_DEBUG_SAMPLE_ID");
 	const std::string debug_sample_id =
@@ -1443,12 +1487,25 @@ int main()
 	int any_hits = 0;
 	int row_hits = 0;
 	int first_row_hits = 0;
+	int stable_row_hits = 0;
+	int stable_visual_row_hits = 0;
+	int stable_ever_row_hits = 0;
+	int stable_ever_visual_row_hits = 0;
+	std::array<int, kFamilyCount> family_stable_row_hits = {};
+	std::array<int, kFamilyCount> family_stable_visual_row_hits = {};
+	std::array<int, kFamilyCount> family_stable_ever_row_hits = {};
+	std::array<int, kFamilyCount> family_stable_ever_visual_row_hits = {};
 	int active_drum_windows = 0;
 	std::array<int, mao::kDrumCount> active_drum_by_class = {};
 	int analyzed_windows = 0;
 	bool found_debug_sample = debug_sample_id.empty();
 	int verbose_drum_lines = 0;
 	const int verbose_drum_limit = positive_int_env("MUSIC_ANALYZER_REAL_NOTE_VERBOSE_DRUM_LIMIT", 24);
+	int verbose_first_row_lines = 0;
+	const int verbose_first_row_limit =
+		positive_int_env("MUSIC_ANALYZER_REAL_NOTE_VERBOSE_FIRST_ROW_LIMIT", 24);
+	int verbose_visual_lines = 0;
+	const int verbose_visual_limit = positive_int_env("MUSIC_ANALYZER_REAL_NOTE_VERBOSE_VISUAL_LIMIT", 80);
 	const bool route_examples = std::getenv("MUSIC_ANALYZER_REAL_NOTE_ROUTE_EXAMPLES") != nullptr;
 	const int route_example_limit =
 		positive_int_env("MUSIC_ANALYZER_REAL_NOTE_ROUTE_EXAMPLE_LIMIT", 48);
@@ -1480,26 +1537,44 @@ int main()
 		}
 
 		const std::string expected = mao_test::note_label(row.midi);
+		const int expected_row_index = family_index(row.family);
+		const mao::AnalysisInputMode mode =
+			full_mix ? mao::AnalysisInputMode::FullMix : family_mode(row.family);
+		mao::AnalysisEngine engine;
+		bool attack_pre_roll = attack_attribute_export;
 		bool detected = false;
 		bool detected_anywhere = false;
 		bool detected_expected_row = false;
 		int first_detected_row = kObservedNone;
 		int first_visual_detected_row = kObservedNone;
+		int stable_detected_row = kObservedNone;
+		int stable_visual_detected_row = kObservedNone;
+		bool stable_row_ever_match = false;
+		bool stable_visual_row_ever_match = false;
+		int pending_row = kObservedNone;
+		int pending_visual_row = kObservedNone;
+		int pending_row_hits = 0;
+		int pending_visual_row_hits = 0;
 		std::string last_label = "--";
 		std::vector<std::string> debug_lines;
 		std::vector<std::string> attribute_lines;
 		int buffer_index = 0;
-		const char *analysis_source =
-			full_mix ? "Speaker Monitor" :
-				   row.family == "bass" && !row.source.empty() ? row.source.c_str() :
-										 row.family.c_str();
+		const char *analysis_source = std::getenv("MUSIC_ANALYZER_REAL_NOTE_SOURCE_NAME");
+		if (!analysis_source || !analysis_source[0])
+			analysis_source =
+				full_mix ? "Speaker Monitor" :
+					   row.family == "bass" && !row.source.empty() ? row.source.c_str() :
+											row.family.c_str();
 		for (const mao_test::Buffer &buffer : buffers) {
 			const RawNoteAttributes raw = measure_raw_note_attributes(buffer, sample_rate, row.midi);
-			const mao::AnalysisInputMode mode =
-				full_mix ? mao::AnalysisInputMode::FullMix : family_mode(row.family);
-			const mao::AnalysisSnapshot snapshot = attack_attribute_export ?
-				analyze_buffer_attack(buffer, sample_rate, mode, analysis_source) :
-				analyze_buffer(buffer, sample_rate, mode, analysis_source);
+			mao::AnalysisSnapshot snapshot = {};
+			if (attack_attribute_export) {
+				snapshot = analyze_buffer_attack(engine, buffer, sample_rate, mode, analysis_source,
+									attack_pre_roll);
+				attack_pre_roll = false;
+			} else {
+				snapshot = analyze_buffer(engine, buffer, sample_rate, mode, analysis_source);
+			}
 			last_label = family_state(snapshot, row.family).label;
 			const bool label_ok = mao_test::has_note_token(family_state(snapshot, row.family).label,
 								       expected.c_str()) ||
@@ -1540,22 +1615,55 @@ int main()
 			}
 			if (any_grid_ok) {
 				detected_anywhere = true;
-				if (first_detected_row == kObservedNone)
-					first_detected_row =
-						strongest_pitch_class_row(snapshot, row.midi, family_index(row.family));
-			if (first_visual_detected_row == kObservedNone)
-				first_visual_detected_row =
+				const int observed_row =
+					strongest_pitch_class_row(snapshot, row.midi, family_index(row.family));
+				const int observed_visual_row =
 					strongest_visual_pitch_class_row(snapshot, row.midi, family_index(row.family));
+				if (first_detected_row == kObservedNone)
+					first_detected_row = observed_row;
+				if (first_visual_detected_row == kObservedNone)
+					first_visual_detected_row = observed_visual_row;
+				if (observed_row == pending_row)
+					++pending_row_hits;
+				else {
+					pending_row = observed_row;
+					pending_row_hits = 1;
+				}
+				if (observed_visual_row == pending_visual_row)
+					++pending_visual_row_hits;
+				else {
+					pending_visual_row = observed_visual_row;
+					pending_visual_row_hits = 1;
+				}
+				// Keep the latest confirmed owner, not only the first one. This
+				// separates an onset/ownership transient from a later stable change.
+			if (pending_row_hits >= 2) {
+				stable_detected_row = pending_row;
+				if (pending_row == expected_row_index)
+					stable_row_ever_match = true;
+			}
+			if (pending_visual_row_hits >= 2) {
+				stable_visual_detected_row = pending_visual_row;
+				if (pending_visual_row == expected_row_index)
+					stable_visual_row_ever_match = true;
+			}
+			} else {
+				pending_row = kObservedNone;
+				pending_visual_row = kObservedNone;
+				pending_row_hits = 0;
+				pending_visual_row_hits = 0;
 			}
 			if ((!full_mix && (label_ok || grid_ok)) ||
 			    (full_mix && detected_expected_row)) {
 				detected = true;
-				if (!attribute_export && debug_sample_id.empty())
+				// Full-mix rows need the remaining buffers for persisted ownership
+				// and visual-row metrics; specialized rows can retain the fast exit.
+				if (!full_mix && !attribute_export && debug_sample_id.empty())
 					break;
 			}
 			if (full_mix && any_grid_ok)
 				detected = true;
-			if (verbose_misses) {
+			if (verbose_misses || verbose_first_row_misses) {
 				std::ostringstream line;
 				line << "  buffer " << buffer_index << " expected=" << expected
 				     << " row_label=" << family_state(snapshot, row.family).label
@@ -1577,15 +1685,16 @@ int main()
 				debug_lines.push_back(line.str());
 			}
 			if (!debug_sample_id.empty()) {
-				std::printf("debug sample=%s family=%s/%s expected=%s buffer=%d row_label=%s row_conf=%.3f row_grid=%s any_grid=%s %s",
-					    row.id.c_str(), row.family.c_str(), row.source.c_str(), expected.c_str(),
-					    buffer_index, family_state(snapshot, row.family).label,
+				std::printf("debug sample=%s family=%s/%s input=%s expected=%s buffer=%d row_label=%s row_conf=%.3f row_grid=%s any_grid=%s %s",
+					    row.id.c_str(), row.family.c_str(), row.source.c_str(), analysis_source,
+					    expected.c_str(), buffer_index, family_state(snapshot, row.family).label,
 					    family_state(snapshot, row.family).confidence, grid_ok ? "yes" : "no",
 					    any_grid_ok ? "yes" : "no",
 					    snapshot_note_debug_line(snapshot, row.midi).c_str());
 				if (full_mix)
-					std::printf("%s%s", full_mix_guitar_display_provenance_line(snapshot, row.midi).c_str(),
-						       full_mix_guitar_display_final_line(snapshot, row.midi).c_str());
+					std::printf("%s%s%s", full_mix_guitar_display_provenance_line(snapshot, row.midi).c_str(),
+							   full_mix_vocal_display_provenance_line(snapshot, row.midi).c_str(),
+							   full_mix_guitar_display_final_line(snapshot, row.midi).c_str());
 				if (row.family == "bass") {
 					std::printf(" spectral=%s/%.3f/%.3f periodic=%s/%.3f/%.3f displayed=%s/%.3f/%.3f",
 						    debug_note_label(snapshot.bass_debug_spectral_midi).c_str(),
@@ -1611,7 +1720,35 @@ int main()
 					      << line << '\n';
 			}
 		}
-		if ((!detected || ownership_miss) && verbose_misses) {
+		const bool first_row_miss = full_mix && first_detected_row != expected_row_index;
+		const bool stable_row_match = full_mix && stable_detected_row == expected_row_index;
+		const bool stable_visual_row_match =
+			full_mix && stable_visual_detected_row == expected_row_index;
+		const bool visual_row_miss =
+			full_mix && first_visual_detected_row != expected_row_index;
+		if (visual_row_miss && verbose_visual_misses &&
+		    verbose_visual_lines < verbose_visual_limit) {
+			std::fprintf(stderr,
+				     "%s %s/%s %s: visual-row-miss first-visual=%s stable-visual=%s first=%s stable=%s row-label=`%s`\n",
+				     row.id.c_str(), row.family.c_str(), row.source.c_str(), expected.c_str(),
+				     kObservedRowNames[first_visual_detected_row],
+				     kObservedRowNames[stable_visual_detected_row],
+				     kObservedRowNames[first_detected_row], kObservedRowNames[stable_detected_row],
+				     last_label.c_str());
+			++verbose_visual_lines;
+		}
+		const bool emit_first_row_debug =
+			first_row_miss && verbose_first_row_misses && verbose_first_row_lines < verbose_first_row_limit;
+		if (((!detected || ownership_miss) && verbose_misses) ||
+		    emit_first_row_debug) {
+			if (emit_first_row_debug) {
+				std::fprintf(stderr,
+				     "%s %s/%s %s: first-row-miss first-row=%s stable-row=%s stable-visual-row=%s row-label=`%s`\n",
+				     row.id.c_str(), row.family.c_str(), row.source.c_str(), expected.c_str(),
+				     kObservedRowNames[first_detected_row], kObservedRowNames[stable_detected_row],
+				     kObservedRowNames[stable_visual_detected_row], last_label.c_str());
+				++verbose_first_row_lines;
+			}
 			for (const std::string &line : debug_lines)
 				std::fprintf(stderr, "%s\n", line.c_str());
 			if (ownership_miss) {
@@ -1648,6 +1785,22 @@ int main()
 			if (first_detected_row == index) {
 				++family_first_row_hits[index];
 				++first_row_hits;
+			}
+			if (stable_row_match) {
+				++family_stable_row_hits[index];
+				++stable_row_hits;
+			}
+			if (stable_visual_row_match) {
+				++family_stable_visual_row_hits[index];
+				++stable_visual_row_hits;
+			}
+			if (stable_row_ever_match) {
+				++family_stable_ever_row_hits[index];
+				++stable_ever_row_hits;
+			}
+			if (stable_visual_row_ever_match) {
+				++family_stable_ever_visual_row_hits[index];
+				++stable_ever_visual_row_hits;
 			}
 			++row_confusion[static_cast<std::size_t>(index)]
 					[static_cast<std::size_t>(first_detected_row)];
@@ -1750,9 +1903,10 @@ int main()
 			     family_hits[3], family_counts[3], family_hits[4], family_counts[4]);
 		if (full_mix) {
 			std::fprintf(stderr,
-				     "; any-row %d/%d, expected-row %d/%d, first-row %d/%d, drum-active-windows %d/%d",
-				     any_hits, usable, row_hits, usable, first_row_hits, usable,
-				     active_drum_windows, analyzed_windows);
+				     "; any-row %d/%d, expected-row %d/%d, first-row %d/%d, stable-row %d/%d, stable-visual-row %d/%d, stable-ever-row %d/%d, stable-visual-ever-row %d/%d, drum-active-windows %d/%d",
+				     any_hits, usable, row_hits, usable, first_row_hits, usable, stable_row_hits, usable,
+				     stable_visual_row_hits, usable, stable_ever_row_hits, usable,
+				     stable_ever_visual_row_hits, usable, active_drum_windows, analyzed_windows);
 			std::fprintf(stderr,
 				     ", expected-row-by-family bass=%d/%d guitar=%d/%d piano=%d/%d vocals=%d/%d other=%d/%d",
 				     family_row_hits[0], family_counts[0], family_row_hits[1],
@@ -1766,6 +1920,34 @@ int main()
 				     family_first_row_hits[2], family_counts[2],
 				     family_first_row_hits[3], family_counts[3],
 				     family_first_row_hits[4], family_counts[4]);
+			std::fprintf(stderr,
+				     ", stable-row-by-family bass=%d/%d guitar=%d/%d piano=%d/%d vocals=%d/%d other=%d/%d",
+				     family_stable_row_hits[0], family_counts[0],
+				     family_stable_row_hits[1], family_counts[1],
+				     family_stable_row_hits[2], family_counts[2],
+				     family_stable_row_hits[3], family_counts[3],
+				     family_stable_row_hits[4], family_counts[4]);
+			std::fprintf(stderr,
+				     ", stable-visual-row-by-family bass=%d/%d guitar=%d/%d piano=%d/%d vocals=%d/%d other=%d/%d",
+				     family_stable_visual_row_hits[0], family_counts[0],
+				     family_stable_visual_row_hits[1], family_counts[1],
+				     family_stable_visual_row_hits[2], family_counts[2],
+				     family_stable_visual_row_hits[3], family_counts[3],
+				     family_stable_visual_row_hits[4], family_counts[4]);
+			std::fprintf(stderr,
+				     ", stable-ever-row-by-family bass=%d/%d guitar=%d/%d piano=%d/%d vocals=%d/%d other=%d/%d",
+				     family_stable_ever_row_hits[0], family_counts[0],
+				     family_stable_ever_row_hits[1], family_counts[1],
+				     family_stable_ever_row_hits[2], family_counts[2],
+				     family_stable_ever_row_hits[3], family_counts[3],
+				     family_stable_ever_row_hits[4], family_counts[4]);
+			std::fprintf(stderr,
+				     ", stable-visual-ever-row-by-family bass=%d/%d guitar=%d/%d piano=%d/%d vocals=%d/%d other=%d/%d",
+				     family_stable_ever_visual_row_hits[0], family_counts[0],
+				     family_stable_ever_visual_row_hits[1], family_counts[1],
+				     family_stable_ever_visual_row_hits[2], family_counts[2],
+				     family_stable_ever_visual_row_hits[3], family_counts[3],
+				     family_stable_ever_visual_row_hits[4], family_counts[4]);
 			std::fprintf(stderr,
 				     ", drums kick=%d snare=%d hihat=%d crash=%d tom=%d ride=%d rim=%d",
 				     active_drum_by_class[0], active_drum_by_class[1],
@@ -1792,9 +1974,10 @@ int main()
 			family_hits[1], family_counts[1], family_hits[2], family_counts[2],
 			family_hits[3], family_counts[3], family_hits[4], family_counts[4]);
 		if (full_mix) {
-			std::printf("; any-row %d/%d, expected-row %d/%d, first-row %d/%d, drum-active-windows %d/%d",
-				    any_hits, usable, row_hits, usable, first_row_hits, usable,
-				    active_drum_windows, analyzed_windows);
+			std::printf("; any-row %d/%d, expected-row %d/%d, first-row %d/%d, stable-row %d/%d, stable-visual-row %d/%d, stable-ever-row %d/%d, stable-visual-ever-row %d/%d, drum-active-windows %d/%d",
+				    any_hits, usable, row_hits, usable, first_row_hits, usable, stable_row_hits, usable,
+				    stable_visual_row_hits, usable, stable_ever_row_hits, usable,
+				    stable_ever_visual_row_hits, usable, active_drum_windows, analyzed_windows);
 			std::printf(
 				", expected-row-by-family bass=%d/%d guitar=%d/%d piano=%d/%d vocals=%d/%d other=%d/%d",
 				family_row_hits[0], family_counts[0], family_row_hits[1], family_counts[1],
@@ -1807,6 +1990,34 @@ int main()
 				family_first_row_hits[2], family_counts[2],
 				family_first_row_hits[3], family_counts[3],
 				family_first_row_hits[4], family_counts[4]);
+			std::printf(
+				", stable-row-by-family bass=%d/%d guitar=%d/%d piano=%d/%d vocals=%d/%d other=%d/%d",
+				family_stable_row_hits[0], family_counts[0],
+				family_stable_row_hits[1], family_counts[1],
+				family_stable_row_hits[2], family_counts[2],
+				family_stable_row_hits[3], family_counts[3],
+				family_stable_row_hits[4], family_counts[4]);
+			std::printf(
+				", stable-visual-row-by-family bass=%d/%d guitar=%d/%d piano=%d/%d vocals=%d/%d other=%d/%d",
+				family_stable_visual_row_hits[0], family_counts[0],
+				family_stable_visual_row_hits[1], family_counts[1],
+				family_stable_visual_row_hits[2], family_counts[2],
+				family_stable_visual_row_hits[3], family_counts[3],
+				family_stable_visual_row_hits[4], family_counts[4]);
+			std::printf(
+				", stable-ever-row-by-family bass=%d/%d guitar=%d/%d piano=%d/%d vocals=%d/%d other=%d/%d",
+				family_stable_ever_row_hits[0], family_counts[0],
+				family_stable_ever_row_hits[1], family_counts[1],
+				family_stable_ever_row_hits[2], family_counts[2],
+				family_stable_ever_row_hits[3], family_counts[3],
+				family_stable_ever_row_hits[4], family_counts[4]);
+			std::printf(
+				", stable-visual-ever-row-by-family bass=%d/%d guitar=%d/%d piano=%d/%d vocals=%d/%d other=%d/%d",
+				family_stable_ever_visual_row_hits[0], family_counts[0],
+				family_stable_ever_visual_row_hits[1], family_counts[1],
+				family_stable_ever_visual_row_hits[2], family_counts[2],
+				family_stable_ever_visual_row_hits[3], family_counts[3],
+				family_stable_ever_visual_row_hits[4], family_counts[4]);
 			std::printf(", drums kick=%d snare=%d hihat=%d crash=%d tom=%d ride=%d rim=%d",
 				    active_drum_by_class[0], active_drum_by_class[1],
 				    active_drum_by_class[2], active_drum_by_class[3],
@@ -1833,9 +2044,10 @@ int main()
 		family_hits[2], family_counts[2], family_hits[3], family_counts[3], family_hits[4],
 		family_counts[4]);
 	if (full_mix) {
-		std::printf("; any-row %d/%d, expected-row %d/%d, first-row %d/%d, drum-active-windows %d/%d",
-			    any_hits, usable, row_hits, usable, first_row_hits, usable,
-			    active_drum_windows, analyzed_windows);
+		std::printf("; any-row %d/%d, expected-row %d/%d, first-row %d/%d, stable-row %d/%d, stable-visual-row %d/%d, stable-ever-row %d/%d, stable-visual-ever-row %d/%d, drum-active-windows %d/%d",
+			    any_hits, usable, row_hits, usable, first_row_hits, usable, stable_row_hits, usable,
+			    stable_visual_row_hits, usable, stable_ever_row_hits, usable,
+			    stable_ever_visual_row_hits, usable, active_drum_windows, analyzed_windows);
 		std::printf(
 			", expected-row-by-family bass=%d/%d guitar=%d/%d piano=%d/%d vocals=%d/%d other=%d/%d",
 			family_row_hits[0], family_counts[0], family_row_hits[1], family_counts[1],
@@ -1848,6 +2060,34 @@ int main()
 			family_first_row_hits[2], family_counts[2],
 			family_first_row_hits[3], family_counts[3],
 			family_first_row_hits[4], family_counts[4]);
+		std::printf(
+			", stable-row-by-family bass=%d/%d guitar=%d/%d piano=%d/%d vocals=%d/%d other=%d/%d",
+			family_stable_row_hits[0], family_counts[0],
+			family_stable_row_hits[1], family_counts[1],
+			family_stable_row_hits[2], family_counts[2],
+			family_stable_row_hits[3], family_counts[3],
+			family_stable_row_hits[4], family_counts[4]);
+		std::printf(
+			", stable-visual-row-by-family bass=%d/%d guitar=%d/%d piano=%d/%d vocals=%d/%d other=%d/%d",
+			family_stable_visual_row_hits[0], family_counts[0],
+			family_stable_visual_row_hits[1], family_counts[1],
+			family_stable_visual_row_hits[2], family_counts[2],
+			family_stable_visual_row_hits[3], family_counts[3],
+			family_stable_visual_row_hits[4], family_counts[4]);
+		std::printf(
+			", stable-ever-row-by-family bass=%d/%d guitar=%d/%d piano=%d/%d vocals=%d/%d other=%d/%d",
+			family_stable_ever_row_hits[0], family_counts[0],
+			family_stable_ever_row_hits[1], family_counts[1],
+			family_stable_ever_row_hits[2], family_counts[2],
+			family_stable_ever_row_hits[3], family_counts[3],
+			family_stable_ever_row_hits[4], family_counts[4]);
+		std::printf(
+			", stable-visual-ever-row-by-family bass=%d/%d guitar=%d/%d piano=%d/%d vocals=%d/%d other=%d/%d",
+			family_stable_ever_visual_row_hits[0], family_counts[0],
+			family_stable_ever_visual_row_hits[1], family_counts[1],
+			family_stable_ever_visual_row_hits[2], family_counts[2],
+			family_stable_ever_visual_row_hits[3], family_counts[3],
+			family_stable_ever_visual_row_hits[4], family_counts[4]);
 		std::printf(", drums kick=%d snare=%d hihat=%d crash=%d tom=%d ride=%d rim=%d",
 			    active_drum_by_class[0], active_drum_by_class[1], active_drum_by_class[2],
 			    active_drum_by_class[3], active_drum_by_class[4], active_drum_by_class[5],

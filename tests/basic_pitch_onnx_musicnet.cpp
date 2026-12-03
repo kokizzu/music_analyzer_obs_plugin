@@ -2,6 +2,9 @@
 // selection.  Renaming its standalone entry point keeps this offline replay
 // aligned with the analyzer's own corpus harness without creating a second
 // interpretation of WAV or label files.
+#if !defined(MAO_ENABLE_BASIC_PITCH)
+#error "Basic Pitch replay must use the same AnalysisEngine layout as its ONNX analyzer"
+#endif
 #define main analyzer_musicnet_reference_main
 #include "analyzer_musicnet.cpp"
 #undef main

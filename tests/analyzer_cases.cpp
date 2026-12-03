@@ -1172,6 +1172,85 @@ void check_extended_chords(Runner &runner)
 	}
 }
 
+void check_keyboard_extended_chords(Runner &runner)
+{
+	const HarmonicInstrument *keyboard = nullptr;
+	for (const HarmonicInstrument &instrument : harmonic_instruments()) {
+		if (std::strcmp(instrument.name, "keyboard") == 0) {
+			keyboard = &instrument;
+			break;
+		}
+	}
+	if (!keyboard) {
+		runner.expect(false, "keyboard extended chords: keyboard instrument profile is missing");
+		return;
+	}
+
+	const std::vector<ChordTemplate> templates = {
+		{"11", {0, 2, 4, 5, 7, 10}},
+		{"13", {0, 2, 4, 7, 9, 10}},
+		{"maj13", {0, 2, 4, 7, 9, 11}},
+		{"m11", {0, 2, 3, 5, 7, 10}},
+		{"mMaj7", {0, 3, 7, 11}},
+		{"madd9", {0, 2, 3, 7}},
+		{"add11", {0, 4, 5, 7}},
+		{"7sus2", {0, 2, 7, 10}},
+		{"7sus4", {0, 5, 7, 10}},
+		{"9sus4", {0, 2, 5, 7, 10}},
+		{"7b5", {0, 4, 6, 10}},
+		{"7#5", {0, 4, 8, 10}},
+		{"7b9", {0, 1, 4, 7, 10}},
+		{"7#9", {0, 3, 4, 7, 10}},
+	};
+
+	for (int pitch_class = 0; pitch_class < 12; ++pitch_class) {
+		for (const ChordTemplate &chord_template : templates) {
+			const int max_interval = chord_template.intervals.back();
+			const int root = root_for_template(*keyboard, pitch_class, max_interval);
+			std::vector<int> midis;
+			for (int interval : chord_template.intervals)
+				midis.push_back(root + interval);
+
+			const auto buffer = mao_test::make_midi_notes(midis, 0.31f);
+			const auto snapshot = analyze_buffer(buffer, keyboard->name);
+			const std::string expected_chord =
+				std::string(mao_test::note_name(root)) + chord_template.suffix;
+			const std::string context = std::string("keyboard chord ") + expected_chord;
+
+			for (int midi : midis)
+				expect_note_token(runner, keyboard->notes(snapshot).label, mao_test::note_label(midi).c_str(),
+						context);
+			runner.expect(has_chord_label(keyboard->chord(snapshot).label, expected_chord),
+			      context + ": expected chord label `" + expected_chord + "`, got `" +
+				      keyboard->chord(snapshot).label + "`");
+		}
+	}
+
+	const auto check_temporal_recovery = [&](const char *suffix, std::initializer_list<int> intervals,
+						 int weak_interval) {
+		mao::AnalysisEngine engine;
+		const mao::AnalysisSettings settings = mao_test::default_settings();
+		std::vector<int> full_midis;
+		for (int interval : intervals)
+			full_midis.push_back(60 + interval);
+		const auto full = mao_test::make_midi_notes(full_midis, 0.31f);
+		mao_test::Buffer weak = {};
+		for (int interval : intervals)
+			mao_test::add_midi_note(weak, 60 + interval, interval == weak_interval ? 0.12f : 0.31f);
+
+		mao::AnalysisSnapshot snapshot = {};
+		for (int frame = 0; frame < 2; ++frame)
+			snapshot = engine.analyze(full.data(), full.size(), settings, keyboard->name, 0);
+		snapshot = engine.analyze(weak.data(), weak.size(), settings, keyboard->name, 0);
+		const std::string expected = std::string("C") + suffix;
+		runner.expect(has_chord_label(keyboard->chord(snapshot).label, expected),
+		      std::string("keyboard weak-tone temporal recovery ") + expected + ": got `" +
+			      keyboard->chord(snapshot).label + "`");
+	};
+	check_temporal_recovery("11", {0, 2, 4, 5, 7, 10}, 5);
+	check_temporal_recovery("7sus4", {0, 5, 7, 10}, 10);
+}
+
 void check_equivalent_chord_labels(Runner &runner)
 {
 	{
@@ -1194,6 +1273,19 @@ void check_equivalent_chord_labels(Runner &runner)
 			      context + ": expected Gsus2, got `" + snapshot.keyboard_chord.label + "`");
 		runner.expect(mao_test::contains(snapshot.keyboard_chord.label, "="),
 			      context + ": expected multiple labels, got `" + snapshot.keyboard_chord.label + "`");
+	}
+
+	{
+		mao_test::Buffer buffer = {};
+		mao_test::add_midi_note(buffer, 70, 0.31f);
+		mao_test::add_midi_note(buffer, 65, 0.40f);
+		// A weak C above the A#-F power dyad is a common piano/resonance
+		// artifact. It must not turn the dyad into A#sus2/Fsus4.
+		mao_test::add_midi_note(buffer, 60, 0.19f);
+		const auto snapshot = analyze_buffer(buffer, "keyboard");
+		const std::string context = "weak suspended-tone power recovery A#pow";
+		runner.expect(has_chord_label(snapshot.keyboard_chord.label, "A#pow"),
+			      context + ": expected A#pow, got `" + snapshot.keyboard_chord.label + "`");
 	}
 
 	{
@@ -1328,7 +1420,11 @@ void check_guitar_supported_extension_aliases(Runner &runner)
 	const auto extension_with_minor_spill_snapshot = analyze_buffer(extension_with_minor_spill, "guitar");
 	runner.expect(has_chord_label(extension_with_minor_spill_snapshot.guitar_chord.label, "A"),
 		      std::string("guitar extension base triad alias: expected A, got `") +
-			      extension_with_minor_spill_snapshot.guitar_chord.label + "`");
+			      extension_with_minor_spill_snapshot.guitar_chord.label + "` raw `" +
+			      extension_with_minor_spill_snapshot.guitar_raw_chord.label + "` smooth `" +
+			      extension_with_minor_spill_snapshot.guitar_smoothed_chord.label + "` notes `" +
+			      note_grid_pitch_classes(extension_with_minor_spill_snapshot.guitar_notes) + "` analysis `" +
+			      note_grid_pitch_classes(extension_with_minor_spill_snapshot.guitar_chord_analysis_notes) + "`");
 
 	mao_test::Buffer lower_flat_seventh = {};
 	add_harmonic_note(lower_flat_seventh, 50, 0.13f, guitar_profile);
@@ -1388,7 +1484,11 @@ void check_guitar_supported_extension_aliases(Runner &runner)
 	const auto suspended_with_weak_third_snapshot = analyze_buffer(suspended_with_weak_third, "guitar");
 	runner.expect(has_chord_label(suspended_with_weak_third_snapshot.guitar_chord.label, "Asus4"),
 		      std::string("guitar suspended alias with weak third: expected Asus4, got `") +
-			      suspended_with_weak_third_snapshot.guitar_chord.label + "`");
+			      suspended_with_weak_third_snapshot.guitar_chord.label + "` raw `" +
+			      suspended_with_weak_third_snapshot.guitar_raw_chord.label + "` smooth `" +
+			      suspended_with_weak_third_snapshot.guitar_smoothed_chord.label + "` notes `" +
+			      note_grid_pitch_classes(suspended_with_weak_third_snapshot.guitar_notes) + "` analysis `" +
+			      note_grid_pitch_classes(suspended_with_weak_third_snapshot.guitar_chord_analysis_notes) + "`");
 
 	mao_test::Buffer noisy_power = {};
 	add_harmonic_note(noisy_power, 48, 0.24f, guitar_profile);
@@ -1659,7 +1759,10 @@ void check_guitar_supported_extension_aliases(Runner &runner)
 		      "guitar weak-root analysis support: expected C in chord-analysis grid");
 	runner.expect(has_chord_label(weak_root_snapshot.guitar_chord.label, "C"),
 		      std::string("guitar weak-root analysis support: expected C, got `") +
-			      weak_root_snapshot.guitar_chord.label + "`");
+			      weak_root_snapshot.guitar_chord.label + "` raw `" + weak_root_snapshot.guitar_raw_chord.label +
+			      "` smooth `" + weak_root_snapshot.guitar_smoothed_chord.label + "` notes `" +
+			      note_grid_pitch_classes(weak_root_snapshot.guitar_notes) + "` analysis `" +
+			      note_grid_pitch_classes(weak_root_snapshot.guitar_chord_analysis_notes) + "`");
 
 	mao_test::Buffer hidden_root_triad = {};
 	add_harmonic_note(hidden_root_triad, 48, 0.025f, guitar_profile);
@@ -1673,7 +1776,10 @@ void check_guitar_supported_extension_aliases(Runner &runner)
 		      "guitar hidden-root analysis support: expected C hidden from visible grid");
 	runner.expect(has_chord_label(hidden_root_snapshot.guitar_chord.label, "C"),
 		      std::string("guitar hidden-root analysis support: expected C, got `") +
-			      hidden_root_snapshot.guitar_chord.label + "`");
+			      hidden_root_snapshot.guitar_chord.label + "` raw `" + hidden_root_snapshot.guitar_raw_chord.label +
+			      "` smooth `" + hidden_root_snapshot.guitar_smoothed_chord.label + "` notes `" +
+			      note_grid_pitch_classes(hidden_root_snapshot.guitar_notes) + "` analysis `" +
+			      note_grid_pitch_classes(hidden_root_snapshot.guitar_chord_analysis_notes) + "`");
 
 	mao_test::Buffer visible_root_analysis_triad = {};
 	add_harmonic_note(visible_root_analysis_triad, 50, 0.24f, guitar_profile);
@@ -1805,7 +1911,9 @@ void check_guitar_supported_extension_aliases(Runner &runner)
 	const auto strong_ambiguous_thirds_snapshot = analyze_buffer(strong_ambiguous_thirds, "guitar");
 	runner.expect(has_chord_label(strong_ambiguous_thirds_snapshot.guitar_chord.label, "E"),
 		      std::string("guitar strong ambiguous thirds: expected E alias, got `") +
-			      strong_ambiguous_thirds_snapshot.guitar_chord.label + "`");
+			      strong_ambiguous_thirds_snapshot.guitar_chord.label + "` raw `" +
+			      strong_ambiguous_thirds_snapshot.guitar_raw_chord.label + "` smooth `" +
+			      strong_ambiguous_thirds_snapshot.guitar_smoothed_chord.label + "`");
 	runner.expect(has_chord_label(strong_ambiguous_thirds_snapshot.guitar_chord.label, "Em"),
 		      std::string("guitar strong ambiguous thirds: expected Em alias, got `") +
 			      strong_ambiguous_thirds_snapshot.guitar_chord.label + "`");
@@ -1936,7 +2044,10 @@ void check_quiet_standalone_rejection(Runner &runner)
 		mao_test::add_midi_note(buffer, quiet_case.midi, 0.008f);
 		const auto snapshot = analyze_buffer(buffer, quiet_case.name);
 		const std::string context = std::string("quiet standalone ") + quiet_case.name;
-		expect_label(runner, quiet_case.notes(snapshot).label, "--", context);
+		const std::string detail_context = context + " rms=" + std::to_string(snapshot.rms) +
+			" notes=" + note_grid_active_labels(
+				quiet_case.name == std::string("guitar") ? snapshot.guitar_notes : snapshot.keyboard_notes);
+		expect_label(runner, quiet_case.notes(snapshot).label, "--", detail_context);
 		if (quiet_case.chord)
 			expect_no_chord(runner, quiet_case.chord(snapshot), context);
 	}
@@ -2105,7 +2216,13 @@ void check_full_mix_tuning_hysteresis_uses_global_tracking(Runner &runner)
 			fresh_engine.analyze(detuned.data(), detuned.size(), settings, "full mix", 0);
 		runner.expect(snapshot_owned_level_for_midi(fresh, kMidi) < 0.85f,
 			      "full-mix tuning hysteresis: fresh detuned A4 should not start at full level, got " +
-				      std::to_string(snapshot_owned_level_for_midi(fresh, kMidi)));
+				      std::to_string(snapshot_owned_level_for_midi(fresh, kMidi)) +
+				      " bass=" + note_grid_active_labels(fresh.bass_notes) +
+				      " keyboard=" + note_grid_active_labels(fresh.keyboard_notes) +
+				      " guitar=" + note_grid_active_labels(fresh.guitar_notes) +
+				      " vocal=" + note_grid_active_labels(fresh.vocal_notes) +
+				      " other=" + note_grid_active_labels(fresh.other_notes) +
+				      " debug=" + full_mix_debug_summary_for_midi(fresh, kMidi));
 	}
 	snapshot = engine.analyze(detuned.data(), detuned.size(), settings, "full mix", 0);
 	runner.expect(snapshot_owned_level_for_midi(snapshot, kMidi) > 0.85f,
@@ -2118,7 +2235,12 @@ void check_full_mix_tuning_hysteresis_uses_global_tracking(Runner &runner)
 	const float faded_visual_level = snapshot_owned_level_for_midi(snapshot, kMidi);
 	runner.expect(faded_visual_level > 0.0f && faded_visual_level < 0.85f,
 		      "full-mix tuning hysteresis: expected visual fade without fresh global evidence, got " +
-			      std::to_string(faded_visual_level));
+			      std::to_string(faded_visual_level) + " rms " + std::to_string(snapshot.rms) +
+			      " bass=" + std::to_string(grid_level_for_midi(snapshot.bass_notes, kMidi)) +
+			      " keyboard=" + std::to_string(grid_level_for_midi(snapshot.keyboard_notes, kMidi)) +
+			      " guitar=" + std::to_string(grid_level_for_midi(snapshot.guitar_notes, kMidi)) +
+			      " vocal=" + std::to_string(grid_level_for_midi(snapshot.vocal_notes, kMidi)) +
+			      " other=" + std::to_string(grid_level_for_midi(snapshot.other_notes, kMidi)));
 
 	snapshot = engine.analyze(detuned.data(), detuned.size(), settings, "full mix", 0);
 	runner.expect(snapshot_owned_level_for_midi(snapshot, kMidi) < 0.85f,
@@ -2205,9 +2327,65 @@ void check_full_mix_global_chord_uses_analytical_tracking(Runner &runner)
 		      std::string("full-mix analytical chord survives repeated incomplete raw frames: ") +
 			      "expected C component, got `" + snapshot.global_chord.label + "`");
 
-	for (int i = 0; i < 14; ++i)
-		snapshot = engine.analyze(silence.data(), silence.size(), settings, "full mix", 0);
-	expect_no_chord(runner, snapshot.global_chord, "full-mix analytical chord silence clear");
+for (int i = 0; i < 14; ++i)
+snapshot = engine.analyze(silence.data(), silence.size(), settings, "full mix", 0);
+expect_no_chord(runner, snapshot.global_chord, "full-mix analytical chord silence clear");
+
+const std::vector<std::pair<std::string, std::vector<int>>> extended_chords = {
+{"C7", {60, 64, 67, 70}},
+{"Csus4", {60, 65, 67}},
+{"Cdim", {60, 63, 66}},
+{"Caug", {60, 64, 68}},
+};
+for (const auto &[expected, midis] : extended_chords) {
+const auto buffer = mao_test::make_midi_notes(midis, 0.34f);
+mao::AnalysisEngine chord_engine;
+for (int i = 0; i < 5; ++i)
+snapshot = chord_engine.analyze(buffer.data(), buffer.size(), settings, "full mix", 0);
+std::string chroma_debug;
+for (std::size_t pitch_class = 0; pitch_class < snapshot.global_chord_debug_chroma.size(); ++pitch_class) {
+if (!chroma_debug.empty())
+chroma_debug += ",";
+chroma_debug += std::to_string(snapshot.global_chord_debug_chroma[pitch_class]);
+}
+runner.expect(has_chord_label(snapshot.global_chord.label, expected.c_str()),
+std::string("full-mix extended chord `") + expected + "`: got `" +
+snapshot.global_chord.label + "` confidence=" + std::to_string(snapshot.global_chord.confidence) +
+" chroma=" + chroma_debug);
+}
+}
+
+void check_full_mix_instrument_chords_recover_from_global(Runner &runner)
+{
+	mao::AnalysisEngine engine;
+	mao::AnalysisSettings settings = mao_test::default_settings();
+	settings.input_mode = mao::AnalysisInputMode::FullMix;
+	settings.analysis_interval_seconds = 0.05f;
+
+	const auto c_major = mao_test::make_midi_notes({60, 64, 67}, 0.34f);
+	const auto c_without_e = mao_test::make_midi_notes({60, 67}, 0.34f);
+	auto has_c_root = [](const char *label) {
+		return label && label[0] == 'C' && label[1] != '#';
+	};
+
+	mao::AnalysisSnapshot snapshot = {};
+	for (int i = 0; i < 3; ++i)
+		snapshot = engine.analyze(c_major.data(), c_major.size(), settings, "full mix", 0);
+	runner.expect(has_c_root(snapshot.keyboard_chord.label),
+		      "full-mix keyboard chord global recovery seed: expected C root, got `" +
+			      std::string(snapshot.keyboard_chord.label) + "`");
+	runner.expect(has_c_root(snapshot.guitar_chord.label),
+		      "full-mix guitar chord global recovery seed: expected C root, got `" +
+			      std::string(snapshot.guitar_chord.label) + "`");
+
+	for (int i = 0; i < 4; ++i)
+		snapshot = engine.analyze(c_without_e.data(), c_without_e.size(), settings, "full mix", 0);
+	runner.expect(has_c_root(snapshot.keyboard_chord.label),
+		      "full-mix keyboard chord survives incomplete frames: expected C root, got `" +
+			      std::string(snapshot.keyboard_chord.label) + "`");
+	runner.expect(has_c_root(snapshot.guitar_chord.label),
+		      "full-mix guitar chord survives incomplete frames: expected C root, got `" +
+			      std::string(snapshot.guitar_chord.label) + "`");
 }
 
 mao_test::Buffer make_interval_chord(int root_midi, const std::vector<int> &intervals, float amp = 0.34f)
@@ -2252,6 +2430,18 @@ void expect_keyboard_chord_transition(Runner &runner, const std::string &name, c
 
 	snapshot = engine.analyze(to.data(), to.size(), settings, "keyboard", 0);
 	expect_chord_label_present(runner, snapshot.keyboard_chord.label, to_label, name + " confirmed target");
+	for (const std::string &forbidden_label : forbidden) {
+		if (!std::strstr(snapshot.keyboard_chord.label, forbidden_label.c_str()))
+			continue;
+		std::fprintf(stderr,
+			     "%s keyboard chord debug: actual=`%s` raw=`%s` raw_conf=%.3f "
+			     "smoothed=`%s` smoothed_conf=%.3f notes=`%s` smoothed_notes=`%s`\n",
+			     name.c_str(), snapshot.keyboard_chord.label, snapshot.keyboard_chord_raw_label,
+			     snapshot.keyboard_chord_raw_confidence, snapshot.keyboard_chord_smoothed_label,
+			     snapshot.keyboard_chord_smoothed_confidence,
+			     note_grid_active_labels(snapshot.keyboard_chord_analysis_notes).c_str(),
+			     note_grid_active_labels(snapshot.keyboard_chord_smoothed_notes).c_str());
+	}
 	expect_no_false_transition_labels(runner, snapshot.keyboard_chord.label, forbidden, name + " confirmed target");
 
 	snapshot = engine.analyze(to.data(), to.size(), settings, "keyboard", 0);
@@ -2281,12 +2471,48 @@ void expect_full_mix_global_chord_transition(Runner &runner, const std::string &
 	snapshot = engine.analyze(to.data(), to.size(), settings, "speaker mix", 0);
 	expect_chord_label_present(runner, snapshot.global_chord.label, to_label,
 				  name + " full-mix confirmed target");
+	for (const std::string &forbidden_label : forbidden) {
+		if (!std::strstr(snapshot.global_chord.label, forbidden_label.c_str()))
+			continue;
+		std::string global_chroma;
+		for (float value : snapshot.global_chord_debug_chroma) {
+			if (!global_chroma.empty())
+				global_chroma += ",";
+			global_chroma += std::to_string(value);
+		}
+		std::fprintf(stderr,
+			     "%s full-mix chord debug: actual=`%s` keyboard=`%s` guitar=`%s` other=`%s` "
+			     "keyboard_notes=`%s` guitar_notes=`%s` other_notes=`%s` chroma=`%s`\n",
+			     name.c_str(), snapshot.global_chord.label, snapshot.keyboard_chord.label,
+			     snapshot.guitar_chord.label, snapshot.other_chord.label,
+			     note_grid_active_labels(snapshot.keyboard_notes).c_str(),
+			     note_grid_active_labels(snapshot.guitar_notes).c_str(),
+			     note_grid_active_labels(snapshot.other_notes).c_str(), global_chroma.c_str());
+	}
 	expect_no_false_transition_labels(runner, snapshot.global_chord.label, forbidden,
 					  name + " full-mix confirmed target");
 
 	snapshot = engine.analyze(to.data(), to.size(), settings, "speaker mix", 0);
 	expect_chord_label_present(runner, snapshot.global_chord.label, to_label,
 				  name + " full-mix stable target");
+	for (const std::string &forbidden_label : forbidden) {
+		if (!std::strstr(snapshot.global_chord.label, forbidden_label.c_str()))
+			continue;
+		std::string global_chroma;
+		for (float value : snapshot.global_chord_debug_chroma) {
+			if (!global_chroma.empty())
+				global_chroma += ",";
+			global_chroma += std::to_string(value);
+		}
+		std::fprintf(stderr,
+			     "%s full-mix stable chord debug: actual=`%s` keyboard=`%s` guitar=`%s` "
+			     "other=`%s` keyboard_notes=`%s` guitar_notes=`%s` other_notes=`%s` chroma=`%s`\n",
+			     name.c_str(), snapshot.global_chord.label, snapshot.keyboard_chord.label,
+			     snapshot.guitar_chord.label, snapshot.other_chord.label,
+			     note_grid_active_labels(snapshot.keyboard_notes).c_str(),
+			     note_grid_active_labels(snapshot.guitar_notes).c_str(),
+			     note_grid_active_labels(snapshot.other_notes).c_str(), global_chroma.c_str());
+	}
 	expect_no_false_transition_labels(runner, snapshot.global_chord.label, forbidden,
 					  name + " full-mix stable target");
 }
@@ -2403,14 +2629,29 @@ void check_chord_evidence_separate_from_visual_fade(Runner &runner)
 	auto snapshot = engine.analyze(c_major.data(), c_major.size(), settings, "keyboard", 0);
 	expect_label(runner, snapshot.keyboard_chord.label, "C", "chord evidence visual separation seed");
 
-	for (int i = 0; i < 12; ++i)
+	std::string silence_rms_history;
+	std::string silence_chord_history;
+	for (int i = 0; i < 12; ++i) {
 		snapshot = engine.analyze(silence.data(), silence.size(), settings, "keyboard", 0);
+		if (!silence_rms_history.empty())
+			silence_rms_history += ",";
+		silence_rms_history += std::to_string(snapshot.rms);
+		if (!silence_chord_history.empty())
+			silence_chord_history += ",";
+		silence_chord_history += snapshot.keyboard_chord.label;
+	}
 
 	const float visual_c = grid_level_for_midi(snapshot.keyboard_notes, 60);
 	runner.expect(visual_c > 0.0f,
 		      "chord evidence visual separation: expected visual C4 fade to remain visible");
-	expect_no_chord(runner, snapshot.keyboard_chord,
-			"chord evidence visual separation: chord should expire before visual notes");
+	runner.expect(std::strcmp(snapshot.keyboard_chord.label, "--") == 0,
+			      std::string("chord evidence visual separation: chord should expire before visual notes, got `") +
+				      snapshot.keyboard_chord.label + "` rms " + std::to_string(snapshot.rms) +
+				      " history `" + silence_rms_history + "`" +
+				      " chords `" + silence_chord_history + "`" +
+				      " notes `" + note_grid_active_labels(snapshot.keyboard_notes) +
+			      "` smoothed `" + note_grid_active_labels(snapshot.keyboard_chord_smoothed_notes) +
+			      "` reason `" + snapshot.keyboard_chord_debug_reason + "`");
 }
 
 void check_low_level_mixed_notes(Runner &runner)
@@ -2724,7 +2965,10 @@ void check_high_full_mix_cluster_not_vocal_or_other(Runner &runner)
 		const auto snapshot = analyze_buffer(buffer, "full mix");
 		for (int pitch_class : {4, 7, 11}) {
 			expect_global_pitch_class(runner, snapshot, pitch_class, "high full-mix cluster global");
-			expect_no_pitch_class(runner, snapshot.vocal_notes, pitch_class, "high full-mix cluster vocal");
+			runner.expect(!grid_pitch_active(snapshot.vocal_notes, pitch_class),
+			      "high full-mix cluster vocal: expected pitch class " + std::to_string(pitch_class) +
+				      " inactive, debug `" + full_mix_debug_summary_for_midi(snapshot, pitch_class + 72) +
+				      "`, all `" + full_mix_debug_summary(snapshot) + "`");
 			expect_no_pitch_class(runner, snapshot.other_notes, pitch_class, "high full-mix cluster other");
 			runner.expect(grid_pitch_active(snapshot.keyboard_notes, pitch_class) ||
 					      grid_pitch_active(snapshot.ambiguous_notes, pitch_class),
@@ -2748,7 +2992,9 @@ void check_high_full_mix_cluster_not_vocal_or_other(Runner &runner)
 		const auto snapshot = analyze_buffer(buffer, "full mix");
 		expect_global_pitch_class(runner, snapshot, 9, "single A6 piano global");
 		expect_pitch_class(runner, snapshot.keyboard_notes, 9, "single A6 piano keyboard");
-		expect_no_pitch_class(runner, snapshot.vocal_notes, 9, "single A6 piano vocal");
+		runner.expect(!grid_pitch_active(snapshot.vocal_notes, 9),
+			      std::string("single A6 piano vocal: expected pitch class A inactive, got vocal `") +
+			      snapshot.vocal.label + "`, debug `" + full_mix_debug_summary_for_midi(snapshot, 93) + "`");
 		expect_no_pitch_class(runner, snapshot.other_notes, 9, "single A6 piano other");
 	}
 	{
@@ -2778,9 +3024,21 @@ void check_high_full_mix_cluster_not_vocal_or_other(Runner &runner)
 
 		const float live_detected = grid_level_for_midi(snapshot.guitar_notes, 81);
 		const float live_visual = grid_visual_level_for_midi(snapshot.guitar_notes, 81);
+		std::string provenance;
+		for (std::size_t i = 0; i < snapshot.full_mix_guitar_display_provenance_count; ++i) {
+			const auto &entry = snapshot.full_mix_guitar_display_provenance[i];
+			if (entry.display_midi != 81)
+				continue;
+			if (!provenance.empty())
+				provenance += ";";
+			provenance += std::to_string(entry.source_midi) + "/" + std::to_string(entry.score) +
+				"/" + std::to_string(entry.mirrored ? 1 : 0);
+		}
 		runner.expect(live_visual > 0.0f && live_visual < live_detected * 0.45f,
 			      "single high pure guitar release: expected live mirror attenuation, detected " +
-				      std::to_string(live_detected) + " visual " + std::to_string(live_visual));
+				      std::to_string(live_detected) + " visual " + std::to_string(live_visual) +
+				      " provenance `" + provenance + "` debug `" +
+				      full_mix_debug_summary_for_midi(snapshot, 81) + "`");
 
 		mao_test::Buffer silence = {};
 		snapshot = engine.analyze(silence.data(), silence.size(), settings, "full mix", 0);
@@ -2791,7 +3049,8 @@ void check_high_full_mix_cluster_not_vocal_or_other(Runner &runner)
 		runner.expect(release_visual > 0.0f && release_visual < release_detected * 0.45f,
 			      "single high pure guitar release: expected mirror attenuation during release, detected " +
 				      std::to_string(release_detected) + " visual " +
-				      std::to_string(release_visual));
+				      std::to_string(release_visual) + " debug `" +
+				      full_mix_debug_summary_for_midi(snapshot, 81) + "`");
 	}
 }
 
@@ -2811,6 +3070,10 @@ void check_full_mix_single_instrument_precision(Runner &runner)
 			expect_global_pitch_class(runner, snapshot, pitch_class, "full-mix piano-only global");
 			expect_pitch_class(runner, snapshot.keyboard_notes, pitch_class,
 					   "full-mix piano-only keyboard ownership");
+			const float keyboard_level = grid_level_for_midi(snapshot.keyboard_notes, midi);
+			const float keyboard_visual = grid_visual_level_for_midi(snapshot.keyboard_notes, midi);
+			runner.expect(keyboard_visual >= std::min(1.0f, keyboard_level * 3.0f),
+				      "full-mix piano-only direct note should retain bright visual priority");
 			expect_midi_not_duplicated_across_rows(runner, snapshot, midi,
 							       "full-mix piano-only ownership");
 			expect_no_pitch_class(runner, snapshot.guitar_notes, pitch_class,
@@ -2834,9 +3097,18 @@ void check_full_mix_single_instrument_precision(Runner &runner)
 		for (int midi : {55, 59, 62})
 			add_harmonic_note(buffer, midi, 0.24f, guitar_profile);
 
-		const auto snapshot =
-			analyze_buffer_with_mode(buffer, mao::AnalysisInputMode::FullMix, "speaker guitar-only", 3);
-		expect_label(runner, snapshot.global_chord.label, "G", "full-mix guitar-only global chord");
+const auto snapshot =
+analyze_buffer_with_mode(buffer, mao::AnalysisInputMode::FullMix, "speaker guitar-only", 3);
+std::string guitar_global_chroma;
+for (float value : snapshot.global_chord_debug_chroma) {
+if (!guitar_global_chroma.empty())
+guitar_global_chroma += ",";
+guitar_global_chroma += std::to_string(value);
+}
+runner.expect(has_chord_label(snapshot.global_chord.label, "G") &&
+!has_chord_label(snapshot.global_chord.label, "Gmaj7"),
+std::string("full-mix guitar-only global chord: expected `G`, got `") +
+snapshot.global_chord.label + "` chroma=" + guitar_global_chroma);
 		runner.expect(grid_active_cell_count(snapshot.guitar_notes) >= 2,
 			      "full-mix guitar-only ownership: expected at least two guitar notes, got " +
 				      std::to_string(grid_active_cell_count(snapshot.guitar_notes)) +
@@ -2846,8 +3118,11 @@ void check_full_mix_single_instrument_precision(Runner &runner)
 			expect_global_pitch_class(runner, snapshot, pitch_class, "full-mix guitar-only global");
 			expect_midi_not_duplicated_across_rows(runner, snapshot, midi,
 							       "full-mix guitar-only ownership");
-			expect_no_pitch_class(runner, snapshot.keyboard_notes, pitch_class,
-					      "full-mix guitar-only keyboard spillover");
+			runner.expect(!grid_pitch_active(snapshot.keyboard_notes, pitch_class),
+			      std::string("full-mix guitar-only keyboard spillover: expected pitch class ") +
+				      mao_test::note_name(pitch_class) + " inactive, got keyboard `" +
+				      snapshot.keyboard.label + "`, debug `" +
+				      full_mix_debug_summary_for_midi(snapshot, midi) + "`");
 			expect_no_pitch_class(runner, snapshot.vocal_notes, pitch_class,
 					      "full-mix guitar-only vocal spillover");
 			runner.expect(!grid_pitch_active(snapshot.other_notes, pitch_class),
@@ -3036,12 +3311,27 @@ void check_full_mix_single_instrument_precision(Runner &runner)
 						 "speaker octave-selected sub-low electronic keyboard", 3);
 		expect_global_pitch_class(runner, snapshot, 2,
 					  "full-mix octave-selected sub-low electronic keyboard global");
+		std::string keyboard_provenance;
+		for (std::size_t i = 0; i < snapshot.full_mix_keyboard_display_provenance_count; ++i) {
+			const auto &entry = snapshot.full_mix_keyboard_display_provenance[i];
+			if (!keyboard_provenance.empty())
+				keyboard_provenance += ";";
+			keyboard_provenance += std::to_string(entry.display_midi) + "/" +
+				std::to_string(entry.source_midi) + "/" + std::to_string(entry.score) + "/" +
+				std::to_string(entry.mirrored ? 1 : 0);
+		}
 		runner.expect(grid_level_for_midi(snapshot.keyboard_notes, 38) > 0.0f,
 			      std::string("full-mix octave-selected sub-low electronic keyboard: expected "
 					  "keyboard D2 display, got keyboard `") +
 				      snapshot.keyboard.label + "`, bass `" + snapshot.bass.label +
 				      "`, guitar `" + snapshot.guitar.label + "`, debug `" +
-				      full_mix_debug_summary_for_midi(snapshot, 38) + "`");
+				      full_mix_debug_summary_for_midi(snapshot, 38) + "`, energy=" +
+				      std::to_string(snapshot.low_energy) + "/" +
+				      std::to_string(snapshot.mid_energy) + "/" +
+				      std::to_string(snapshot.high_energy) + ", chord_notes=`" +
+				      note_grid_active_labels(snapshot.keyboard_chord_analysis_notes) +
+				      "`, smoothed=`" + note_grid_active_labels(snapshot.keyboard_chord_smoothed_notes) +
+				      "`, provenance=`" + keyboard_provenance + "`");
 	}
 
 	{
@@ -4631,8 +4921,15 @@ void check_simultaneous_onset_group_rejects_vocal_spillover(Runner &runner)
 		add_harmonic_note(buffer, midi, 0.22f, piano_profile);
 	add_harmonic_note(buffer, 84, 0.24f, vocal_like_profile);
 
-	const auto snapshot = analyze_buffer(buffer, "full mix");
+	mao::AnalysisEngine engine;
+	mao::AnalysisSettings settings = mao_test::default_settings();
+	mao::AnalysisSnapshot snapshot = {};
+	for (int frame = 0; frame < 3; ++frame)
+		snapshot = engine.analyze(buffer.data(), buffer.size(), settings, "full mix", 0);
 	expect_label(runner, snapshot.global_chord.label, "C", "simultaneous-onset group global chord");
+	runner.expect(has_chord_label(snapshot.keyboard_chord.label, "C"),
+		      std::string("simultaneous-onset keyboard chord keeps C candidate, got `") +
+			      snapshot.keyboard_chord.label + "`");
 	expect_global_pitch_class(runner, snapshot, 0, "simultaneous-onset group global C");
 	expect_no_pitch_class(runner, snapshot.vocal_notes, 0, "simultaneous-onset group vocal spillover");
 	runner.expect(grid_pitch_active(snapshot.keyboard_notes, 0) ||
@@ -4692,12 +4989,20 @@ void check_full_mix_vocal_requires_temporal_confirmation(Runner &runner)
 
 	mao::AnalysisSnapshot snapshot = engine.analyze(buffer.data(), buffer.size(), settings, "Mic/Aux", 0);
 	expect_global_pitch_class(runner, snapshot, 0, "full-mix vocal confirmation first-frame global");
+	if (grid_pitch_active(snapshot.vocal_notes, 0))
+		std::fprintf(stderr, "temporal vocal first-frame debug: %s\n",
+			     full_mix_debug_summary_for_midi(snapshot, 84).c_str());
 	expect_no_pitch_class(runner, snapshot.vocal_notes, 0, "full-mix vocal confirmation first-frame vocal");
 	runner.expect(grid_pitch_active(snapshot.ambiguous_notes, 0),
 		      "full-mix vocal confirmation: expected first C6 candidate to stay ambiguous");
 
 	snapshot = engine.analyze(buffer.data(), buffer.size(), settings, "Mic/Aux", 0);
-	expect_pitch_class(runner, snapshot.vocal_notes, 0, "full-mix vocal confirmation second-frame vocal");
+	runner.expect(grid_pitch_active(snapshot.vocal_notes, 0),
+			      std::string("full-mix vocal confirmation second-frame vocal: expected C6 active, got vocal `") +
+			      snapshot.vocal.label + "`, keyboard `" + snapshot.keyboard.label +
+			      "`, other `" + snapshot.other.label + "`, ambiguous `" +
+			      note_grid_active_labels(snapshot.ambiguous_notes) + "`, debug `" +
+			      full_mix_debug_summary_for_midi(snapshot, 84) + "`");
 	expect_midi_not_duplicated_across_rows(runner, snapshot, 84, "full-mix vocal confirmation ownership");
 }
 
@@ -4797,8 +5102,8 @@ void check_full_mix_realistic_vocal_recall(Runner &runner)
 
 		mao::AnalysisSnapshot snapshot = engine.analyze(buffer.data(), buffer.size(), settings, "Mic/Aux", 0);
 		expect_global_pitch_class(runner, snapshot, 5, "full-mix low fundamental vocal first-frame global");
-		expect_no_pitch_class(runner, snapshot.vocal_notes, 5,
-				      "full-mix low fundamental vocal first-frame vocal");
+			expect_no_pitch_class(runner, snapshot.vocal_notes, 5,
+					      "full-mix low fundamental vocal first-frame vocal");
 
 		snapshot = engine.analyze(buffer.data(), buffer.size(), settings, "Mic/Aux", 0);
 		runner.expect(grid_pitch_active(snapshot.vocal_notes, 5),
@@ -4826,9 +5131,29 @@ void check_full_mix_realistic_vocal_recall(Runner &runner)
 		mao::AnalysisSnapshot snapshot = engine.analyze(buffer.data(), buffer.size(), settings, "Mic/Aux", 0);
 		expect_global_pitch_class(runner, snapshot, 2, "full-mix D3 vocal first-frame global");
 		const mao::FullMixDebugCandidate *first_debug = debug_candidate_for_midi(snapshot, 50);
+		const std::string first_debug_details = first_debug ?
+			(std::string("owner=") + instrument_kind_name(first_debug->owner) +
+			 " conf=" + std::to_string(first_debug->ownership_confidence) +
+			 " scores=" + std::to_string(first_debug->keyboard_score) + "/" +
+			 std::to_string(first_debug->guitar_score) + "/" +
+			 std::to_string(first_debug->vocal_score) + "/" +
+			 std::to_string(first_debug->other_score) +
+			 " spectral=" + std::to_string(first_debug->spectral_level) +
+			 " pitch=" + std::to_string(first_debug->pitch_confidence) +
+			 " periodicity=" + std::to_string(first_debug->periodicity) +
+			 " fit=" + std::to_string(first_debug->harmonic_fit_error) +
+			 " centroid=" + std::to_string(first_debug->spectral_centroid) +
+			 " slope=" + std::to_string(first_debug->spectral_slope) +
+			 " noise=" + std::to_string(first_debug->local_noise_level) +
+			 " ratios=" + std::to_string(first_debug->harmonic_ratios[1]) + "/" +
+			 std::to_string(first_debug->harmonic_ratios[2]) + "/" +
+			 std::to_string(first_debug->harmonic_ratios[3]) + "/" +
+			 std::to_string(first_debug->harmonic_ratios[4]) +
+			 " vocal-profile=" + (first_debug->vocal_tone_profile_supported ? "yes" : "no")) :
+			"missing";
 		runner.expect(first_debug && first_debug->owner == mao::InstrumentKind::Vocal,
 			      std::string("full-mix D3 vocal first-frame owner: expected vocal debug, got `") +
-				      full_mix_debug_summary(snapshot) + "`");
+				      full_mix_debug_summary(snapshot) + " details `" + first_debug_details + "`");
 		runner.expect(!grid_pitch_active(snapshot.vocal_notes, 2),
 			      std::string("full-mix D3 vocal first-frame vocal: expected pending D, got vocal `") +
 				      snapshot.vocal.label + "`, keyboard `" + snapshot.keyboard.label +
@@ -6182,9 +6507,15 @@ void expect_display_bpm_near(Runner &runner, const mao::AnalysisSnapshot &snapsh
 				     float tolerance, const std::string &context,
 				     float min_confidence = 0.22f)
 {
-	runner.expect(std::fabs(snapshot.estimated_bpm - expected) <= tolerance,
-		      context + ": expected displayed BPM " + std::to_string(snapshot.estimated_bpm) + " near " +
-		      std::to_string(expected));
+		runner.expect(std::fabs(snapshot.estimated_bpm - expected) <= tolerance,
+			      context + ": expected displayed BPM " + std::to_string(snapshot.estimated_bpm) + " near " +
+			      std::to_string(expected) + " phase=" + std::to_string(snapshot.phase_estimated_bpm) +
+			      " phase_confidence=" + std::to_string(snapshot.phase_bpm_confidence) +
+		      " immediate=" + std::to_string(snapshot.immediate_source_bpm) +
+		      " immediate_confidence=" + std::to_string(snapshot.immediate_source_bpm_confidence) +
+		      " extended=" + std::to_string(snapshot.extended_source_bpm) +
+		      " extended_confidence=" + std::to_string(snapshot.extended_source_bpm_confidence) +
+		      " display_confidence=" + std::to_string(snapshot.bpm_confidence));
 	runner.expect(snapshot.bpm_confidence >= min_confidence,
 		      context + ": expected display confidence >= " +
 		      std::to_string(min_confidence * 100.0f) + "%, got " +
@@ -6293,7 +6624,23 @@ void debug_tempo_snapshot(const mao::AnalysisSnapshot &snapshot, const char *con
 
 void check_explicit_input_mode_and_bpm(Runner &runner)
 {
-	{
+	const char *bpm_shard_count_env = std::getenv("MUSIC_ANALYZER_BPM_SHARD_COUNT");
+	const char *bpm_shard_index_env = std::getenv("MUSIC_ANALYZER_BPM_SHARD_INDEX");
+	const int bpm_shard_count = bpm_shard_count_env && *bpm_shard_count_env ?
+		std::atoi(bpm_shard_count_env) : 1;
+	const int bpm_shard_index = bpm_shard_index_env && *bpm_shard_index_env ?
+		std::atoi(bpm_shard_index_env) : 0;
+	if (bpm_shard_count < 1 || bpm_shard_index < 0 || bpm_shard_index >= bpm_shard_count) {
+		runner.expect(false, "BPM shard configuration is invalid");
+		return;
+	}
+	auto bpm_case_selected = [&](int case_index) {
+		return bpm_shard_count == 1 ||
+		       static_cast<int>(static_cast<std::size_t>(case_index) %
+					      static_cast<std::size_t>(bpm_shard_count)) == bpm_shard_index;
+	};
+
+	if (bpm_case_selected(0)) {
 		mao_test::Buffer buffer = {};
 		const std::vector<float> piano_profile = {1.0f, 0.14f, 0.05f, 0.02f};
 		for (int midi : {60, 64, 67})
@@ -6307,7 +6654,7 @@ void check_explicit_input_mode_and_bpm(Runner &runner)
 			     "explicit input mode: FullMix should override piano source-name isolation");
 	}
 
-	{
+	if (bpm_case_selected(1)) {
 		mao::AnalysisEngine engine;
 		const mao::AnalysisSettings settings = tempo_test_settings();
 		const mao::AnalysisSnapshot snapshot = run_tempo_pattern(engine, settings, 100.0f, 180, false, false);
@@ -6315,7 +6662,7 @@ void check_explicit_input_mode_and_bpm(Runner &runner)
 		expect_best_tempo_phase_support(runner, snapshot, "BPM phase support 100");
 	}
 
-	{
+	if (bpm_case_selected(2)) {
 		mao::AnalysisEngine engine;
 		const mao::AnalysisSettings settings = tempo_test_settings();
 		const mao::AnalysisSnapshot snapshot =
@@ -6327,7 +6674,7 @@ void check_explicit_input_mode_and_bpm(Runner &runner)
 		expect_best_tempo_phase_support(runner, snapshot, "BPM phase support rolling-window transient timing");
 	}
 
-	{
+	if (bpm_case_selected(3)) {
 		mao::AnalysisEngine engine;
 		const mao::AnalysisSettings settings = tempo_test_settings();
 		const mao::AnalysisSnapshot snapshot =
@@ -6360,7 +6707,7 @@ void check_explicit_input_mode_and_bpm(Runner &runner)
 			      "kick-bass downbeat recurrence: expected separate kick and bass recurrence");
 	}
 
-	{
+	if (bpm_case_selected(4)) {
 		mao::AnalysisEngine engine;
 		mao::AnalysisSettings settings = tempo_test_settings();
 		settings.tempo_debug_probe_bpm = 73;
@@ -6369,7 +6716,7 @@ void check_explicit_input_mode_and_bpm(Runner &runner)
 					"tempo diagnostic probe retains an explicitly requested candidate");
 	}
 
-	{
+	if (bpm_case_selected(5)) {
 		mao::AnalysisEngine engine;
 		const mao::AnalysisSettings settings = tempo_test_settings();
 		const mao::AnalysisSnapshot snapshot =
@@ -6380,14 +6727,14 @@ void check_explicit_input_mode_and_bpm(Runner &runner)
 					    "BPM diagnostics pre-hit body timing");
 	}
 
-	{
+	if (bpm_case_selected(6)) {
 		mao::AnalysisEngine engine;
 		const mao::AnalysisSettings settings = tempo_test_settings();
 		const mao::AnalysisSnapshot snapshot = run_tempo_pattern(engine, settings, 120.0f, 220, true, true);
 		expect_bpm_near(runner, snapshot, 120.0f, 5.0f, "BPM estimate with eighth hats and fill");
 	}
 
-	{
+	if (bpm_case_selected(7)) {
 		mao::AnalysisEngine engine;
 		const mao::AnalysisSettings settings = tempo_test_settings();
 		const mao::AnalysisSnapshot snapshot = run_tempo_pattern(engine, settings, 90.0f, 240, true, false);
@@ -6395,7 +6742,7 @@ void check_explicit_input_mode_and_bpm(Runner &runner)
 				"BPM estimate should not double slower eighth-hat groove");
 	}
 
-	{
+	if (bpm_case_selected(8)) {
 		mao::AnalysisEngine engine;
 		const mao::AnalysisSettings settings = tempo_test_settings();
 		const mao::AnalysisSnapshot snapshot =
@@ -6404,7 +6751,7 @@ void check_explicit_input_mode_and_bpm(Runner &runner)
 				"BPM estimate should not double sparse eighth-hat groove");
 	}
 
-	{
+	if (bpm_case_selected(9)) {
 		mao::AnalysisEngine engine;
 		const mao::AnalysisSettings settings = tempo_test_settings();
 		const mao::AnalysisSnapshot snapshot =
@@ -6416,7 +6763,7 @@ void check_explicit_input_mode_and_bpm(Runner &runner)
 		expect_best_tempo_phase_support(runner, snapshot, "BPM phase support dense subdivision groove");
 	}
 
-	{
+	if (bpm_case_selected(10)) {
 		mao::AnalysisEngine engine;
 		const mao::AnalysisSettings settings = tempo_test_settings();
 		const mao::AnalysisSnapshot snapshot = run_syncopated_tempo_pattern(engine, settings, 128.0f, 320);
@@ -6426,7 +6773,7 @@ void check_explicit_input_mode_and_bpm(Runner &runner)
 					    "BPM diagnostics syncopated groove");
 	}
 
-	{
+	if (bpm_case_selected(11)) {
 		mao::AnalysisEngine engine;
 		const mao::AnalysisSettings settings = tempo_test_settings();
 		const mao::AnalysisSnapshot snapshot =
@@ -6437,7 +6784,7 @@ void check_explicit_input_mode_and_bpm(Runner &runner)
 					    "BPM diagnostics dense sixteenth hats");
 	}
 
-	{
+	if (bpm_case_selected(12)) {
 		mao::AnalysisEngine engine;
 		const mao::AnalysisSettings settings = tempo_test_settings();
 		const mao::AnalysisSnapshot snapshot =
@@ -6448,7 +6795,7 @@ void check_explicit_input_mode_and_bpm(Runner &runner)
 					    "BPM diagnostics triplet hats");
 	}
 
-	{
+	if (bpm_case_selected(13)) {
 		mao::AnalysisEngine engine;
 		const mao::AnalysisSettings settings = tempo_test_settings();
 		const mao::AnalysisSnapshot snapshot =
@@ -6460,7 +6807,7 @@ void check_explicit_input_mode_and_bpm(Runner &runner)
 		expect_best_tempo_phase_support(runner, snapshot, "BPM phase support weak-body sixteenth hats");
 	}
 
-	{
+	if (bpm_case_selected(14)) {
 		mao::AnalysisEngine engine;
 		const mao::AnalysisSettings settings = tempo_test_settings();
 		const mao::AnalysisSnapshot snapshot = run_offbeat_hat_tempo_pattern(engine, settings, 116.0f, 420);
@@ -6470,7 +6817,7 @@ void check_explicit_input_mode_and_bpm(Runner &runner)
 					    "BPM diagnostics offbeat hats");
 	}
 
-	{
+	if (bpm_case_selected(15)) {
 		mao::AnalysisEngine engine;
 		const mao::AnalysisSettings settings = tempo_test_settings();
 		const mao::AnalysisSnapshot snapshot =
@@ -6481,18 +6828,20 @@ void check_explicit_input_mode_and_bpm(Runner &runner)
 					    "BPM diagnostics body dropouts");
 	}
 
-	{
+	if (bpm_case_selected(16)) {
 		mao::AnalysisEngine engine;
 		const mao::AnalysisSettings settings = tempo_test_settings();
 		const mao::AnalysisSnapshot snapshot =
 			run_backbeat_dominant_tempo_pattern(engine, settings, 128.0f, 420);
 		expect_bpm_near(runner, snapshot, 128.0f, 8.0f,
 				"BPM estimate should not lock to backbeat/offbeat subdivisions", 0.18f);
+		expect_display_bpm_near(runner, snapshot, 128.0f, 8.0f,
+				"BPM display should retain the backbeat tempo", 0.18f);
 		expect_tempo_candidate_near(runner, snapshot, 128.0f, 5.0f,
-					    "BPM diagnostics backbeat dominant groove");
+				    "BPM diagnostics backbeat dominant groove");
 	}
 
-	{
+	if (bpm_case_selected(17)) {
 		mao::AnalysisEngine engine;
 		const mao::AnalysisSettings settings = tempo_test_settings();
 		const mao::AnalysisSnapshot snapshot =
@@ -6503,7 +6852,7 @@ void check_explicit_input_mode_and_bpm(Runner &runner)
 					    "BPM diagnostics sparse kick backbeat");
 	}
 
-	{
+	if (bpm_case_selected(18)) {
 		mao::AnalysisEngine engine;
 		const mao::AnalysisSettings settings = tempo_test_settings();
 		const mao::AnalysisSnapshot snapshot =
@@ -6514,7 +6863,7 @@ void check_explicit_input_mode_and_bpm(Runner &runner)
 					    "BPM diagnostics subdivision intro recovery");
 	}
 
-	{
+	if (bpm_case_selected(19)) {
 		mao::AnalysisEngine engine;
 		const mao::AnalysisSettings settings = tempo_test_settings();
 		const mao::AnalysisSnapshot snapshot =
@@ -6525,7 +6874,7 @@ void check_explicit_input_mode_and_bpm(Runner &runner)
 					    "BPM diagnostics comb subdivision clutter");
 	}
 
-	{
+	if (bpm_case_selected(20)) {
 		mao::AnalysisEngine engine;
 		const mao::AnalysisSettings settings = tempo_test_settings();
 		const mao::AnalysisSnapshot snapshot =
@@ -6536,7 +6885,7 @@ void check_explicit_input_mode_and_bpm(Runner &runner)
 					    "BPM diagnostics comb missing body hits");
 	}
 
-	{
+	if (bpm_case_selected(21)) {
 		mao::AnalysisEngine engine;
 		const mao::AnalysisSettings settings = tempo_test_settings();
 		const mao::AnalysisSnapshot snapshot = run_tonal_pulse_tempo_pattern(engine, settings, 112.0f, 260);
@@ -6546,7 +6895,7 @@ void check_explicit_input_mode_and_bpm(Runner &runner)
 					    "BPM diagnostics broad tonal pulses");
 	}
 
-	{
+	if (bpm_case_selected(22)) {
 		mao::AnalysisEngine engine;
 		const mao::AnalysisSettings settings = tempo_test_settings();
 		const mao::AnalysisSnapshot snapshot =
@@ -6557,7 +6906,7 @@ void check_explicit_input_mode_and_bpm(Runner &runner)
 					    "BPM diagnostics weak broad tonal pulses");
 	}
 
-	{
+	if (bpm_case_selected(23)) {
 		mao::AnalysisEngine engine;
 		const mao::AnalysisSettings settings = tempo_test_settings();
 		const mao::AnalysisSnapshot snapshot =
@@ -6571,7 +6920,7 @@ void check_explicit_input_mode_and_bpm(Runner &runner)
 			runner, snapshot, "bass progression source-specific beat phase", 0.35f);
 	}
 
-	{
+	if (bpm_case_selected(24)) {
 		mao::AnalysisEngine engine;
 		const mao::AnalysisSettings settings = tempo_test_settings();
 		const mao::AnalysisSnapshot snapshot =
@@ -6582,7 +6931,7 @@ void check_explicit_input_mode_and_bpm(Runner &runner)
 					    "BPM diagnostics eighth strums over weak body");
 	}
 
-	{
+	if (bpm_case_selected(25)) {
 		mao::AnalysisEngine engine;
 		const mao::AnalysisSettings settings = tempo_test_settings();
 		const mao::AnalysisSnapshot snapshot =
@@ -6594,7 +6943,7 @@ void check_explicit_input_mode_and_bpm(Runner &runner)
 					    "BPM diagnostics offbeat strums over weak body");
 	}
 
-	{
+	if (bpm_case_selected(26)) {
 		mao::AnalysisEngine engine;
 		const mao::AnalysisSettings settings = tempo_test_settings();
 		const mao::AnalysisSnapshot snapshot =
@@ -6605,7 +6954,7 @@ void check_explicit_input_mode_and_bpm(Runner &runner)
 					    "BPM diagnostics dense sixteenth strums");
 	}
 
-	{
+	if (bpm_case_selected(27)) {
 		mao::AnalysisEngine engine;
 		const mao::AnalysisSettings settings = tempo_test_settings();
 		const mao::AnalysisSnapshot snapshot =
@@ -6621,7 +6970,7 @@ void check_explicit_input_mode_and_bpm(Runner &runner)
 					    "BPM diagnostics shuffle strums over weak body");
 	}
 
-	{
+	if (bpm_case_selected(28)) {
 		mao::AnalysisEngine engine;
 		const mao::AnalysisSettings settings = tempo_test_settings();
 		const mao::AnalysisSnapshot snapshot =
@@ -6636,7 +6985,7 @@ void check_explicit_input_mode_and_bpm(Runner &runner)
 						       "BPM phase-locked body-meter diagnostics");
 	}
 
-	{
+	if (bpm_case_selected(29)) {
 		mao::AnalysisEngine engine;
 		const mao::AnalysisSettings settings = tempo_test_settings();
 		mao::AnalysisSnapshot snapshot = run_tempo_pattern(engine, settings, 120.0f, 240, true, false);
@@ -6647,7 +6996,7 @@ void check_explicit_input_mode_and_bpm(Runner &runner)
 				"BPM display should hold through a short misleading subdivision burst", 0.16f);
 	}
 
-	{
+	if (bpm_case_selected(30)) {
 		mao::AnalysisEngine engine;
 		const mao::AnalysisSettings settings = tempo_test_settings();
 		const mao::AnalysisSnapshot snapshot = run_tempo_pattern(engine, settings, 64.0f, 280, true, false);
@@ -6656,7 +7005,7 @@ void check_explicit_input_mode_and_bpm(Runner &runner)
 					    "BPM diagnostics low-tempo groove");
 	}
 
-	{
+	if (bpm_case_selected(31)) {
 		mao::AnalysisEngine engine;
 		const mao::AnalysisSettings settings = tempo_test_settings();
 		const mao::AnalysisSnapshot snapshot = run_tempo_pattern(engine, settings, 205.0f, 240, false, false);
@@ -6665,7 +7014,7 @@ void check_explicit_input_mode_and_bpm(Runner &runner)
 					    "BPM diagnostics fast-tempo groove");
 	}
 
-	{
+	if (bpm_case_selected(32)) {
 		mao::AnalysisEngine engine;
 		const mao::AnalysisSettings settings = tempo_test_settings();
 		mao::AnalysisSnapshot snapshot = run_tempo_pattern(engine, settings, 100.0f, 150, false, false);
@@ -6674,7 +7023,7 @@ void check_explicit_input_mode_and_bpm(Runner &runner)
 		expect_bpm_near(runner, snapshot, 140.0f, 7.0f, "BPM estimate after tempo change");
 	}
 
-	{
+	if (bpm_case_selected(33)) {
 		mao::AnalysisEngine engine;
 		const mao::AnalysisSettings settings = tempo_test_settings();
 		mao::AnalysisSnapshot snapshot = run_tempo_pattern(engine, settings, 120.0f, 180, false, false);
@@ -6688,9 +7037,11 @@ void check_explicit_input_mode_and_bpm(Runner &runner)
 				"three-second source BPM follows a moving-window tempo change");
 		runner.expect(snapshot.immediate_source_bpm > 0.0f,
 				      "three-second source BPM should be present after the new window fills");
+		runner.expect(snapshot.immediate_source_bpm_confidence > 0.0f,
+				      "three-second source BPM should expose a nonzero quality signal");
 	}
 
-	{
+	if (bpm_case_selected(34)) {
 		mao::AnalysisEngine engine;
 		const mao::AnalysisSettings settings = tempo_test_settings();
 		int missing_source_bpm = 0;
@@ -6703,7 +7054,7 @@ void check_explicit_input_mode_and_bpm(Runner &runner)
 				      std::to_string(missing_source_bpm));
 	}
 
-	{
+	if (bpm_case_selected(35)) {
 		mao::AnalysisEngine engine;
 		const mao::AnalysisSettings settings = tempo_test_settings();
 		mao::AnalysisSnapshot snapshot = run_tempo_pattern(engine, settings, 120.0f, 180, false, false);
@@ -6901,8 +7252,22 @@ void check_urmp_real_piece_metadata_regressions(Runner &runner)
 		{"43_Chorale", "Chorale", {"Tpt", "Tpt", "Hn", "Tbn", "Tba"}, 0, false},
 		{"44_K515", "String Quintet K515", {"Vn", "Vn", "Va", "Va", "Db"}, 3, false},
 	};
+	const char *urmp_shard_count_env = std::getenv("MUSIC_ANALYZER_URMP_SHARD_COUNT");
+	const char *urmp_shard_index_env = std::getenv("MUSIC_ANALYZER_URMP_SHARD_INDEX");
+	const int urmp_shard_count = urmp_shard_count_env && *urmp_shard_count_env ?
+		std::atoi(urmp_shard_count_env) : 1;
+	const int urmp_shard_index = urmp_shard_index_env && *urmp_shard_index_env ?
+		std::atoi(urmp_shard_index_env) : 0;
+	if (urmp_shard_count < 1 || urmp_shard_index < 0 || urmp_shard_index >= urmp_shard_count) {
+		runner.expect(false, "URMP shard configuration is invalid");
+		return;
+	}
 
-	for (const UrmpPieceCase &piece : pieces) {
+	for (std::size_t piece_index = 0; piece_index < pieces.size(); ++piece_index) {
+		if (urmp_shard_count > 1 &&
+		    static_cast<int>(piece_index % static_cast<std::size_t>(urmp_shard_count)) != urmp_shard_index)
+			continue;
+		const UrmpPieceCase &piece = pieces[piece_index];
 		const std::vector<int> intervals = piece.minor ? std::vector<int>{0, 3, 7} :
 								 std::vector<int>{0, 4, 7};
 		const std::string chord = std::string(mao_test::note_name(piece.root_pitch_class)) +
@@ -7411,7 +7776,9 @@ void check_realistic_instrument_chords(Runner &runner)
 		expect_note_token(runner, snapshot.guitar.label, "G3", "weak guitar third hidden chord grid");
 		runner.expect(!mao_test::has_note_token(snapshot.guitar.label, "E3"),
 			      std::string("weak guitar third hidden chord grid: expected E3 hidden, got `") +
-				      snapshot.guitar.label + "`");
+				      snapshot.guitar.label + "` raw `" + snapshot.guitar_raw_chord.label +
+				      "` notes `" + note_grid_active_labels(snapshot.guitar_notes) + "` analysis `" +
+				      note_grid_active_labels(snapshot.guitar_chord_analysis_notes) + "`");
 	}
 
 	{
@@ -7427,7 +7794,9 @@ void check_realistic_instrument_chords(Runner &runner)
 		runner.expect(has_chord_label(snapshot.guitar_chord.label, "Cmaj7"),
 			      context + ": expected Cmaj7 alias, got `" + snapshot.guitar_chord.label + "`");
 		runner.expect(!mao_test::has_note_token(snapshot.guitar.label, "E3"),
-			      context + ": expected E3 hidden, got `" + snapshot.guitar.label + "`");
+			      context + ": expected E3 hidden, got `" + snapshot.guitar.label + "` raw `" +
+			      snapshot.guitar_raw_chord.label + "` notes `" + note_grid_active_labels(snapshot.guitar_notes) +
+			      "` analysis `" + note_grid_active_labels(snapshot.guitar_chord_analysis_notes) + "`");
 	}
 
 	{
@@ -7452,6 +7821,22 @@ void check_realistic_instrument_chords(Runner &runner)
 	expect_note_token(runner, keyboard_snapshot.keyboard.label, "F3", "realistic keyboard Dm7 chord");
 	expect_note_token(runner, keyboard_snapshot.keyboard.label, "A3", "realistic keyboard Dm7 chord");
 	expect_note_token(runner, keyboard_snapshot.keyboard.label, "C4", "realistic keyboard Dm7 chord");
+
+	{
+		mao_test::Buffer buffer = {};
+		add_harmonic_note(buffer, 60, 0.22f, keyboard_profile);
+		add_harmonic_note(buffer, 67, 0.22f, keyboard_profile);
+		add_harmonic_note(buffer, 64, 0.030f, keyboard_profile);
+		const auto snapshot = analyze_buffer(buffer, "keyboard");
+		const std::string context = "weak keyboard third hidden chord grid";
+		expect_chord_label_present(runner, snapshot.keyboard_chord.label, "C", context);
+		expect_note_token(runner, snapshot.keyboard.label, "C4", context);
+		expect_note_token(runner, snapshot.keyboard.label, "G4", context);
+		runner.expect(!mao_test::has_note_token(snapshot.keyboard.label, "E4"),
+			      context + ": expected E4 hidden, got `" + snapshot.keyboard.label + "` notes `" +
+			      note_grid_active_labels(snapshot.keyboard_notes) +
+			      "` analysis `" + note_grid_active_labels(snapshot.keyboard_chord_analysis_notes) + "`");
+	}
 
 	const std::vector<float> other_profile = {1.0f, 0.24f, 0.12f, 0.06f};
 	const auto other_buffer = make_harmonic_notes({55, 59, 62, 65}, 0.18f, other_profile);
@@ -7602,7 +7987,14 @@ void check_ambiguous_same_note_full_mix_chord_ownership(Runner &runner)
 		analyze_buffer_with_mode(buffer, mao::AnalysisInputMode::FullMix, "ambiguous same-note full mix", 3);
 	expect_label(runner, snapshot.global_chord.label, "C", "ambiguous same-note full mix global chord");
 	expect_label(runner, snapshot.keyboard_chord.label, "C", "ambiguous same-note full mix keyboard chord");
-	expect_label(runner, snapshot.guitar_chord.label, "C", "ambiguous same-note full mix guitar chord");
+	runner.expect(std::strcmp(snapshot.guitar_chord.label, "C") == 0,
+	              std::string("ambiguous same-note full mix guitar chord: expected `C`, got `") +
+			      snapshot.guitar_chord.label + "` notes `" + note_grid_pitch_classes(snapshot.guitar_notes) +
+			      "` analysis `" + note_grid_pitch_classes(snapshot.guitar_chord_analysis_notes) +
+			      "` smooth `" + note_grid_pitch_classes(snapshot.guitar_chord_smoothed_notes) + "` debug C4 `" +
+			      full_mix_debug_summary_for_midi(snapshot, 60) + "` debug E4 `" +
+			      full_mix_debug_summary_for_midi(snapshot, 64) + "` debug G4 `" +
+			      full_mix_debug_summary_for_midi(snapshot, 67) + "`");
 	expect_label(runner, snapshot.other_chord.label, "C", "ambiguous same-note full mix other chord");
 	for (int midi : {60, 64, 67})
 		expect_midi_in_keyboard_guitar_other(runner, snapshot, midi,
@@ -7633,12 +8025,19 @@ void check_full_mix_global_chord_guides_root_with_inversion(Runner &runner)
 	mao::AnalysisSnapshot snapshot = {};
 	for (int frame = 0; frame < 72; ++frame)
 		snapshot = engine.analyze(buffer.data(), buffer.size(), settings, "full mix inversion", 0);
-
 	runner.expect(std::strcmp(snapshot.bass.label, "E2") == 0,
 		      std::string("full-mix inversion bass: expected E2, got `") +
 			      snapshot.bass.label + "` guitar `" + snapshot.guitar.label +
 			      "` debug E2 `" + full_mix_debug_summary_for_midi(snapshot, 40) + "`");
-	expect_label(runner, snapshot.global_chord.label, "C", "full-mix inversion global chord");
+	std::string inversion_global_chroma;
+	for (float value : snapshot.global_chord_debug_chroma) {
+		if (!inversion_global_chroma.empty())
+			inversion_global_chroma += ",";
+		inversion_global_chroma += std::to_string(value);
+	}
+    runner.expect(std::strcmp(snapshot.global_chord.label, "C") == 0,
+                  std::string("full-mix inversion global chord: expected exact `C`, got `") +
+			      snapshot.global_chord.label + "` chroma=`" + inversion_global_chroma + "`");
 	runner.expect(std::strcmp(snapshot.root.label, "C") == 0,
 		      std::string("full-mix inversion: expected root C from global chord despite E bass, got `") +
 			      snapshot.root.label + "` candidates `" + snapshot.root_candidates + "`");
@@ -7661,9 +8060,19 @@ void check_full_mix_keyboard_chord_ignores_bass_inversion(Runner &runner)
 	mao::AnalysisSnapshot snapshot = {};
 	for (int frame = 0; frame < 4; ++frame)
 		snapshot = engine.analyze(buffer.data(), buffer.size(), settings, "full mix keyboard inversion", 0);
-
 	expect_label(runner, snapshot.bass.label, "E2", "full-mix keyboard inversion bass");
-	expect_label(runner, snapshot.global_chord.label, "C", "full-mix keyboard inversion global chord");
+	std::string keyboard_inversion_global_chroma;
+	for (float value : snapshot.global_chord_debug_chroma) {
+		if (!keyboard_inversion_global_chroma.empty())
+			keyboard_inversion_global_chroma += ",";
+		keyboard_inversion_global_chroma += std::to_string(value);
+	}
+	runner.expect(std::strcmp(snapshot.global_chord.label, "C") == 0,
+		      std::string("full-mix keyboard inversion global chord: expected `C`, got `") +
+			      snapshot.global_chord.label + "` chroma=`" + keyboard_inversion_global_chroma +
+			      "` keyboard=`" + note_grid_active_labels(snapshot.keyboard_notes) +
+			      "` guitar=`" + note_grid_active_labels(snapshot.guitar_notes) +
+			      "` F2 debug=`" + full_mix_debug_summary_for_midi(snapshot, 41) + "`");
 	expect_label(runner, snapshot.keyboard_chord.label, "C", "full-mix keyboard inversion keyboard chord");
 	expect_no_chord_label(runner, snapshot.keyboard_chord.label, "E",
 			      "full-mix keyboard inversion keyboard chord");
@@ -7684,6 +8093,16 @@ void check_other_source_hints(Runner &runner)
 		expect_label(runner, snapshot.keyboard.label, "--", context + " keyboard");
 		expect_label(runner, snapshot.guitar.label, "--", context + " guitar");
 	}
+}
+
+void check_isolated_wind_stem_note(Runner &runner)
+{
+	const auto buffer = mao_test::make_midi_notes({60}, 0.32f);
+	const auto snapshot = analyze_buffer(buffer, "urmp-sax-stem");
+	runner.expect(std::strcmp(snapshot.other.label, "C4") == 0,
+		      std::string("isolated wind stem note: expected `C4`, got `") +
+			      snapshot.other.label + "` notes=`" +
+			      note_grid_active_labels(snapshot.other_notes) + "`");
 }
 
 void check_note_sub_rows(Runner &runner)
@@ -7748,9 +8167,23 @@ void check_full_mix_bass_harmonic_note_not_duplicated(Runner &runner)
 		analyze_buffer_with_mode(buffer, mao::AnalysisInputMode::FullMix, "speaker bass-only", 3);
 	expect_label(runner, snapshot.bass.label, "E2", "full-mix bass harmonic ownership");
 	expect_midi_not_duplicated_across_instruments(runner, snapshot, 40,
-						      "full-mix bass harmonic ownership");
-	expect_empty_note_grid(runner, snapshot.keyboard_notes, "full-mix bass harmonic keyboard spillover");
-	expect_empty_note_grid(runner, snapshot.guitar_notes, "full-mix bass harmonic guitar spillover");
+							      "full-mix bass harmonic ownership debug=" +
+							      full_mix_debug_summary_for_midi(snapshot, 40));
+	expect_empty_note_grid(
+		runner, snapshot.keyboard_notes,
+		std::string("full-mix bass harmonic keyboard spillover: label `") + snapshot.keyboard.label +
+		"` cells `" + note_grid_active_labels(snapshot.keyboard_notes) + "` debug E2 `" +
+		full_mix_debug_summary_for_midi(snapshot, 40) + "` debug B3 `" +
+		full_mix_debug_summary_for_midi(snapshot, 59) + "`");
+	runner.expect(!grid_pitch_active(snapshot.keyboard_notes, 11),
+		      std::string("full-mix bass harmonic keyboard B3 spillover: debug `") +
+			      full_mix_debug_summary_for_midi(snapshot, 59) + "`");
+	expect_empty_note_grid(
+		runner, snapshot.guitar_notes,
+		std::string("full-mix bass harmonic guitar spillover: label `") + snapshot.guitar.label +
+		"` cells `" + note_grid_active_labels(snapshot.guitar_notes) + "` debug E2 `" +
+		full_mix_debug_summary_for_midi(snapshot, 40) + "` debug F2 `" +
+		full_mix_debug_summary_for_midi(snapshot, 41) + "`");
 	expect_empty_note_grid(runner, snapshot.vocal_notes, "full-mix bass harmonic vocal spillover");
 	expect_empty_note_grid(runner, snapshot.other_notes, "full-mix bass harmonic other spillover");
 
@@ -7762,10 +8195,18 @@ void check_full_mix_bass_harmonic_note_not_duplicated(Runner &runner)
 		analyze_buffer_with_mode(low_buffer, mao::AnalysisInputMode::FullMix,
 					 "speaker low electronic bass-only", 3);
 	expect_label(runner, low_snapshot.bass.label, "F1", "full-mix low electronic bass harmonic ownership");
-	expect_empty_note_grid(runner, low_snapshot.keyboard_notes,
-			       "full-mix low electronic bass keyboard harmonic spillover");
-	expect_empty_note_grid(runner, low_snapshot.guitar_notes,
-			       "full-mix low electronic bass guitar harmonic spillover");
+	expect_empty_note_grid(
+		runner, low_snapshot.keyboard_notes,
+		std::string("full-mix low electronic bass keyboard harmonic spillover: label `") +
+		low_snapshot.keyboard.label + "` cells `" +
+		note_grid_active_labels(low_snapshot.keyboard_notes) + "` debug F1 `" +
+		full_mix_debug_summary_for_midi(low_snapshot, 29) + "` debug F#1 `" +
+		full_mix_debug_summary_for_midi(low_snapshot, 30) + "` debug F2 `" +
+		full_mix_debug_summary_for_midi(low_snapshot, 41) + "`");
+	expect_empty_note_grid(
+		runner, low_snapshot.guitar_notes,
+		std::string("full-mix low electronic bass guitar harmonic spillover: label `") +
+		low_snapshot.guitar.label + "` cells `" + note_grid_active_labels(low_snapshot.guitar_notes) + "`");
 	expect_empty_note_grid(runner, low_snapshot.vocal_notes,
 			       "full-mix low electronic bass vocal harmonic spillover");
 	expect_empty_note_grid(runner, low_snapshot.other_notes,
@@ -8035,7 +8476,28 @@ void check_real_drum_track_tom_bleed_suppression(Runner &runner)
 			      std::to_string(snapshot.drum_debug_tom_body) + " snare " +
 			      std::to_string(snapshot.drum_debug_snare_body) + " upper " +
 			      std::to_string(snapshot.drum_debug_upper_tom_body) + " shape " +
-			      std::to_string(snapshot.drum_debug_body_shape));
+			      std::to_string(snapshot.drum_debug_body_shape) + " trigger " +
+			      std::to_string(snapshot.drum_debug_trigger_scores[mao::Tom]) + "/" +
+			      std::to_string(snapshot.drum_debug_trigger_thresholds[mao::Tom]) +
+			      " supported " +
+			      std::to_string(snapshot.drum_debug_shape_supported[mao::Tom] ? 1 : 0) +
+			      " bands " +
+			      std::to_string(snapshot.drum_debug_segment_bands[mao::Tom]) + "/" +
+			      std::to_string(snapshot.drum_debug_segment_bands[mao::Snare]) + "/" +
+			      std::to_string(snapshot.drum_debug_segment_bands[mao::Kick]) +
+			      " energy " + std::to_string(snapshot.low_energy) + "/" +
+			      std::to_string(snapshot.mid_energy) + "/" +
+			      std::to_string(snapshot.high_energy) + " transient " +
+			      std::to_string(snapshot.drum_debug_transient_ratio) + " onset " +
+			      std::to_string(snapshot.drum_debug_onset) + " rms " +
+			      std::to_string(snapshot.rms) + " levels " +
+			      std::to_string(snapshot.drums[mao::Kick].level) + "/" +
+			      std::to_string(snapshot.drums[mao::Snare].level) + "/" +
+			      std::to_string(snapshot.drums[mao::HiHat].level) + "/" +
+			      std::to_string(snapshot.drums[mao::Crash].level) + "/" +
+			      std::to_string(snapshot.drums[mao::Tom].level) + "/" +
+			      std::to_string(snapshot.drums[mao::Ride].level) + "/" +
+			      std::to_string(snapshot.drums[mao::Rim].level));
 }
 
 void check_real_drum_track_embedded_hihat_survives_bleed_cap(Runner &runner)
@@ -8184,10 +8646,14 @@ void check_dense_multi_instrument_mix(Runner &runner)
 	mao_test::add_midi_note(buffer, 76, 0.24f);
 	mao_test::add_midi_note(buffer, 82, 0.13f);
 
-	const auto snapshot = analyze_buffer(buffer, "full mix");
+	mao::AnalysisEngine engine;
+	mao::AnalysisSettings settings = mao_test::default_settings();
+	mao::AnalysisSnapshot snapshot = {};
+	for (int frame = 0; frame < 3; ++frame)
+		snapshot = engine.analyze(buffer.data(), buffer.size(), settings, "full mix", 0);
 	expect_label(runner, snapshot.bass.label, "C#2", "dense multi-instrument mix bass");
 	expect_chord_label_present(runner, snapshot.global_chord.label, "D",
-				   "dense multi-instrument mix global chord");
+					   "dense multi-instrument mix global chord");
 	for (int pitch_class : {2, 6, 9, 5, 10, 4}) {
 		expect_global_pitch_class(runner, snapshot, pitch_class, "dense multi-instrument mix global");
 	}
@@ -8268,7 +8734,8 @@ void check_soft_drum_transient_stream(Runner &runner)
 		       std::to_string(result.mid_energy) + "/" + std::to_string(result.high_energy) +
 		       " shape(s/h/t)=" + (result.drum_debug_shape_supported[mao::Snare] ? "1" : "0") +
 		       "/" + (result.drum_debug_shape_supported[mao::HiHat] ? "1" : "0") +
-		       "/" + (result.drum_debug_shape_supported[mao::Tom] ? "1" : "0");
+		       "/" + (result.drum_debug_shape_supported[mao::Tom] ? "1" : "0") +
+		       " tonal=" + (result.drum_debug_tonal_suppressed ? "1" : "0");
 	};
 
 	mao::AnalysisEngine initial_snare_engine;
@@ -8667,6 +9134,20 @@ void check_upbeat_mix_drums_and_chords(Runner &runner)
 			      std::to_string(snapshot.drums[mao::Snare].level) + " tom " +
 			      std::to_string(snapshot.drums[mao::Tom].level));
 	expect_label(runner, snapshot.global_chord.label, "C", "upbeat mix global chord with snare");
+
+	mao_test::Buffer spread_hihat = make_background(16 * 2400);
+	add_decayed_sine(spread_hihat, 5600.0f, 0.11f, 2400);
+	add_decayed_sine(spread_hihat, 7600.0f, 0.14f, 2100);
+	add_decayed_sine(spread_hihat, 9800.0f, 0.10f, 1700);
+	snapshot = engine.analyze(spread_hihat.data(), spread_hihat.size(), settings, "Mic/Aux", 0);
+	runner.expect(snapshot.drums[mao::HiHat].active,
+		      "upbeat mix drums: expected spread hi-hat active, level " +
+			      std::to_string(snapshot.drums[mao::HiHat].level) + " rms " +
+			      std::to_string(snapshot.rms) + " transient " +
+			      std::to_string(snapshot.drum_debug_transient_ratio) + " band " +
+			      std::to_string(snapshot.drum_debug_bands[mao::HiHat]) + " trigger " +
+			      std::to_string(snapshot.drum_debug_trigger_scores[mao::HiHat]) + "/" +
+			      std::to_string(snapshot.drum_debug_trigger_thresholds[mao::HiHat]));
 }
 
 void check_root_candidates(Runner &runner)
@@ -9044,14 +9525,51 @@ int main()
 		std::printf("analyzer_cases guitar-caged: %d checks passed\n", runner.checks);
 		return 0;
 	}
+	if (case_group && std::strcmp(case_group, "guitar-precision") == 0) {
+		check_guitar_supported_extension_aliases(runner);
+		check_distorted_midi_guitar_timbre(runner);
+		check_complex_real_timbres_survive_tuning_wobble(runner);
+		check_realistic_instrument_chords(runner);
+		if (runner.failures != 0) {
+			std::fprintf(stderr, "analyzer_cases guitar-precision: %d/%d checks failed\n",
+			             runner.failures, runner.checks);
+			return 1;
+		}
+		std::printf("analyzer_cases guitar-precision: %d checks passed\n", runner.checks);
+		return 0;
+	}
 	if (case_group && std::strcmp(case_group, "extended-chords") == 0) {
 		check_extended_chords(runner);
+		check_keyboard_extended_chords(runner);
+		check_keyboard_hand_span_chords(runner);
+		check_equivalent_chord_labels(runner);
 		if (runner.failures != 0) {
 			std::fprintf(stderr, "analyzer_cases extended-chords: %d/%d checks failed\n", runner.failures,
 				     runner.checks);
 			return 1;
 		}
 		std::printf("analyzer_cases extended-chords: %d checks passed\n", runner.checks);
+		return 0;
+	}
+	if (case_group && std::strcmp(case_group, "full-mix-chord-extension") == 0) {
+		check_full_mix_global_chord_uses_analytical_tracking(runner);
+		if (runner.failures != 0) {
+			std::fprintf(stderr, "analyzer_cases full-mix-chord-extension: %d/%d checks failed\n",
+			             runner.failures, runner.checks);
+			return 1;
+		}
+		std::printf("analyzer_cases full-mix-chord-extension: %d checks passed\n", runner.checks);
+		return 0;
+	}
+	if (case_group && std::strcmp(case_group, "full-mix-inversion") == 0) {
+		check_full_mix_global_chord_guides_root_with_inversion(runner);
+		check_full_mix_keyboard_chord_ignores_bass_inversion(runner);
+		if (runner.failures != 0) {
+			std::fprintf(stderr, "analyzer_cases full-mix-inversion: %d/%d checks failed\n",
+			             runner.failures, runner.checks);
+			return 1;
+		}
+		std::printf("analyzer_cases full-mix-inversion: %d checks passed\n", runner.checks);
 		return 0;
 	}
 	if (case_group && std::strcmp(case_group, "temporal-stability") == 0) {
@@ -9067,6 +9585,173 @@ int main()
 		std::printf("analyzer_cases temporal-stability: %d checks passed\n", runner.checks);
 		return 0;
 	}
+	if (case_group && std::strcmp(case_group, "bpm") == 0) {
+		check_explicit_input_mode_and_bpm(runner);
+		if (runner.failures != 0) {
+			std::fprintf(stderr, "analyzer_cases bpm: %d/%d checks failed\n",
+			             runner.failures, runner.checks);
+			return 1;
+		}
+		const char *bpm_shard_count_env = std::getenv("MUSIC_ANALYZER_BPM_SHARD_COUNT");
+		const char *bpm_shard_index_env = std::getenv("MUSIC_ANALYZER_BPM_SHARD_INDEX");
+		const int bpm_shard_count = bpm_shard_count_env && *bpm_shard_count_env ?
+			std::atoi(bpm_shard_count_env) : 1;
+		const int bpm_shard_index = bpm_shard_index_env && *bpm_shard_index_env ?
+			std::atoi(bpm_shard_index_env) : 0;
+		if (bpm_shard_count > 1)
+			std::printf("analyzer_cases bpm shard %d/%d: %d checks passed\n", bpm_shard_index + 1,
+			            bpm_shard_count, runner.checks);
+		else
+			std::printf("analyzer_cases bpm: %d checks passed\n", runner.checks);
+		return 0;
+	}
+	if (case_group && std::strcmp(case_group, "quiet-rejection") == 0) {
+		check_quiet_standalone_rejection(runner);
+		if (runner.failures != 0) {
+			std::fprintf(stderr, "analyzer_cases quiet-rejection: %d/%d checks failed\n",
+			             runner.failures, runner.checks);
+			return 1;
+		}
+		std::printf("analyzer_cases quiet-rejection: %d checks passed\n", runner.checks);
+		return 0;
+	}
+	if (case_group && std::strcmp(case_group, "edge-cases") == 0) {
+		check_full_mix_tuning_hysteresis_uses_global_tracking(runner);
+		check_full_mix_global_chord_uses_analytical_tracking(runner);
+		check_full_mix_instrument_chords_recover_from_global(runner);
+		check_chord_evidence_separate_from_visual_fade(runner);
+		check_isolated_guitar_octave_harmonic_display(runner);
+		check_high_full_mix_cluster_not_vocal_or_other(runner);
+		check_full_mix_single_instrument_precision(runner);
+		if (runner.failures != 0) {
+			std::fprintf(stderr, "analyzer_cases edge-cases: %d/%d checks failed\n",
+			             runner.failures, runner.checks);
+			return 1;
+		}
+		std::printf("analyzer_cases edge-cases: %d checks passed\n", runner.checks);
+		return 0;
+	}
+	if (case_group && std::strcmp(case_group, "simultaneous-onset") == 0) {
+		check_simultaneous_onset_group_rejects_vocal_spillover(runner);
+		if (runner.failures != 0) {
+			std::fprintf(stderr, "analyzer_cases simultaneous-onset: %d/%d checks failed\n",
+			             runner.failures, runner.checks);
+			return 1;
+		}
+		std::printf("analyzer_cases simultaneous-onset: %d checks passed\n", runner.checks);
+		return 0;
+	}
+	if (case_group && std::strcmp(case_group, "wind-stem") == 0) {
+		check_isolated_wind_stem_note(runner);
+		if (runner.failures != 0) {
+			std::fprintf(stderr, "analyzer_cases wind-stem: %d/%d checks failed\n",
+			             runner.failures, runner.checks);
+			return 1;
+		}
+		std::printf("analyzer_cases wind-stem: %d checks passed\n", runner.checks);
+		return 0;
+	}
+	if (case_group && std::strcmp(case_group, "bass-ownership") == 0) {
+		check_bass_pure_tone_stays_out_of_harmonic_rows(runner);
+		if (runner.failures != 0) {
+			std::fprintf(stderr, "analyzer_cases bass-ownership: %d/%d checks failed\n",
+			             runner.failures, runner.checks);
+			return 1;
+		}
+		std::printf("analyzer_cases bass-ownership: %d checks passed\n", runner.checks);
+		return 0;
+	}
+	if (case_group && std::strcmp(case_group, "bass-harmonic") == 0) {
+		check_full_mix_bass_harmonic_note_not_duplicated(runner);
+		if (runner.failures != 0) {
+			std::fprintf(stderr, "analyzer_cases bass-harmonic: %d/%d checks failed\n",
+			             runner.failures, runner.checks);
+			return 1;
+		}
+		std::printf("analyzer_cases bass-harmonic: %d checks passed\n", runner.checks);
+		return 0;
+	}
+	if (case_group && std::strcmp(case_group, "ownership-regressions") == 0) {
+		check_high_full_mix_cluster_not_vocal_or_other(runner);
+		check_full_mix_single_instrument_precision(runner);
+		check_mixed_keyboard_guitar_note_bounds(runner);
+		check_required_chord_transitions(runner);
+		check_full_mix_global_chord_transitions(runner);
+		check_real_drum_track_tom_bleed_suppression(runner);
+		check_full_mix_bass_harmonic_note_not_duplicated(runner);
+		check_full_mix_organ_partial_does_not_take_over_guitar(runner);
+		if (runner.failures != 0) {
+			std::fprintf(stderr, "analyzer_cases ownership-regressions: %d/%d checks failed\n",
+			             runner.failures, runner.checks);
+			return 1;
+		}
+		std::printf("analyzer_cases ownership-regressions: %d checks passed\n", runner.checks);
+		return 0;
+	}
+	if (case_group && std::strcmp(case_group, "ambiguous-chord") == 0) {
+		check_ambiguous_same_note_full_mix_chord_ownership(runner);
+		if (runner.failures != 0) {
+			std::fprintf(stderr, "analyzer_cases ambiguous-chord: %d/%d checks failed\n",
+			             runner.failures, runner.checks);
+			return 1;
+		}
+		std::printf("analyzer_cases ambiguous-chord: %d checks passed\n", runner.checks);
+		return 0;
+	}
+	if (case_group && std::strcmp(case_group, "full-mix-single-owned") == 0) {
+		check_full_mix_single_owned_note_has_no_instrument_chord(runner);
+		if (runner.failures != 0) {
+			std::fprintf(stderr, "analyzer_cases full-mix-single-owned: %d/%d checks failed\n",
+			             runner.failures, runner.checks);
+			return 1;
+		}
+		std::printf("analyzer_cases full-mix-single-owned: %d checks passed\n", runner.checks);
+		return 0;
+	}
+	if (case_group && std::strcmp(case_group, "upbeat-mix") == 0) {
+		check_upbeat_mix_drums_and_chords(runner);
+		if (runner.failures != 0) {
+			std::fprintf(stderr, "analyzer_cases upbeat-mix: %d/%d checks failed\n",
+			             runner.failures, runner.checks);
+			return 1;
+		}
+		std::printf("analyzer_cases upbeat-mix: %d checks passed\n", runner.checks);
+		return 0;
+	}
+	if (case_group && std::strcmp(case_group, "bpm") == 0) {
+		check_explicit_input_mode_and_bpm(runner);
+		if (runner.failures != 0) {
+			std::fprintf(stderr, "analyzer_cases bpm: %d/%d checks failed\n", runner.failures,
+			             runner.checks);
+			return 1;
+		}
+		std::printf("analyzer_cases bpm: %d checks passed\n", runner.checks);
+		return 0;
+	}
+	if (case_group && std::strcmp(case_group, "dense-mix") == 0) {
+		check_dense_multi_instrument_mix(runner);
+		if (runner.failures != 0) {
+			std::fprintf(stderr, "analyzer_cases dense-mix: %d/%d checks failed\n",
+			             runner.failures, runner.checks);
+			return 1;
+		}
+		std::printf("analyzer_cases dense-mix: %d checks passed\n", runner.checks);
+		return 0;
+	}
+	if (case_group && std::strcmp(case_group, "full-mix-vocal-display") == 0) {
+		check_full_mix_vocal_requires_temporal_confirmation(runner);
+		check_full_mix_midrange_vocal_recall(runner);
+		check_full_mix_low_polyphonic_vocal_recall(runner);
+		check_full_mix_stable_vocal_visual_floor(runner);
+		check_full_mix_realistic_vocal_recall(runner);
+		if (runner.failures != 0) {
+			std::fprintf(stderr, "analyzer_cases full-mix-vocal-display: %d/%d checks failed\n",
+			             runner.failures, runner.checks);
+			return 1;
+		}
+		std::printf("analyzer_cases full-mix-vocal-display: %d checks passed\n", runner.checks);
+		return 0;
+	}
 	if (case_group && std::strcmp(case_group, "public-multitrack-style") == 0) {
 		check_public_multitrack_dataset_style_regressions(runner);
 		if (runner.failures != 0) {
@@ -9077,108 +9762,157 @@ int main()
 		std::printf("analyzer_cases public-multitrack-style: %d checks passed\n", runner.checks);
 		return 0;
 	}
-	check_bass_notes(runner);
-	check_bass_octave_suppression(runner);
-	check_isolated_bass_periodic_fundamental_rescue(runner);
-	check_isolated_bass_upper_note_not_third_partial_alias(runner);
-	check_full_mix_bass_conservative_switching(runner);
-	check_full_mix_electronic_bass_visual_floor(runner);
-	check_full_mix_low_electronic_bass_visual_floor(runner);
-	check_vocal_notes(runner);
-	check_harmonic_single_notes(runner);
-	check_harmonic_chords(runner);
-	check_extended_chords(runner);
-	check_equivalent_chord_labels(runner);
-	check_guitar_supported_extension_aliases(runner);
-	check_quiet_note_rejection(runner);
-	check_quiet_standalone_rejection(runner);
-	check_note_level_fade(runner);
-	check_sustained_note_envelope(runner);
-	check_temporal_note_stability(runner);
-	check_full_mix_tuning_hysteresis_uses_global_tracking(runner);
-	check_temporal_chord_stability(runner);
-	check_temporal_chord_grid_release_at_default_interval(runner);
-	check_full_mix_global_chord_uses_analytical_tracking(runner);
-	check_required_chord_transitions(runner);
-	check_full_mix_global_chord_transitions(runner);
-	check_chord_margin_and_simplification(runner);
-	check_chord_evidence_separate_from_visual_fade(runner);
-	check_low_level_mixed_notes(runner);
-	check_melodic_sources_do_not_trigger_drums(runner);
-	check_layered_midi_instrument_voices(runner);
-	check_real_drum_track_tom_bleed_suppression(runner);
-	check_real_drum_track_embedded_hihat_survives_bleed_cap(runner);
-	check_steady_high_frequency_input_does_not_hold_hihat(runner);
-	check_obs_hihat_decays_into_steady_treble_floor(runner);
-	check_same_instrument_timbre_variants(runner);
-	check_distorted_midi_guitar_timbre(runner);
-	check_isolated_guitar_octave_harmonic_display(runner);
-	check_isolated_keyboard_low_octave_display(runner);
-	check_spillover_regressions(runner);
-	check_high_full_mix_cluster_not_vocal_or_other(runner);
-	check_full_mix_single_instrument_precision(runner);
-	check_full_mix_single_owned_note_has_no_instrument_chord(runner);
-	check_simultaneous_onset_group_rejects_vocal_spillover(runner);
-	check_blended_ambiguous_debug_scores(runner);
-	check_full_mix_vocal_requires_temporal_confirmation(runner);
-	check_full_mix_midrange_vocal_recall(runner);
-	check_full_mix_low_polyphonic_vocal_recall(runner);
-	check_full_mix_stable_vocal_visual_floor(runner);
-	check_full_mix_realistic_vocal_recall(runner);
-	check_mixed_keyboard_guitar_note_bounds(runner);
-	check_sparse_full_mix_other_requires_temporal_confirmation(runner);
-	check_explicit_input_mode_and_bpm(runner);
-	check_other_source_hints(runner);
-	check_frontend_full_mix_equivalence(runner);
-	check_urmp_real_piece_metadata_regressions(runner);
-	check_slakh_style_multitrack_song_regressions(runner);
-	check_public_multitrack_dataset_style_regressions(runner);
-	check_drum_hit_with_melodic_mix(runner);
-	check_detuned_note_tolerance(runner);
-	check_complex_real_timbres_survive_tuning_wobble(runner);
-	check_low_acoustic_piano_fundamental_survives_partial_dominance(runner);
-	check_realistic_instrument_chords(runner);
-	check_keyboard_hand_span_chords(runner);
-	check_guitar_caged_voicings(runner);
-	check_guitar_caged_mix_root_independence(runner);
-	check_same_note_timbre_split(runner);
-	check_ambiguous_same_note_full_mix_chord_ownership(runner);
-	check_full_mix_global_chord_guides_root_with_inversion(runner);
-	check_full_mix_keyboard_chord_ignores_bass_inversion(runner);
-	check_note_sub_rows(runner);
-	check_bass_pure_tone_stays_out_of_harmonic_rows(runner);
-	check_full_mix_bass_harmonic_note_not_duplicated(runner);
-	check_full_mix_high_bass_range(runner);
-	check_full_mix_organ_suboctave_does_not_take_over_bass(runner);
-	check_full_mix_organ_partial_does_not_take_over_guitar(runner);
-	check_multi_instrument_mix(runner);
-	check_low_level_full_instrument_mix(runner);
-	check_bass_survives_low_mid_mix(runner);
-	check_bass_pluck_does_not_trigger_kick(runner);
-	check_low_level_mic_aux_parts(runner);
-	check_dense_multi_instrument_mix(runner);
-	check_live_mic_aux_stream_low_parts(runner);
-	check_soft_drum_transient_stream(runner);
-	check_embedded_rim_side_stick_transient(runner);
-	check_high_crash_probe_counts_as_high_energy(runner);
-	check_strong_drum_levels_keep_headroom(runner);
-	check_low_dominant_kick_suppresses_body_bleed(runner);
-	check_saturated_one_shot_kick_suppresses_tom_bleed(runner);
-	check_upbeat_mix_drums_and_chords(runner);
-	check_root_candidates(runner);
-	check_root_from_common_major_degrees(runner);
-	check_root_from_chord_progression(runner);
-	check_root_from_bass_degrees(runner);
-	check_empty_input_resets_same_source_state(runner);
-	check_explicit_analysis_reset(runner);
-	check_source_and_sample_rate_changes_reset_state(runner);
-	check_input_mode_change_resets_state(runner);
+	if (case_group && std::strcmp(case_group, "urmp") == 0) {
+		check_urmp_real_piece_metadata_regressions(runner);
+		if (runner.failures != 0) {
+			std::fprintf(stderr, "analyzer_cases urmp: %d/%d checks failed\n", runner.failures,
+			             runner.checks);
+			return 1;
+		}
+		const char *urmp_shard_count_env = std::getenv("MUSIC_ANALYZER_URMP_SHARD_COUNT");
+		const char *urmp_shard_index_env = std::getenv("MUSIC_ANALYZER_URMP_SHARD_INDEX");
+		const int urmp_shard_count = urmp_shard_count_env && *urmp_shard_count_env ?
+			std::atoi(urmp_shard_count_env) : 1;
+		const int urmp_shard_index = urmp_shard_index_env && *urmp_shard_index_env ?
+			std::atoi(urmp_shard_index_env) : 0;
+		if (urmp_shard_count > 1)
+			std::printf("analyzer_cases urmp shard %d/%d: %d checks passed\n", urmp_shard_index + 1,
+			            urmp_shard_count, runner.checks);
+		else
+			std::printf("analyzer_cases urmp: %d checks passed\n", runner.checks);
+		return 0;
+	}
+	const char *shard_count_env = std::getenv("MUSIC_ANALYZER_CASE_SHARD_COUNT");
+	const char *shard_index_env = std::getenv("MUSIC_ANALYZER_CASE_SHARD_INDEX");
+	const int shard_count = shard_count_env && *shard_count_env ? std::atoi(shard_count_env) : 1;
+	const int shard_index = shard_index_env && *shard_index_env ? std::atoi(shard_index_env) : 0;
+	if (shard_count < 1 || shard_index < 0 || shard_index >= shard_count) {
+		std::fprintf(stderr, "analyzer_cases: invalid shard %d/%d\n", shard_index, shard_count);
+		return 1;
+	}
+
+	const auto all_cases = {
+		check_bass_notes,
+		check_bass_octave_suppression,
+		check_isolated_bass_periodic_fundamental_rescue,
+		check_isolated_bass_upper_note_not_third_partial_alias,
+		check_full_mix_bass_conservative_switching,
+		check_full_mix_electronic_bass_visual_floor,
+		check_full_mix_low_electronic_bass_visual_floor,
+		check_vocal_notes,
+		check_harmonic_single_notes,
+		check_harmonic_chords,
+		check_extended_chords,
+		check_equivalent_chord_labels,
+		check_guitar_supported_extension_aliases,
+		check_quiet_note_rejection,
+		check_quiet_standalone_rejection,
+		check_note_level_fade,
+		check_sustained_note_envelope,
+		check_temporal_note_stability,
+		check_full_mix_tuning_hysteresis_uses_global_tracking,
+		check_temporal_chord_stability,
+		check_temporal_chord_grid_release_at_default_interval,
+		check_full_mix_global_chord_uses_analytical_tracking,
+		check_full_mix_instrument_chords_recover_from_global,
+		check_required_chord_transitions,
+		check_full_mix_global_chord_transitions,
+		check_chord_margin_and_simplification,
+		check_chord_evidence_separate_from_visual_fade,
+		check_low_level_mixed_notes,
+		check_melodic_sources_do_not_trigger_drums,
+		check_layered_midi_instrument_voices,
+		check_real_drum_track_tom_bleed_suppression,
+		check_real_drum_track_embedded_hihat_survives_bleed_cap,
+		check_steady_high_frequency_input_does_not_hold_hihat,
+		check_obs_hihat_decays_into_steady_treble_floor,
+		check_same_instrument_timbre_variants,
+		check_distorted_midi_guitar_timbre,
+		check_isolated_guitar_octave_harmonic_display,
+		check_isolated_keyboard_low_octave_display,
+		check_spillover_regressions,
+		check_high_full_mix_cluster_not_vocal_or_other,
+		check_full_mix_single_instrument_precision,
+		check_full_mix_single_owned_note_has_no_instrument_chord,
+		check_simultaneous_onset_group_rejects_vocal_spillover,
+		check_blended_ambiguous_debug_scores,
+		check_full_mix_vocal_requires_temporal_confirmation,
+		check_full_mix_midrange_vocal_recall,
+		check_full_mix_low_polyphonic_vocal_recall,
+		check_full_mix_stable_vocal_visual_floor,
+		check_full_mix_realistic_vocal_recall,
+		check_mixed_keyboard_guitar_note_bounds,
+		check_sparse_full_mix_other_requires_temporal_confirmation,
+		check_explicit_input_mode_and_bpm,
+		check_other_source_hints,
+		check_isolated_wind_stem_note,
+		check_frontend_full_mix_equivalence,
+		check_urmp_real_piece_metadata_regressions,
+		check_slakh_style_multitrack_song_regressions,
+		check_public_multitrack_dataset_style_regressions,
+		check_drum_hit_with_melodic_mix,
+		check_detuned_note_tolerance,
+		check_complex_real_timbres_survive_tuning_wobble,
+		check_low_acoustic_piano_fundamental_survives_partial_dominance,
+		check_realistic_instrument_chords,
+		check_keyboard_hand_span_chords,
+		check_guitar_caged_voicings,
+		check_guitar_caged_mix_root_independence,
+		check_same_note_timbre_split,
+		check_ambiguous_same_note_full_mix_chord_ownership,
+		check_full_mix_global_chord_guides_root_with_inversion,
+		check_full_mix_keyboard_chord_ignores_bass_inversion,
+		check_note_sub_rows,
+		check_bass_pure_tone_stays_out_of_harmonic_rows,
+		check_full_mix_bass_harmonic_note_not_duplicated,
+		check_full_mix_high_bass_range,
+		check_full_mix_organ_suboctave_does_not_take_over_bass,
+		check_full_mix_organ_partial_does_not_take_over_guitar,
+		check_multi_instrument_mix,
+		check_low_level_full_instrument_mix,
+		check_bass_survives_low_mid_mix,
+		check_bass_pluck_does_not_trigger_kick,
+		check_low_level_mic_aux_parts,
+		check_dense_multi_instrument_mix,
+		check_live_mic_aux_stream_low_parts,
+		check_soft_drum_transient_stream,
+		check_embedded_rim_side_stick_transient,
+		check_high_crash_probe_counts_as_high_energy,
+		check_strong_drum_levels_keep_headroom,
+		check_low_dominant_kick_suppresses_body_bleed,
+		check_saturated_one_shot_kick_suppresses_tom_bleed,
+		check_upbeat_mix_drums_and_chords,
+		check_root_candidates,
+		check_root_from_common_major_degrees,
+		check_root_from_chord_progression,
+		check_root_from_bass_degrees,
+		check_empty_input_resets_same_source_state,
+		check_explicit_analysis_reset,
+		check_source_and_sample_rate_changes_reset_state,
+		check_input_mode_change_resets_state,
+	};
+	const bool skip_urmp = std::getenv("MUSIC_ANALYZER_CASE_SKIP_URMP") != nullptr;
+	const bool skip_bpm = std::getenv("MUSIC_ANALYZER_CASE_SKIP_BPM") != nullptr;
+	std::size_t case_index = 0;
+	for (const auto test_case : all_cases) {
+		if (skip_urmp && test_case == check_urmp_real_piece_metadata_regressions)
+			continue;
+		if (skip_bpm && test_case == check_explicit_input_mode_and_bpm)
+			continue;
+		if (static_cast<int>(case_index % static_cast<std::size_t>(shard_count)) == shard_index)
+			test_case(runner);
+		++case_index;
+	}
 
 	if (runner.failures != 0) {
 		std::fprintf(stderr, "analyzer_cases: %d/%d checks failed\n", runner.failures, runner.checks);
 		return 1;
 	}
 
-	std::printf("analyzer_cases: %d checks passed\n", runner.checks);
+	if (shard_count > 1)
+		std::printf("analyzer_cases shard %d/%d: %d checks passed\n", shard_index + 1, shard_count,
+				    runner.checks);
+	else
+		std::printf("analyzer_cases: %d checks passed\n", runner.checks);
 	return 0;
 }

@@ -4,6 +4,37 @@
 
 namespace mao {
 
+// Native octave evidence shared by the causal replay and live restoration.
+// Pitch evidence alone cannot establish Vocal ownership. The displayed upper
+// note must also have a current native voiced profile and physical lower-pitch
+// support. Callers additionally check the upper display and lower absence.
+inline bool basic_pitch_vocal_lower_octave_supported(const FullMixDebugCandidate &parent,
+						    float lower_confidence, float upper_confidence,
+						    double model_age_ms)
+{
+	const int lower = parent.midi - 12;
+	return lower >= 50 && lower <= 84 &&
+	       model_age_ms >= 0 && model_age_ms <= 500 &&
+	       lower_confidence >= .80f && upper_confidence <= .50f &&
+	       !parent.vocal_rejected_for_polyphony && parent.vocal_tone_profile_supported &&
+	       parent.vocal_score >= .70f && parent.pitch_confidence >= .80f &&
+	       parent.periodicity >= .70f && parent.harmonic_fit_error <= .12f &&
+	       parent.lower_subharmonic_product_ratio >= 1.2f;
+}
+
+// Preservation policy; live callers also require confidence >= .85 and an
+// envelope that has never been influenced by the model during this note.
+// A model-backed octave alias may preserve an already-confirmed lower Vocal
+// cell. It cannot admit a new note or revive an inaudible analytical envelope.
+inline bool basic_pitch_confirmed_vocal_lower_octave_supported(
+	const FullMixDebugCandidate &parent, float lower_confidence, float upper_confidence,
+	double model_age_ms, bool lower_confirmed, float lower_visible_level)
+{
+	return lower_confirmed && lower_visible_level >= .015f &&
+	       basic_pitch_vocal_lower_octave_supported(parent, lower_confidence,
+							upper_confidence, model_age_ms);
+}
+
 // This predicate is deliberately independent of model loading and threading.
 // The offline replay validates it as a potential Vocal display mirror only
 // when both analyzers name the same MIDI and native timbre analysis reports a

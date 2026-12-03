@@ -1,5 +1,6 @@
 #include "analyzer.hpp"
 #include "analyzer_test_utils.hpp"
+#include "source_tempo_diagnostics.hpp"
 
 #include <algorithm>
 #include <array>
@@ -227,7 +228,8 @@ float decode_pcm_sample(const unsigned char *bytes, uint16_t bits_per_sample, ui
 	return 0.0f;
 }
 
-bool read_wav_window(const std::string &path, uint64_t center_sample, mao_test::Buffer &buffer,
+template <typename BufferType>
+bool read_wav_window(const std::string &path, uint64_t center_sample, BufferType &buffer,
 		     uint32_t &sample_rate, std::string &error)
 {
 	WavFormat format;
@@ -1154,7 +1156,31 @@ bool measure_maestro_tempo(const Recording &recording, double max_seconds, float
 				      buffer.size() / 2;
 	const uint64_t last_center = static_cast<uint64_t>(std::floor(end_seconds * recording.sample_rate));
 	mao::AnalysisSnapshot snapshot = {};
-	for (uint64_t center = first_center;
+	const bool live_cadence = env_truthy("MUSIC_ANALYZER_MAESTRO_BPM_LIVE_CADENCE");
+	if (live_cadence) {
+		// Match StandaloneAnalyzer: every 50 ms, feed the latest 100 ms of PCM,
+		// including initial zero padding. Every sample is from the current past.
+		settings.analysis_interval_seconds = 0.05f;
+		settings.analysis_window_samples = 0;
+		settings.analysis_window_seconds = 0.10f;
+		settings.input_mode = mao::AnalysisInputMode::Auto;
+		settings.enable_vocal_detection = false;
+		settings.enable_other_detection = false;
+		const std::size_t hop = static_cast<std::size_t>(std::lround(recording.sample_rate * 0.05));
+		std::vector<float> fresh(hop, 0.0f);
+		std::vector<float> window(mao::resolve_analysis_window_samples(settings), 0.0f);
+		if (!hop || hop > window.size()) { error = "invalid live tempo hop"; return false; }
+		settings.analysis_interval_seconds = static_cast<float>(hop) / recording.sample_rate;
+		const uint64_t first = static_cast<uint64_t>(std::llround(start_seconds * recording.sample_rate));
+		for (uint64_t offset = first; offset + hop <= last_center; offset += hop) {
+			uint32_t rate = 0;
+			if (!read_wav_window(recording.audio_path, offset + hop/2, fresh, rate, error)) return false;
+			if (rate != recording.sample_rate) { error = "sample-rate changed while reading"; return false; }
+			std::move(window.begin()+hop, window.end(), window.begin());
+			std::copy(fresh.begin(), fresh.end(), window.end()-hop);
+			snapshot = engine.analyze(window.data(), window.size(), settings, "live BPM audit", 0);
+		}
+	} else for (uint64_t center = first_center;
 	     center + buffer.size() / 2 <= last_center; center += buffer.size()) {
 		uint32_t sample_rate = 0;
 		if (!read_wav_window(recording.audio_path, center, buffer, sample_rate, error))
@@ -1166,12 +1192,19 @@ bool measure_maestro_tempo(const Recording &recording, double max_seconds, float
 		snapshot = engine.analyze(buffer.data(), buffer.size(), settings, "MAESTRO piano tempo", 0);
 	}
 
+	if (const char *capture = std::getenv("MUSIC_ANALYZER_SOURCE_BPM_CAPTURE_TSV")) {
+		if (*capture)
+			mao::SourceTempoDiagnostics::capture(engine, capture, recording.id, expected,
+				settings.analysis_interval_seconds, snapshot.immediate_source_bpm);
+	}
 	++stats.measured;
 	if (snapshot.estimated_bpm <= 0.0f || snapshot.bpm_confidence < confidence_floor) {
 		++stats.no_estimate;
 		std::fprintf(stderr,
-		     "MAESTRO tempo diag\tid=%s\texpected=%.2f\tgot=0.00\traw=%.2f\tconfidence=%.3f\timmediate_source=%.2f\tbackend_raw=%.2f\tbackend_confidence=%.3f\thigh_backend_raw=%.2f\thigh_backend_confidence=%.3f\tphase_raw=%.2f\tphase_confidence=%.3f\terror=%.2f\tstatus=no-estimate\tcandidates=%s\n",
-		     recording.id.c_str(), expected, snapshot.estimated_bpm, snapshot.bpm_confidence, snapshot.immediate_source_bpm,
+			     "MAESTRO tempo diag\tid=%s\texpected=%.2f\tgot=0.00\traw=%.2f\tconfidence=%.3f\timmediate_source=%.2f\timmediate_confidence=%.3f\textended_source=%.2f\textended_confidence=%.3f\tbackend_raw=%.2f\tbackend_confidence=%.3f\thigh_backend_raw=%.2f\thigh_backend_confidence=%.3f\tphase_raw=%.2f\tphase_confidence=%.3f\terror=%.2f\tstatus=no-estimate\tcandidates=%s\n",
+			     recording.id.c_str(), expected, snapshot.estimated_bpm, snapshot.bpm_confidence,
+			     snapshot.immediate_source_bpm, snapshot.immediate_source_bpm_confidence,
+			     snapshot.extended_source_bpm, snapshot.extended_source_bpm_confidence,
 		     snapshot.permissive_tracker_bpm, snapshot.permissive_tracker_confidence,
 		     snapshot.high_tempo_tracker_bpm, snapshot.high_tempo_tracker_confidence,
 		     snapshot.phase_estimated_bpm, snapshot.phase_bpm_confidence,
@@ -1183,8 +1216,10 @@ bool measure_maestro_tempo(const Recording &recording, double max_seconds, float
 	stats.max_absolute_error = std::max(stats.max_absolute_error, absolute_error);
 	if (absolute_error <= tolerance)
 		++stats.hits;
-	std::fprintf(stderr, "MAESTRO tempo diag\tid=%s\texpected=%.2f\tgot=%.2f\traw=%.2f\tconfidence=%.3f\timmediate_source=%.2f\tbackend_raw=%.2f\tbackend_confidence=%.3f\thigh_backend_raw=%.2f\thigh_backend_confidence=%.3f\tphase_raw=%.2f\tphase_confidence=%.3f\terror=%.2f\tstatus=%s\tcandidates=%s\n",
-		     recording.id.c_str(), expected, snapshot.estimated_bpm, snapshot.estimated_bpm, snapshot.bpm_confidence, snapshot.immediate_source_bpm,
+	std::fprintf(stderr, "MAESTRO tempo diag\tid=%s\texpected=%.2f\tgot=%.2f\traw=%.2f\tconfidence=%.3f\timmediate_source=%.2f\timmediate_confidence=%.3f\textended_source=%.2f\textended_confidence=%.3f\tbackend_raw=%.2f\tbackend_confidence=%.3f\thigh_backend_raw=%.2f\thigh_backend_confidence=%.3f\tphase_raw=%.2f\tphase_confidence=%.3f\terror=%.2f\tstatus=%s\tcandidates=%s\n",
+		     recording.id.c_str(), expected, snapshot.estimated_bpm, snapshot.estimated_bpm, snapshot.bpm_confidence,
+		     snapshot.immediate_source_bpm, snapshot.immediate_source_bpm_confidence,
+		     snapshot.extended_source_bpm, snapshot.extended_source_bpm_confidence,
 		     snapshot.permissive_tracker_bpm, snapshot.permissive_tracker_confidence,
 		     snapshot.high_tempo_tracker_bpm, snapshot.high_tempo_tracker_confidence,
 		     snapshot.phase_estimated_bpm, snapshot.phase_bpm_confidence,
@@ -1446,8 +1481,26 @@ void add_keyboard_chord_precision_metrics(ChordPrecisionStats &stats, const mao:
 
 void print_maestro_attribute_header(std::ostream &out)
 {
-	out << "recording\tcenter_sample\texpected_midis\tdetected_keyboard_midis\texpected_pcs\tdetected_keyboard_pcs\tdetected_chord_pcs\tkeyboard_levels\tkeyboard_midi_levels\tkeyboard_chord_levels\tchord_debug\tmissing_pcs\textra_pcs\t"
+	out << "recording\tcenter_sample\texpected_midis\tdetected_keyboard_midis\texpected_pcs\tdetected_keyboard_pcs\tdetected_chord_pcs\tkeyboard_analysis_pcs\tkeyboard_levels\tkeyboard_midi_levels\tkeyboard_chord_levels\tkeyboard_raw_peak_count\tkeyboard_strict_tuned_count\tkeyboard_probe_levels\tkeyboard_detection_levels\tchord_debug\tmissing_pcs\textra_pcs\t"
 	       "expected_chords\tchord_hit\taudio_rms\taudio_peak\tglobal_chord\tkeyboard_chord\n";
+}
+
+std::string keyboard_debug_level_list(const std::array<float, 12> &levels)
+{
+	static constexpr const char *kNames[12] = {
+		"C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B",
+	};
+	std::string result;
+	for (int pitch_class = 0; pitch_class < 12; ++pitch_class) {
+		if (levels[pitch_class] <= 1.0e-6f)
+			continue;
+		if (!result.empty())
+			result += ',';
+		result += kNames[pitch_class];
+		result += ':';
+		result += std::to_string(levels[pitch_class]);
+	}
+	return result.empty() ? "--" : result;
 }
 
 void append_maestro_attribute_row(std::ostream &out, const Recording &recording,
@@ -1469,9 +1522,14 @@ void append_maestro_attribute_row(std::ostream &out, const Recording &recording,
 	    << grid_midi_list(snapshot.keyboard_notes) << '\t'
 	    << pitch_class_list(candidate.pitch_classes) << '\t' << pitch_class_list(keyboard) << '\t'
 	    << pitch_class_list(chord_keyboard) << '\t'
+	    << pitch_class_list(grid_pitch_classes(snapshot.keyboard_chord_analysis_notes)) << '\t'
 	    << grid_pitch_level_list(snapshot.keyboard_notes) << '\t'
 	    << grid_midi_level_list(snapshot.keyboard_notes) << '\t'
 	    << grid_pitch_level_list(snapshot.keyboard_chord_smoothed_notes) << '\t'
+	    << snapshot.keyboard_debug_raw_polyphonic_peak_count << '\t'
+	    << snapshot.keyboard_debug_strict_tuned_note_count << '\t'
+	    << keyboard_debug_level_list(snapshot.keyboard_debug_probe_levels) << '\t'
+	    << keyboard_debug_level_list(snapshot.keyboard_debug_detection_levels) << '\t'
 	    << snapshot.keyboard_chord_debug_reason << '\t'
 	    << pitch_class_difference_list(candidate.pitch_classes, keyboard) << '\t'
 	    << pitch_class_difference_list(keyboard, candidate.pitch_classes) << '\t'
@@ -1482,7 +1540,13 @@ void append_maestro_attribute_row(std::ostream &out, const Recording &recording,
 void print_chord_state_audit_header(std::ostream &out)
 {
 	out << "recording\tanchor_sample\tframe\tcenter_sample\texpected_chords\tkeyboard_chord"
-	       "\tkeyboard_chord_confidence\tkeyboard_chord_reason\tchord_hit\n";
+	       "\tkeyboard_chord_confidence\tkeyboard_raw_chord\tkeyboard_raw_confidence"
+	       "\tkeyboard_smoothed_chord\tkeyboard_smoothed_confidence"
+	       "\tkeyboard_chord_reason\tkeyboard_raw_chord_reason\tkeyboard_smoothed_chord_reason\tkeyboard_pcs"
+	       "\tkeyboard_analysis_pcs\tkeyboard_smoothed_pcs\tkeyboard_analysis_midis"
+	       "\tkeyboard_smoothed_midis\tkeyboard_levels"
+	       "\tkeyboard_smoothed_levels\tkeyboard_probe_levels\tkeyboard_detection_levels"
+	       "\tchord_hit\n";
 }
 
 bool keyboard_chord_hit(const mao::AnalysisSnapshot &snapshot, const CandidateWindow &candidate)
@@ -1531,10 +1595,27 @@ bool append_chord_state_audit_sequence(std::ostream &out, const Recording &recor
 		}
 		const mao::AnalysisSnapshot snapshot =
 			engine.analyze(buffer.data(), buffer.size(), settings, "MAESTRO piano", 0);
+		const std::array<bool, 12> keyboard_pcs = grid_pitch_classes(snapshot.keyboard_notes);
+		const std::array<bool, 12> keyboard_analysis_pcs =
+			grid_pitch_classes(snapshot.keyboard_chord_analysis_notes);
+		const std::array<bool, 12> keyboard_smoothed_pcs =
+			grid_pitch_classes(snapshot.keyboard_chord_smoothed_notes);
 		out << recording.id << '\t' << anchor.center_sample << '\t'
 		    << static_cast<int>(index) - kFramesBefore << '\t' << expected[index].center_sample << '\t'
 		    << join_labels(anchor.chord_labels) << '\t' << snapshot.keyboard_chord.label << '\t'
-		    << snapshot.keyboard_chord.confidence << '\t' << snapshot.keyboard_chord_debug_reason << '\t'
+		    << snapshot.keyboard_chord.confidence << '\t' << snapshot.keyboard_chord_raw_label << '\t'
+		    << snapshot.keyboard_chord_raw_confidence << '\t' << snapshot.keyboard_chord_smoothed_label << '\t'
+		    << snapshot.keyboard_chord_smoothed_confidence << '\t' << snapshot.keyboard_chord_debug_reason << '\t'
+		    << snapshot.keyboard_chord_raw_debug_reason << '\t'
+		    << snapshot.keyboard_chord_smoothed_debug_reason << '\t'
+		    << pitch_class_list(keyboard_pcs) << '\t' << pitch_class_list(keyboard_analysis_pcs) << '\t'
+		    << pitch_class_list(keyboard_smoothed_pcs) << '\t'
+		    << grid_midi_list(snapshot.keyboard_chord_analysis_notes) << '\t'
+		    << grid_midi_list(snapshot.keyboard_chord_smoothed_notes) << '\t'
+		    << grid_pitch_level_list(snapshot.keyboard_notes) << '\t'
+		    << grid_pitch_level_list(snapshot.keyboard_chord_smoothed_notes) << '\t'
+		    << keyboard_debug_level_list(snapshot.keyboard_debug_probe_levels) << '\t'
+		    << keyboard_debug_level_list(snapshot.keyboard_debug_detection_levels) << '\t'
 		    << (keyboard_chord_hit(snapshot, anchor) ? 1 : 0) << '\n';
 	}
 	return true;

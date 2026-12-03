@@ -13,7 +13,7 @@ SCRIPT = ROOT / "scripts" / "check_real_note_full_mix_shards.py"
 
 
 LOG_TEXT = """
-analyzer_real_note_samples full-mix: 572 checks passed (usable 10, bass 2/2, guitar 2/2, piano 2/2, vocals 2/2, other 2/2; any-row 10/10, expected-row 9/10, first-row 5/10, drum-active-windows 1/40, expected-row-by-family bass=2/2 guitar=2/2 piano=2/2 vocals=2/2 other=1/2, first-row-by-family bass=1/2 guitar=1/2 piano=1/2 vocals=1/2 other=1/2, drums kick=0 snare=1 hihat=0 crash=0 tom=0 ride=0 rim=0)
+analyzer_real_note_samples full-mix: 572 checks passed (usable 10, bass 2/2, guitar 2/2, piano 2/2, vocals 2/2, other 2/2; any-row 10/10, expected-row 9/10, first-row 5/10, stable-row 8/10, stable-visual-row 7/10, stable-ever-row 9/10, stable-visual-ever-row 8/10, drum-active-windows 1/40, expected-row-by-family bass=2/2 guitar=2/2 piano=2/2 vocals=2/2 other=1/2, first-row-by-family bass=1/2 guitar=1/2 piano=1/2 vocals=1/2 other=1/2, stable-row-by-family bass=2/2 guitar=2/2 piano=1/2 vocals=2/2 other=1/2, stable-visual-row-by-family bass=2/2 guitar=1/2 piano=1/2 vocals=2/2 other=1/2, stable-ever-row-by-family bass=2/2 guitar=2/2 piano=2/2 vocals=2/2 other=1/2, stable-visual-ever-row-by-family bass=2/2 guitar=2/2 piano=2/2 vocals=2/2 other=0/2, drums kick=0 snare=1 hihat=0 crash=0 tom=0 ride=0 rim=0)
 analyzer_real_note_samples full-mix row-confusion: bass[bass=1,guitar=1,piano=0,vocals=0,other=0,amb=0,none=0] guitar[bass=0,guitar=1,piano=1,vocals=0,other=0,amb=0,none=0] piano[bass=0,guitar=0,piano=1,vocals=1,other=0,amb=0,none=0] vocals[bass=0,guitar=0,piano=0,vocals=1,other=1,amb=0,none=0] other[bass=0,guitar=0,piano=0,vocals=0,other=1,amb=1,none=0]
 analyzer_real_note_samples full-mix visual-row-confusion: bass[bass=2,guitar=0,piano=0,vocals=0,other=0,amb=0,none=0] guitar[bass=0,guitar=1,piano=0,vocals=0,other=0,amb=1,none=0] piano[bass=0,guitar=1,piano=1,vocals=0,other=0,amb=0,none=0] vocals[bass=0,guitar=0,piano=0,vocals=1,other=0,amb=1,none=0] other[bass=0,guitar=0,piano=1,vocals=0,other=1,amb=0,none=0]
 analyzer_real_note_samples full-mix row-confusion-source-routes: bass/electronic->guitar=1 guitar/acoustic->piano=1 piano/electronic->vocals=1 vocals/acoustic->other=1 other/acoustic->amb=1
@@ -71,7 +71,9 @@ def main() -> int:
     require(
         completed.stdout,
         "check_real_note_full_mix_shards: ok (usable 10, any-row 10/10, "
-        "expected-row 9/10, first-row 5/10, visual-row 6/10, drum-active-windows 1/40)",
+        "expected-row 9/10, first-row 5/10, stable-row 8/10, "
+        "stable-visual-row 7/10, stable-ever-row 9/10, "
+        "stable-visual-ever-row 8/10, visual-row 6/10, drum-active-windows 1/40)",
     )
     require(
         completed.stdout,
@@ -80,6 +82,10 @@ def main() -> int:
     require(
         completed.stdout,
         "visual-row-by-family bass=2/2 guitar=1/2 piano=1/2 vocals=1/2 other=1/2",
+    )
+    require(
+        completed.stdout,
+        "stable-visual-row-by-family bass=2/2 guitar=1/2 piano=1/2 vocals=2/2 other=1/2",
     )
     require(completed.stdout, "bass[bass=1,guitar=1,piano=0,vocals=0,other=0,amb=0,none=0]")
     require(
@@ -170,6 +176,51 @@ def main() -> int:
     require(
         failed_family_visual.stderr,
         "expected full-mix other visual-row >= 100%, got 50% (1/2)",
+    )
+
+    stable_visual = run_checker(
+        "--other-min-expected-row-percent",
+        "50",
+        "--min-stable-visual-row-percent",
+        "70",
+        "--bass-min-stable-visual-row-percent",
+        "0",
+        "--guitar-min-stable-visual-row-percent",
+        "0",
+        "--piano-min-stable-visual-row-percent",
+        "0",
+        "--vocals-min-stable-visual-row-percent",
+        "100",
+        "--other-min-stable-visual-row-percent",
+        "0",
+    )
+    if stable_visual.returncode != 0:
+        raise AssertionError(stable_visual.stderr)
+
+    failed_stable_visual = run_checker(
+        "--other-min-expected-row-percent",
+        "50",
+        "--min-stable-visual-row-percent",
+        "80",
+    )
+    if failed_stable_visual.returncode == 0:
+        raise AssertionError("expected shard checker to fail the stable visual-row threshold")
+    require(
+        failed_stable_visual.stderr,
+        "expected full-mix stable-visual-row >= 80%, got 70% (7/10)",
+    )
+
+    failed_family_stable_visual = run_checker(
+        "--other-min-expected-row-percent",
+        "50",
+        "--other-min-stable-visual-row-percent",
+        "100",
+    )
+    if failed_family_stable_visual.returncode == 0:
+        raise AssertionError("expected shard checker to fail the other stable visual-row threshold")
+    require(
+        failed_family_stable_visual.stderr,
+        "expected full-mix other stable-visual-row >= 100%, got 50% (1/2)",
     )
 
     print("test_check_real_note_full_mix_shards: ok")

@@ -241,9 +241,265 @@ void check_misrouted_vocal_mirror_requires_classifier_evidence(Runner &runner)
 	candidate.vocal_score = kMisroutedVocalDisplayScoreFloor;
 	runner.expect(full_mix_supported_misrouted_vocal_display(candidate),
 		      "vocal mirror: expected classifier-backed misrouted pitch to remain available");
+	candidate.harmonic_product_score = 10.0f;
+	candidate.third_octave_ratio = 0.01f;
+	candidate.harmonic_ratios = {1.0f, 0.30f, 0.20f, 0.16f, 0.02f};
+	runner.expect(
+		full_mix_vocal_immediate_confirmation_candidate_supported(candidate, 60, 1.0f),
+		"vocal mirror: expected a strong non-Vocal candidate to qualify for immediate confirmation");
+	candidate.vocal_score = 0.0f;
+	candidate.spectral_level = 0.92f;
+	candidate.pitch_confidence = 0.89f;
+	candidate.periodicity = 0.78f;
+	candidate.harmonic_fit_error = 0.06f;
+	candidate.local_noise_level = 0.14f;
+	candidate.spectral_centroid = 0.22f;
+	candidate.spectral_slope = 0.18f;
+	candidate.harmonic_ratios = {1.0f, 0.18f, 0.08f, 0.06f, 0.04f};
+	runner.expect(
+		full_mix_raw_vocal_display_supported(candidate, 60, 1.0f),
+		"vocal mirror: expected the bounded harmonic-tail profile to qualify without Vocal score");
+	runner.expect(
+		full_mix_raw_vocal_immediate_confirmation_supported(candidate, 60, 1.0f),
+		"vocal mirror: expected the bounded harmonic-tail profile to qualify for immediate confirmation");
+	candidate.owner = InstrumentKind::Vocal;
+	runner.expect(
+		!full_mix_vocal_immediate_confirmation_candidate_supported(candidate, 60, 1.0f),
+		"vocal mirror: expected the immediate raw-candidate path to remain non-Vocal-only");
+	candidate.owner = InstrumentKind::Other;
 	candidate.vocal_rejected_for_polyphony = true;
 	runner.expect(!full_mix_supported_misrouted_vocal_display(candidate),
 		      "vocal mirror: expected polyphonic rejection to remain authoritative");
+}
+
+void check_soft_vocal_display_recovers_exact_midrange_pitch(Runner &runner)
+{
+	FullMixDebugCandidate candidate = {};
+	candidate.owner = InstrumentKind::Keyboard;
+	candidate.midi = 64;
+	candidate.spectral_level = 1.0f;
+	candidate.pitch_confidence = 0.92f;
+	candidate.periodicity = 0.75f;
+	candidate.harmonic_fit_error = 0.06f;
+	candidate.local_noise_level = 0.08f;
+	candidate.spectral_centroid = 0.10f;
+	runner.expect(full_mix_soft_vocal_display_fallback_supported(candidate),
+		      "vocal fallback: expected a strong exact midrange pitch to remain displayable");
+
+	candidate.midi = 56;
+	runner.expect(!full_mix_soft_vocal_display_fallback_supported(candidate),
+		      "vocal fallback: expected low clean keyboard pitch to stay out of the Vocal row");
+	candidate.midi = 64;
+	candidate.spectral_level = 0.60f;
+	runner.expect(!full_mix_soft_vocal_display_fallback_supported(candidate),
+		      "vocal fallback: expected a weak keyboard pitch to stay out");
+}
+
+void check_sustained_other_owned_vocal_display_recovery(Runner &runner)
+{
+	FullMixDebugCandidate candidate = {};
+	candidate.owner = InstrumentKind::Other;
+	candidate.midi = 60;
+	candidate.other_score = 0.79f;
+	candidate.spectral_level = 0.26f;
+	candidate.pitch_confidence = 0.16f;
+	candidate.periodicity = 0.64f;
+	candidate.harmonicity = 3.40f;
+	candidate.harmonic_fit_error = 0.78f;
+	candidate.spectral_centroid = 0.53f;
+	candidate.spectral_slope = 1.84f;
+	candidate.local_noise_level = 0.16f;
+	candidate.pitch_stability = 0.92f;
+	candidate.simultaneous_onset = 0.0f;
+	candidate.decay_rate = 0.0f;
+	candidate.harmonic_ratios[1] = 0.55f;
+	candidate.harmonic_ratios[2] = 2.24f;
+	candidate.harmonic_ratios[3] = 0.25f;
+	runner.expect(full_mix_other_owned_sustained_vocal_display_supported(candidate),
+		      "vocal mirror: expected sustained Other-owned voiced pitch recovery");
+	runner.expect(full_mix_supported_misrouted_vocal_display(candidate),
+		      "vocal mirror: expected sustained recovery to reach the display admission path");
+	FullMixOwnership ownership = {};
+	ownership.debug_candidate_count = 1;
+	ownership.debug_candidates[0] = candidate;
+	runner.expect(full_mix_vocal_display_profile_protected(ownership, candidate.midi),
+		      "vocal mirror: expected sustained recovery to retain full visual level");
+
+	candidate.pitch_stability = 0.40f;
+	runner.expect(!full_mix_other_owned_sustained_vocal_display_supported(candidate),
+		      "vocal mirror: expected unstable Other-owned pitch to stay out");
+	candidate.pitch_stability = 0.92f;
+	candidate.simultaneous_onset = 0.50f;
+	runner.expect(!full_mix_other_owned_sustained_vocal_display_supported(candidate),
+		      "vocal mirror: expected crowded onset to stay out");
+	candidate.simultaneous_onset = 0.0f;
+	candidate.keyboard_score = 0.50f;
+	runner.expect(!full_mix_other_owned_sustained_vocal_display_supported(candidate),
+		      "vocal mirror: expected a competing named-row owner to stay out");
+}
+
+void check_clean_instrumental_vocal_mirror_blocks_misclassified_owner(Runner &runner)
+{
+	FullMixDebugCandidate candidate = {};
+	candidate.owner = InstrumentKind::Vocal;
+	candidate.vocal_score = 0.05f;
+	candidate.spectral_centroid = 0.05f;
+	candidate.harmonic_ratios[2] = 0.03f;
+	candidate.harmonic_ratios[3] = 0.03f;
+	candidate.harmonic_ratios[4] = 0.03f;
+	runner.expect(full_mix_clean_instrumental_vocal_mirror_blocked(candidate),
+		      "vocal mirror: expected clean instrumental shape to be blocked regardless of owner");
+
+	candidate.vocal_score = 0.241f;
+	runner.expect(!full_mix_clean_instrumental_vocal_mirror_blocked(candidate),
+		      "vocal mirror: expected measured vocal evidence to remain available");
+
+	candidate.vocal_score = 0.05f;
+	candidate.spectral_centroid = 0.11f;
+	runner.expect(!full_mix_clean_instrumental_vocal_mirror_blocked(candidate),
+		      "vocal mirror: expected non-clean spectral shape to remain available");
+}
+
+void check_vocal_confirmation_suppresses_all_pending_candidates(Runner &runner)
+{
+	FullMixOwnership ownership = {};
+	ownership.vocal_candidates.push_back(NoteCandidate{60, 0.90f, 0.90f});
+	ownership.vocal_candidates.push_back(NoteCandidate{64, 0.45f, 0.45f});
+	int tracked_midi = -1;
+	int pending_midi = -1;
+	int pending_hits = 0;
+	int tracked_misses = 0;
+	float tracked_score = 0.0f;
+
+	stabilize_full_mix_vocal_ownership(ownership, tracked_midi, pending_midi, pending_hits,
+							tracked_misses, tracked_score);
+	runner.expect(ownership.vocal_candidates.empty(),
+			      "vocal confirmation: expected every unconfirmed candidate to leave the Vocal row");
+	runner.expect(ownership.ambiguous_candidates.size() == 2,
+			      "vocal confirmation: expected every pending candidate to be retained as ambiguous");
+	runner.expect(ownership.ambiguous[60 - kFirstMidi] && ownership.ambiguous[64 - kFirstMidi],
+			      "vocal confirmation: expected both pending pitches to remain available for arbitration");
+
+	ownership = {};
+	ownership.vocal_candidates.push_back(NoteCandidate{64, 0.95f, 0.95f});
+	ownership.vocal_candidates.push_back(NoteCandidate{60, 0.35f, 0.35f});
+	tracked_midi = 60;
+	pending_midi = -1;
+	pending_hits = 0;
+	tracked_misses = 0;
+	tracked_score = 0.50f;
+	stabilize_full_mix_vocal_ownership(ownership, tracked_midi, pending_midi, pending_hits,
+							tracked_misses, tracked_score);
+	runner.expect(candidate_list_has_midi(ownership.vocal_candidates, 60),
+			      "vocal confirmation: expected the already-tracked pitch to survive a new pending pitch");
+	runner.expect(!candidate_list_has_midi(ownership.vocal_candidates, 64),
+			      "vocal confirmation: expected the new pitch to wait for confirmation");
+
+	ownership = {};
+	ownership.vocal_candidates.push_back(NoteCandidate{65, 0.95f, 0.95f});
+	tracked_midi = 60;
+	pending_midi = 64;
+	pending_hits = 1;
+	tracked_misses = 2;
+	tracked_score = 0.50f;
+	stabilize_full_mix_vocal_ownership(ownership, tracked_midi, pending_midi, pending_hits,
+						 tracked_misses, tracked_score);
+	runner.expect(tracked_midi < 0,
+			      "vocal confirmation: expected an old pitch to expire after repeated replacements, tracked=" +
+					  std::to_string(tracked_midi) + " pending=" + std::to_string(pending_midi) +
+					  " hits=" + std::to_string(pending_hits) + " misses=" +
+					  std::to_string(tracked_misses));
+}
+
+void check_tracked_vocal_continuation(Runner &runner)
+{
+	FullMixOwnership ownership = {};
+	NoteCandidateList candidates;
+	std::array<float, kNoteProbeCount> note_powers = {};
+	set_probe_level(note_powers, 60, 0.55f);
+	retain_tracked_full_mix_vocal_candidate(candidates, ownership, note_powers, 60, 64, 1, 1,
+									0.80f, 0.10f);
+	runner.expect(candidate_list_has_midi(candidates, 60),
+			      "vocal continuation: expected the confirmed pitch to survive one replacement frame");
+	runner.expect(!candidate_list_has_midi(candidates, 64),
+			      "vocal continuation: expected the unconfirmed replacement to stay suppressed");
+
+	candidates = {};
+	note_powers.fill(0.0f);
+	set_probe_level(note_powers, 60, 0.08f);
+	set_probe_level(note_powers, 64, 0.55f);
+	retain_tracked_full_mix_vocal_candidate(candidates, ownership, note_powers, 60, -1, 0, 1,
+									0.80f, 0.0f);
+	runner.expect(candidate_list_has_midi(candidates, 60),
+				      "vocal continuation: expected a masked but present tracked pitch to survive");
+
+	candidates = {};
+	note_powers.fill(0.0f);
+	retain_tracked_full_mix_vocal_candidate(candidates, ownership, note_powers, 60, -1, 0, 2,
+									0.80f, 0.0f);
+	runner.expect(!candidate_list_has_midi(candidates, 60),
+				      "vocal continuation: expected silence to block stale pitch restoration");
+
+	candidates = {};
+	set_probe_level(note_powers, 60, 0.55f);
+	retain_tracked_full_mix_vocal_candidate(candidates, ownership, note_powers, 60, -1, 0, 4,
+									0.80f, 0.0f);
+	runner.expect(candidate_list_has_midi(candidates, 60),
+				      "vocal continuation: expected pitch support to survive the full display grace period");
+
+	candidates = {};
+	retain_tracked_full_mix_vocal_candidate(candidates, ownership, note_powers, 60, -1, 0, 5,
+									0.80f, 0.0f);
+	runner.expect(!candidate_list_has_midi(candidates, 60),
+				      "vocal continuation: expected stale pitch to expire after the display grace period");
+
+	candidates = {};
+	FullMixDebugCandidate debug = {};
+	debug.midi = 60;
+	ownership.debug_candidate_count = 1;
+	ownership.debug_candidates[0] = debug;
+	retain_tracked_full_mix_vocal_candidate(candidates, ownership, note_powers, 60, -1, 0, 1,
+									0.80f, 0.10f);
+	runner.expect(candidate_list_has_midi(candidates, 60),
+			      "vocal continuation: expected current debug evidence to preserve a tuned pitch");
+}
+
+void check_generic_vocal_display_confirmation(Runner &runner)
+{
+	FullMixOwnership ownership = {};
+	ownership.debug_candidate_count = 1;
+	ownership.debug_candidates[0].midi = 60;
+	NoteCandidateList candidates;
+	std::array<float, kNoteProbeCount> note_powers = {};
+	set_probe_level(note_powers, 60, 0.55f);
+	int tracked_midi = -1;
+	int pending_midi = -1;
+	int pending_hits = 0;
+	int tracked_misses = 0;
+	float tracked_score = 0.0f;
+
+	candidates.push_back(NoteCandidate{60, 0.80f, 0.44f});
+	stabilize_tracked_full_mix_vocal_display_candidates(candidates, ownership, note_powers,
+								 tracked_midi, pending_midi, pending_hits,
+								 tracked_misses, tracked_score, 0.10f);
+	runner.expect(tracked_midi < 0 && pending_midi == 60 && pending_hits == 1,
+			      "generic vocal display: expected first candidate to remain pending");
+
+	candidates = {};
+	candidates.push_back(NoteCandidate{60, 0.80f, 0.44f});
+	stabilize_tracked_full_mix_vocal_display_candidates(candidates, ownership, note_powers,
+								 tracked_midi, pending_midi, pending_hits,
+								 tracked_misses, tracked_score, 0.10f);
+	runner.expect(tracked_midi == 60,
+			      "generic vocal display: expected the same pitch to confirm after two frames");
+
+	candidates = {};
+	candidates.push_back(NoteCandidate{59, 1.00f, 0.44f});
+	stabilize_tracked_full_mix_vocal_display_candidates(candidates, ownership, note_powers,
+								 tracked_midi, pending_midi, pending_hits,
+								 tracked_misses, tracked_score, 0.10f);
+	runner.expect(candidate_list_has_midi(candidates, 60) && !candidate_list_has_midi(candidates, 59),
+			      "generic vocal display: expected one replacement frame to retain the tracked pitch");
 }
 
 void check_low_vocal_alias_requires_classifier_evidence(Runner &runner)
@@ -685,6 +941,40 @@ void check_other_owned_electric_bass_body_recovery(Runner &runner)
 			      clean_guitar_piano_confusion, 64, 0.05f, 0.006f, 0.002f, 0.002f),
 		      "clean guitar piano confusion: expected quiet piano body to retain piano eligibility");
 
+}
+
+void check_ambiguous_full_mix_display_fallback(Runner &runner)
+{
+	FullMixDebugCandidate candidate = {};
+	candidate.owner = InstrumentKind::Ambiguous;
+	candidate.ownership_confidence = 0.48f;
+	candidate.spectral_level = 0.72f;
+	candidate.pitch_confidence = 0.80f;
+	candidate.periodicity = 0.70f;
+	candidate.harmonic_fit_error = 0.12f;
+	candidate.local_noise_level = 0.08f;
+	candidate.keyboard_score = 0.82f;
+	candidate.guitar_score = 0.35f;
+	candidate.vocal_score = 0.10f;
+	candidate.other_score = 0.20f;
+	runner.expect(full_mix_ambiguous_display_fallback_supported(
+			candidate, FullMixDisplayRow::Keyboard),
+		      "ambiguous display fallback: expected a clear keyboard score leader to be recoverable");
+	runner.expect(!full_mix_ambiguous_display_fallback_supported(
+			candidate, FullMixDisplayRow::Guitar),
+		      "ambiguous display fallback: expected a non-winning row to stay suppressed");
+
+	candidate.guitar_score = 0.79f;
+	candidate.keyboard_score = 0.82f;
+	runner.expect(!full_mix_ambiguous_display_fallback_supported(
+			candidate, FullMixDisplayRow::Keyboard),
+		      "ambiguous display fallback: expected a near-tied score to stay ambiguous");
+
+	candidate.guitar_score = 0.20f;
+	candidate.local_noise_level = 0.46f;
+	runner.expect(!full_mix_ambiguous_display_fallback_supported(
+			candidate, FullMixDisplayRow::Keyboard),
+		      "ambiguous display fallback: expected a noisy pitch to stay suppressed");
 }
 
 void check_direct_full_mix_bass_survives_alias_cleanup(Runner &runner)
@@ -4316,6 +4606,15 @@ void check_other_owned_same_pitch_vocal_shadow_uses_measured_threshold(Runner &r
 	runner.expect(note_grid_midi_visual_level(vocal_grid, kShadowMidi) <= 0.0f,
 		      "same-pitch other vocal shadow: expected measured low-level vocal mirror to clear");
 
+	NoteGrid tracked_vocal_grid = {};
+	set_midi(tracked_vocal_grid, kShadowMidi, 0.20f);
+	InstrumentState tracked_vocal_state = {};
+	suppress_named_owned_same_pitch_vocal_shadows(
+		tracked_vocal_grid, tracked_vocal_state, other_grid, ownership,
+		InstrumentKind::Other, -1, kShadowMidi);
+	runner.expect(note_grid_midi_visual_level(tracked_vocal_grid, kShadowMidi) > 0.0f,
+		      "same-pitch other vocal shadow: expected tracked continuation to stay visible");
+
 	NoteGrid protected_vocal_grid = {};
 	set_midi(protected_vocal_grid, kProtectedMidi, 0.34f);
 	InstrumentState protected_vocal_state = {};
@@ -4587,6 +4886,16 @@ void check_measured_vocal_survives_bass_duplicate_cleanup(Runner &runner)
 		      "measured Vocal bass duplicate: expected direct D3 Vocal ownership to survive cleanup");
 	runner.expect(candidate_list_has_midi(ownership.vocal_candidates, kVocalMidi),
 		      "measured Vocal bass duplicate: expected direct D3 Vocal candidate to survive cleanup");
+
+	NoteGrid measured_bass_grid = {};
+	set_midi(measured_bass_grid, kVocalMidi, 1.0f);
+	NoteGrid measured_vocal_grid = {};
+	set_midi(measured_vocal_grid, kVocalMidi, 0.64f);
+	InstrumentState measured_bass_state = {};
+	suppress_vocal_owned_same_pitch_bass_shadows(measured_bass_grid, measured_bass_state,
+								measured_vocal_grid, ownership, -1);
+	runner.expect(note_grid_midi_visual_level(measured_bass_grid, kVocalMidi) <= 0.0f,
+			      "measured Vocal bass shadow: expected saturated spectral bass mirror to clear");
 
 	FullMixOwnership weak = ownership;
 	weak.debug_candidates[0].harmonic_ratios[4] = 0.001f;
@@ -5443,81 +5752,115 @@ void check_clean_organ_keyboard_alias_mirrors_supported_upper_note(Runner &runne
 		      "clean organ keyboard octave alias: expected measured clean-shape guard");
 }
 
-void check_low_electronic_bass_alias_promotes_fundamental_display(Runner &runner)
+void check_low_confidence_bass_octave_keyboard_alias_visual_cap(Runner &runner)
 {
-	static constexpr int kBassMidi = 28;
-	static constexpr int kAliasMidi = kBassMidi + 12;
-
-	FullMixOwnership ownership = {};
-	ownership.debug_candidate_count = 1;
-	FullMixDebugCandidate &debug = ownership.debug_candidates[0];
-	debug.midi = kAliasMidi;
-	debug.owner = InstrumentKind::Ambiguous;
-	debug.ownership_confidence = 0.0f;
-	debug.spectral_level = 0.68f;
-	debug.pitch_confidence = 0.58f;
-	debug.periodicity = 0.56f;
-	debug.harmonic_ratios[3] = 0.0005f;
-	debug.harmonic_ratios[4] = 0.018f;
-	ownership.global_note_levels[static_cast<std::size_t>(kBassMidi - kFirstMidi)] = 0.04f;
+	static constexpr int kBassMidi = 43;
+	static constexpr int kKeyboardMidi = kBassMidi - 12;
 
 	NoteGrid bass_grid = {};
-	write_note_grid_cell(bass_grid, NoteCandidate{kBassMidi, 0.04f}, 1.0f, 1.0f);
-	write_note_grid_cell(bass_grid, NoteCandidate{kAliasMidi, 0.54f}, 1.0f, 1.0f);
-	InstrumentState bass_state = {};
+	set_midi(bass_grid, kBassMidi, 0.80f);
 	NoteGrid keyboard_grid = {};
-	promote_low_electronic_bass_alias_display(bass_grid, bass_state, keyboard_grid, ownership, -1);
-	runner.expect(note_grid_midi_visual_level(bass_grid, kBassMidi) >= 0.90f,
-		      "low electronic bass alias display: expected E1 fundamental to be promoted");
-	const NoteCell primary =
-		note_grid_primary_cell_for_pitch_class(bass_grid, midi_pitch_class(kBassMidi));
-	runner.expect(primary.active && primary.midi == kBassMidi,
-		      "low electronic bass alias display: expected E1 to become primary");
-	runner.expect(note_grid_midi_visual_level(bass_grid, kAliasMidi) <= 0.0f,
-		      "low electronic bass alias display: expected octave alias to be hidden after promotion");
+	set_midi(keyboard_grid, kKeyboardMidi, 0.60f);
+	InstrumentState bass_state = {};
+	const float before = note_grid_midi_visual_level(bass_grid, kBassMidi);
+	suppress_low_confidence_bass_octave_keyboard_alias(
+		bass_grid, bass_state, keyboard_grid, kBassMidi, 0.35f);
+	const float after = note_grid_midi_visual_level(bass_grid, kBassMidi);
+	runner.expect(before >= 0.79f && after <= 0.47f,
+		      "low-confidence bass octave alias: expected visual level to be capped by lower keyboard note");
+	runner.expect(note_grid_midi_level(bass_grid, kBassMidi) >= 0.79f,
+		      "low-confidence bass octave alias: expected detection level to remain unchanged");
 
-	NoteGrid no_lower_grid = {};
-	set_midi(no_lower_grid, kAliasMidi, 0.54f);
-	FullMixOwnership no_lower = ownership;
-	no_lower.global_note_levels[static_cast<std::size_t>(kBassMidi - kFirstMidi)] = 0.0f;
-	InstrumentState no_lower_state = {};
-	promote_low_electronic_bass_alias_display(no_lower_grid, no_lower_state, keyboard_grid,
-						  no_lower, -1);
-	runner.expect(note_grid_midi_visual_level(no_lower_grid, kBassMidi) <= 0.0f,
-		      "low electronic bass alias display: expected alias without lower support to stay unchanged");
-
-	NoteGrid keyboard_supported_grid = {};
-	set_midi(keyboard_supported_grid, kBassMidi, 0.80f);
-	NoteGrid cross_row_grid = {};
-	set_midi(cross_row_grid, kAliasMidi, 0.54f);
-	FullMixOwnership cross_row_ownership = ownership;
-	cross_row_ownership.global_note_levels[static_cast<std::size_t>(kBassMidi - kFirstMidi)] = 0.0f;
-	InstrumentState cross_row_state = {};
-	promote_low_electronic_bass_alias_display(cross_row_grid, cross_row_state,
-						  keyboard_supported_grid, cross_row_ownership,
-						  -1);
-	runner.expect(note_grid_midi_visual_level(cross_row_grid, kBassMidi) >= 0.90f,
-		      "low electronic bass alias display: expected keyboard-supported lower bass to promote");
+	NoteGrid high_confidence_grid = {};
+	set_midi(high_confidence_grid, kBassMidi, 0.80f);
+	InstrumentState high_confidence_state = {};
+	suppress_low_confidence_bass_octave_keyboard_alias(
+		high_confidence_grid, high_confidence_state, keyboard_grid, kBassMidi, 0.50f);
+	runner.expect(note_grid_midi_visual_level(high_confidence_grid, kBassMidi) >= 0.79f,
+		      "low-confidence bass octave alias: expected confident bass to remain bright");
 
 	NoteGrid unsupported_grid = {};
-	write_note_grid_cell(unsupported_grid, NoteCandidate{kBassMidi, 0.04f}, 1.0f, 1.0f);
-	write_note_grid_cell(unsupported_grid, NoteCandidate{kAliasMidi, 0.54f}, 1.0f, 1.0f);
-	FullMixOwnership unsupported = ownership;
-	unsupported.debug_candidates[0].harmonic_ratios[3] = 0.010f;
+	set_midi(unsupported_grid, kBassMidi, 0.80f);
+	NoteGrid empty_keyboard_grid = {};
 	InstrumentState unsupported_state = {};
-	promote_low_electronic_bass_alias_display(unsupported_grid, unsupported_state, keyboard_grid,
-						  unsupported, -1);
-	runner.expect(note_grid_midi_visual_level(unsupported_grid, kBassMidi) < 0.90f,
-		      "low electronic bass alias display: expected non-matching evidence to stay unchanged");
+	suppress_low_confidence_bass_octave_keyboard_alias(
+		unsupported_grid, unsupported_state, empty_keyboard_grid, kBassMidi, 0.35f);
+	runner.expect(note_grid_midi_visual_level(unsupported_grid, kBassMidi) >= 0.79f,
+		      "low-confidence bass octave alias: expected unsupported alias to remain unchanged");
+}
 
-	NoteGrid weak_alias_grid = {};
-	write_note_grid_cell(weak_alias_grid, NoteCandidate{kBassMidi, 0.04f}, 1.0f, 1.0f);
-	write_note_grid_cell(weak_alias_grid, NoteCandidate{kAliasMidi, 0.40f}, 1.0f, 1.0f);
-	InstrumentState weak_alias_state = {};
-	promote_low_electronic_bass_alias_display(weak_alias_grid, weak_alias_state, keyboard_grid,
-						  ownership, -1);
-	runner.expect(note_grid_midi_visual_level(weak_alias_grid, kBassMidi) < 0.90f,
-		      "low electronic bass alias display: expected weak alias to stay hidden");
+void check_mixed_other_harmonic_stack_recovers_low_fundamental(Runner &runner)
+{
+	static constexpr int kFundamentalMidi = 36;
+	static constexpr int kFifthMidi = kFundamentalMidi + 19;
+	static constexpr int kUpperThirdMidi = kFundamentalMidi + 28;
+
+	NoteGrid other_grid = {};
+	set_midi(other_grid, kFifthMidi, 0.92f);
+	set_midi(other_grid, kUpperThirdMidi, 0.72f);
+	std::array<float, kNoteProbeCount> powers = {};
+	powers[static_cast<std::size_t>(kFundamentalMidi - kFirstMidi)] = 0.16f;
+	powers[static_cast<std::size_t>(kFifthMidi - kFirstMidi)] = 0.92f;
+	powers[static_cast<std::size_t>(kUpperThirdMidi - kFirstMidi)] = 0.72f;
+	InstrumentState state = {};
+	recover_mixed_other_harmonic_stack_fundamental(other_grid, state, powers);
+	runner.expect(note_grid_midi_visual_level(other_grid, kFundamentalMidi) >= 0.44f,
+		      "mixed other harmonic stack: expected low fundamental recovery");
+
+	NoteGrid saturated_grid = {};
+	const int fundamental_pitch_class = midi_pitch_class(kFundamentalMidi);
+	NoteCell &saturated_primary = saturated_grid.cells[fundamental_pitch_class];
+	saturated_primary.midi = kFundamentalMidi + 48;
+	saturated_primary.level = 1.0f;
+	saturated_primary.visual_level = 1.0f;
+	saturated_primary.active = true;
+	std::size_t saturated_row = 0;
+	for (auto &row : saturated_grid.rows) {
+		NoteCell &cell = row[fundamental_pitch_class];
+		cell.midi = kFundamentalMidi + 60 + static_cast<int>(saturated_row++) * 12;
+		cell.level = 0.80f;
+		cell.visual_level = 0.80f;
+		cell.active = true;
+	}
+	set_midi(saturated_grid, kFifthMidi, 0.92f);
+	set_midi(saturated_grid, kUpperThirdMidi, 0.72f);
+	InstrumentState saturated_state = {};
+	recover_mixed_other_harmonic_stack_fundamental(saturated_grid, saturated_state, powers);
+	runner.expect(note_grid_midi_visual_level(saturated_grid, kFundamentalMidi) >= 0.44f,
+		      "mixed other harmonic stack: expected low fundamental to replace a saturated octave column");
+
+	NoteGrid weak_grid = {};
+	set_midi(weak_grid, kFifthMidi, 0.92f);
+	std::array<float, kNoteProbeCount> weak_powers = {};
+	weak_powers[static_cast<std::size_t>(kFundamentalMidi - kFirstMidi)] = 0.16f;
+	weak_powers[static_cast<std::size_t>(kFifthMidi - kFirstMidi)] = 0.92f;
+	InstrumentState weak_state = {};
+	recover_mixed_other_harmonic_stack_fundamental(weak_grid, weak_state, weak_powers);
+	runner.expect(note_grid_midi_visual_level(weak_grid, kFundamentalMidi) <= 0.001f,
+		      "mixed other harmonic stack: expected one-partial profile to remain unpromoted");
+
+	NoteGrid bass_grid = {};
+	set_midi(bass_grid, kFundamentalMidi, 0.50f);
+	NoteGrid bass_anchored_grid = {};
+	set_midi(bass_anchored_grid, kFifthMidi, 0.92f);
+	set_midi(bass_anchored_grid, kUpperThirdMidi, 0.72f);
+	std::array<float, kNoteProbeCount> bass_anchored_powers = {};
+	bass_anchored_powers[static_cast<std::size_t>(kFifthMidi - kFirstMidi)] = 0.92f;
+	bass_anchored_powers[static_cast<std::size_t>(kUpperThirdMidi - kFirstMidi)] = 0.72f;
+	InstrumentState bass_anchored_state = {};
+	recover_mixed_other_harmonic_stack_fundamental(
+		bass_anchored_grid, bass_anchored_state, bass_anchored_powers, &bass_grid);
+	runner.expect(note_grid_midi_visual_level(bass_anchored_grid, kFundamentalMidi) >= 0.44f,
+		      "mixed other harmonic stack: expected bass-anchored recovery without low probe");
+
+	NoteGrid dim_grid = {};
+	set_midi(dim_grid, kFundamentalMidi, 0.22f);
+	set_midi(dim_grid, kFifthMidi, 0.92f);
+	set_midi(dim_grid, kUpperThirdMidi, 0.72f);
+	InstrumentState dim_state = {};
+	recover_mixed_other_harmonic_stack_fundamental(dim_grid, dim_state, powers);
+	runner.expect(note_grid_midi_visual_level(dim_grid, kFundamentalMidi) >= 0.44f,
+		      "mixed other harmonic stack: expected dim fundamental to be restored");
 }
 
 void check_ambiguous_electronic_keyboard_promotes_exact_lower_octave(Runner &runner)
@@ -5834,6 +6177,9 @@ void check_measured_low_keyboard_double_octave_alias_becomes_primary(Runner &run
 	debug.owner = InstrumentKind::Keyboard;
 	debug.ownership_confidence = 1.0f;
 	debug.keyboard_score = 1.0f;
+	// Keep this a shared-pitch recovery case, not the clean instrumental profile
+	// that is intentionally blocked from the Vocal display row.
+	debug.vocal_score = 0.20f;
 	debug.spectral_level = 1.0f;
 	debug.pitch_confidence = 0.76f;
 	debug.periodicity = 0.61f;
@@ -5919,6 +6265,94 @@ void check_lower_non_guitar_pitch_class_guitar_octave_shadow_uses_measured_level
 		protected_guitar_grid, guitar_state, protected_keyboard_grid, other_grid, ownership, -1);
 	runner.expect(note_grid_midi_visual_level(protected_guitar_grid, kGuitarAliasMidi) > 0.69f,
 		      "lower non-guitar guitar octave shadow: expected weak support to leave alias bright");
+}
+
+void check_final_low_bass_harmonic_alias_cap(Runner &runner)
+{
+	static constexpr int kBassMidi = 29;
+	static constexpr int kGuitarAliasMidi = kBassMidi + 12;
+	std::array<float, kNoteProbeCount> powers = {};
+	set_probe_level(powers, kBassMidi, 0.50f);
+	set_probe_level(powers, kGuitarAliasMidi, 0.80f);
+
+	NoteGrid grid = {};
+	set_midi(grid, kGuitarAliasMidi, 1.0f);
+	FullMixOwnership ownership = {};
+	cap_final_low_bass_harmonic_aliases(grid, ownership, powers, kBassMidi, 0.50f,
+						   InstrumentKind::Guitar);
+	runner.expect(note_grid_midi_level(grid, kGuitarAliasMidi) <= 0.41f,
+			      "final bass harmonic cap: expected weak guitar alias to be capped");
+
+	NoteGrid protected_grid = {};
+	set_midi(protected_grid, kGuitarAliasMidi, 1.0f);
+	ownership.debug_candidate_count = 1;
+	FullMixDebugCandidate &debug = ownership.debug_candidates[0];
+	debug.midi = kGuitarAliasMidi;
+	debug.owner = InstrumentKind::Guitar;
+	debug.ownership_confidence = 0.80f;
+	cap_final_low_bass_harmonic_aliases(protected_grid, ownership, powers, kBassMidi, 0.50f,
+						   InstrumentKind::Guitar);
+	runner.expect(note_grid_midi_level(protected_grid, kGuitarAliasMidi) > 0.99f,
+			      "final bass harmonic cap: expected confident guitar owner to remain bright");
+
+	NoteGrid weak_bass_grid = {};
+	set_midi(weak_bass_grid, kGuitarAliasMidi, 1.0f);
+	cap_final_low_bass_harmonic_aliases(weak_bass_grid, ownership, powers, kBassMidi, 0.29f,
+						   InstrumentKind::Guitar);
+	runner.expect(note_grid_midi_level(weak_bass_grid, kGuitarAliasMidi) > 0.99f,
+			      "final bass harmonic cap: expected weak bass confidence to leave alias bright");
+}
+
+void check_final_low_keyboard_display_recovery(Runner &runner)
+{
+	InstrumentState keyboard_state = {};
+	NoteGrid low_keyboard_grid = {};
+	NoteGrid low_keyboard_other_grid = {};
+	set_midi(low_keyboard_other_grid, 41, 0.90f); // F2 -> recover F1.
+	recover_final_low_keyboard_display_note(low_keyboard_grid, keyboard_state,
+										 low_keyboard_other_grid);
+	runner.expect(note_grid_midi_visual_level(low_keyboard_grid, 29) >= 0.38f,
+				      "low keyboard recovery: expected strong low Other octave to recover keyboard F1");
+
+	NoteGrid weak_keyboard_grid = {};
+	NoteGrid weak_keyboard_other_grid = {};
+	set_midi(weak_keyboard_other_grid, 41, 0.84f);
+	recover_final_low_keyboard_display_note(weak_keyboard_grid, keyboard_state,
+										 weak_keyboard_other_grid);
+	runner.expect(note_grid_midi_level(weak_keyboard_grid, 29) == 0.0f,
+				      "low keyboard recovery: expected sub-threshold Other octave to stay out");
+
+	NoteGrid shared_keyboard_grid = {};
+	NoteGrid shared_other_grid = {};
+	set_midi(shared_other_grid, 60, 0.95f); // C4, exact Other pitch.
+	recover_final_low_keyboard_display_note(shared_keyboard_grid, keyboard_state,
+										 shared_other_grid);
+	runner.expect(note_grid_midi_visual_level(shared_keyboard_grid, 60) >= 0.34f,
+				      "low keyboard recovery: expected strong exact Other pitch on keyboard row");
+
+	NoteGrid weak_shared_keyboard_grid = {};
+	NoteGrid weak_shared_other_grid = {};
+	set_midi(weak_shared_other_grid, 60, 0.87f);
+	recover_final_low_keyboard_display_note(weak_shared_keyboard_grid, keyboard_state,
+										 weak_shared_other_grid);
+	runner.expect(note_grid_midi_level(weak_shared_keyboard_grid, 60) == 0.0f,
+				      "low keyboard recovery: expected weak exact Other pitch to stay out");
+
+	NoteGrid low_bass_grid = {};
+	set_midi(low_bass_grid, 56, 1.00f); // G#3, low guitar/bass overlap.
+	NoteGrid low_bass_guitar_grid = {};
+	InstrumentState low_bass_guitar_state = {};
+	recover_final_low_guitar_display_note(low_bass_guitar_grid, low_bass_guitar_state,
+									 low_bass_grid, 0.60f);
+	runner.expect(note_grid_midi_visual_level(low_bass_guitar_grid, 56) >= 0.34f,
+				      "low guitar recovery: expected low-confidence bass pitch on guitar row");
+
+	NoteGrid confident_bass_guitar_grid = {};
+	recover_final_low_guitar_display_note(confident_bass_guitar_grid, low_bass_guitar_state,
+									 low_bass_grid, 0.70f);
+	runner.expect(note_grid_midi_level(confident_bass_guitar_grid, 56) == 0.0f,
+				      "low guitar recovery: expected confident bass pitch to stay bass-only");
+
 }
 
 FullMixDebugCandidate make_non_guitar_owned_guitar_alias_debug(int midi, InstrumentKind owner)
@@ -6098,24 +6532,79 @@ void check_display_ownership_scale_keeps_confirmed_mid_confidence_visible(Runner
 {
 	NoteCandidate weak = {};
 	weak.ownership_confidence = 0.20f;
+	weak.display_mirror = true;
 	runner.expect(note_candidate_display_ownership_scale(weak) == 1.0f,
 		      "display ownership scale: expected weak mirror scale to stay raw-level controlled");
 
 	NoteCandidate mid = {};
 	mid.ownership_confidence = 0.36f;
+	mid.display_mirror = true;
 	const float mid_scale = note_candidate_display_ownership_scale(mid);
 	runner.expect(mid_scale >= 0.25f && mid_scale < 0.37f,
 		      "display ownership scale: expected mid-confidence candidate to remain visibly lit");
 
 	NoteCandidate high = {};
 	high.ownership_confidence = 0.70f;
+	high.display_mirror = true;
 	runner.expect(std::fabs(note_candidate_display_ownership_scale(high) - 0.70f) < 0.001f,
 		      "display ownership scale: expected high-confidence candidate to use linear display scale");
 
 	NoteCandidate strong = {};
 	strong.ownership_confidence = 0.90f;
+	strong.display_mirror = true;
 	runner.expect(note_candidate_display_ownership_scale(strong) == 1.0f,
 		      "display ownership scale: expected strong ownership to render at full scale");
+
+	NoteCandidate direct = {};
+	direct.ownership_confidence = 0.36f;
+	runner.expect(std::fabs(note_candidate_display_ownership_scale(direct) - 0.36f) < 0.001f,
+		      "display ownership scale: expected direct row analytic level to retain confidence");
+	runner.expect(note_candidate_display_visual_scale(direct) == 1.0f,
+		      "display ownership scale: expected direct row visual candidate to stay full scale");
+}
+
+void check_direct_display_promotion_is_post_cleanup_only(Runner &runner)
+{
+	static constexpr int kMidi = 60;
+	NoteGrid grid = {};
+	NoteCandidate direct{kMidi, 1.0f, 0.36f, false};
+	write_note_grid_cell(grid, direct, 1.0f, 1.0f);
+	NoteCell &cell = grid.cells[midi_pitch_class(kMidi)];
+	cell.visual_level = 0.10f;
+	for (auto &row : grid.rows)
+		if (row[midi_pitch_class(kMidi)].active)
+			row[midi_pitch_class(kMidi)].visual_level = 0.10f;
+	NoteCandidateList candidates;
+	candidates.push_back(direct);
+	promote_direct_note_grid_visual_levels(grid, candidates);
+	runner.expect(std::fabs(cell.level - 1.0f) < 0.001f,
+		      "direct display promotion: expected analytic level to remain unchanged");
+	runner.expect(std::fabs(note_grid_midi_visual_level(grid, kMidi) - 1.0f) < 0.001f,
+		      "direct display promotion: expected direct row to recover renderer contrast");
+
+	NoteGrid moderate_grid = {};
+	NoteCell &moderate_cell = moderate_grid.cells[midi_pitch_class(kMidi)];
+	moderate_cell.active = true;
+	moderate_cell.midi = kMidi;
+	moderate_cell.level = 0.50f;
+	moderate_cell.visual_level = 0.10f;
+	promote_direct_note_grid_visual_levels(moderate_grid, candidates);
+	runner.expect(std::fabs(note_grid_midi_visual_level(moderate_grid, kMidi) - 0.80f) < 0.001f,
+		      "direct display promotion: expected bounded visual-only boost");
+
+	NoteGrid mirror_grid = {};
+	NoteCandidate mirror{kMidi, 1.0f, 0.36f, true};
+	write_note_grid_cell(mirror_grid, mirror, 1.0f, 1.0f);
+	NoteCell &mirror_cell = mirror_grid.cells[midi_pitch_class(kMidi)];
+	mirror_cell.visual_level = 0.10f;
+	for (auto &row : mirror_grid.rows)
+		if (row[midi_pitch_class(kMidi)].active)
+			row[midi_pitch_class(kMidi)].visual_level = 0.10f;
+	NoteCandidateList mirror_candidates;
+	mirror_candidates.push_back(mirror);
+	promote_direct_note_grid_visual_levels(mirror_grid, mirror_candidates);
+	runner.expect(std::fabs(note_grid_midi_visual_level(mirror_grid, kMidi) - 0.10f) < 0.001f,
+		      "direct display promotion: expected mirrored row attenuation to remain intact");
 }
 
 void check_stable_vocal_display_floor_keeps_score_and_confidence_in_sync(Runner &runner)
@@ -6151,7 +6640,7 @@ void check_low_confidence_mirror_cell_uses_visual_floor_without_changing_level(R
 	static constexpr int kMidi = 60;
 
 	NoteGrid grid = {};
-	write_note_grid_cell(grid, NoteCandidate{kMidi, 1.0f, 0.20f}, 1.0f, 1.0f);
+	write_note_grid_cell(grid, NoteCandidate{kMidi, 1.0f, 0.20f, true}, 1.0f, 1.0f);
 	const NoteCell primary = note_grid_primary_cell_for_pitch_class(grid, midi_pitch_class(kMidi));
 	runner.expect(std::fabs(primary.level - 0.20f) < 0.001f,
 		      "low confidence mirror visual floor: expected analytic level to stay ownership-scaled");
@@ -6159,7 +6648,7 @@ void check_low_confidence_mirror_cell_uses_visual_floor_without_changing_level(R
 		      "low confidence mirror visual floor: expected full-strength mirror to render at floor");
 
 	NoteGrid weak_score_grid = {};
-	write_note_grid_cell(weak_score_grid, NoteCandidate{kMidi, 0.50f, 0.20f}, 1.0f, 1.0f);
+	write_note_grid_cell(weak_score_grid, NoteCandidate{kMidi, 0.50f, 0.20f, true}, 1.0f, 1.0f);
 	const NoteCell weak_score_primary =
 		note_grid_primary_cell_for_pitch_class(weak_score_grid, midi_pitch_class(kMidi));
 	runner.expect(std::fabs(weak_score_primary.level - 0.10f) < 0.001f,
@@ -6174,6 +6663,7 @@ void check_note_smoothing_preserves_visual_floor_and_display_attenuation(Runner 
 
 	NoteGrid low_confidence_grid = {};
 	NoteCandidate low_confidence{kMidi, 1.0f, 0.20f};
+	low_confidence.display_mirror = true;
 	write_note_grid_cell(low_confidence_grid, low_confidence, 1.0f, 1.0f);
 	InstrumentState low_confidence_state = {};
 	std::array<NoteTrackingState, kNoteProbeCount> low_confidence_tracking = {};
@@ -6191,6 +6681,7 @@ void check_note_smoothing_preserves_visual_floor_and_display_attenuation(Runner 
 
 	NoteGrid mid_confidence_grid = {};
 	NoteCandidate mid_confidence{kMidi, 1.0f, 0.36f};
+	mid_confidence.display_mirror = true;
 	write_note_grid_cell(mid_confidence_grid, mid_confidence, 1.0f, 1.0f);
 	InstrumentState mid_confidence_state = {};
 	std::array<NoteTrackingState, kNoteProbeCount> mid_confidence_tracking = {};
@@ -6282,6 +6773,69 @@ void check_high_clean_acoustic_guitar_display_mirror_gets_bright_score_floor(Run
 		      "high clean acoustic guitar display mirror: expected noisy high candidate to stay suppressed");
 }
 
+void check_moderate_guitar_owner_display_survives_shadow_cleanup(Runner &runner)
+{
+    FullMixDebugCandidate debug = {};
+    debug.midi = 60;
+    debug.owner = InstrumentKind::Guitar;
+	debug.guitar_score = 0.45f;
+	debug.ownership_confidence = 0.50f;
+    runner.expect(confident_guitar_owner_display_supported(debug),
+        "moderate guitar owner display: expected direct owner to survive shadow cleanup");
+}
+
+void check_low_other_owned_guitar_mirror_survives_shadow_cleanup(Runner &runner)
+{
+    FullMixDebugCandidate debug = {};
+    debug.midi = 41;
+    debug.owner = InstrumentKind::Other;
+    debug.ownership_confidence = 0.839974f;
+    debug.guitar_score = 0.160026f;
+    debug.other_score = 0.839974f;
+    debug.spectral_level = 0.101042f;
+    debug.pitch_confidence = 0.0316281f;
+    debug.periodicity = 0.347008f;
+    debug.harmonic_fit_error = 2.50863f;
+    debug.spectral_centroid = 0.682449f;
+    debug.spectral_slope = 5.89448f;
+    debug.local_noise_level = 0.508604f;
+    debug.harmonic_ratios[0] = 1.0f;
+    debug.harmonic_ratios[1] = 0.589285f;
+    debug.harmonic_ratios[2] = 6.10083f;
+    debug.harmonic_ratios[3] = 1.27249f;
+    debug.harmonic_ratios[4] = 1.9947f;
+
+    runner.expect(low_other_owned_guitar_fundamental_mirror_supported(debug),
+        "low other-owned guitar mirror: expected the measured guitar profile to be supported");
+    runner.expect(guitar_octave_visual_shadow_protected(debug),
+        "low other-owned guitar mirror: expected shadow cleanup to preserve the supported mirror");
+
+    FullMixOwnership ownership = {};
+    ownership.debug_candidates[0] = debug;
+    ownership.debug_candidate_count = 1;
+    ownership.global_note_levels.fill(1.0f);
+    runner.expect(full_mix_display_mirror_supported(FullMixDisplayRow::Guitar, debug, ownership,
+                                                    debug.midi),
+        "low other-owned guitar mirror: expected the Guitar mirror predicate to accept the profile");
+    NoteCandidateList candidates;
+    add_full_mix_display_mirror(candidates, ownership, debug, FullMixDisplayRow::Guitar);
+    runner.expect(candidate_list_has_midi(candidates, debug.midi),
+        "low other-owned guitar mirror: expected the Guitar display candidate to be admitted");
+    const NoteCandidate *mirror = nullptr;
+    for (const NoteCandidate &candidate : candidates) {
+        if (candidate.midi == debug.midi) {
+            mirror = &candidate;
+            break;
+        }
+    }
+    runner.expect(mirror && mirror->score >= 0.85f,
+        "low other-owned guitar mirror: expected a visible display score");
+    runner.expect(mirror && mirror->ownership_confidence >= 0.70f,
+        "low other-owned guitar mirror: expected a stable display confidence");
+    runner.expect(full_mix_guitar_duplicate_supported(ownership, debug.midi),
+        "low other-owned guitar mirror: expected duplicate cleanup to preserve Guitar evidence");
+}
+
 void check_existing_upper_clean_guitar_visual_note_is_brightened(Runner &runner)
 {
 	static constexpr int kMidi = 86;
@@ -6366,6 +6920,41 @@ void check_mixed_source_plain_chord_fallback(Runner &runner)
 	runner.expect(std::strcmp(current.label, "C") == 0,
 		      "mixed source chord fallback: expected strong global major to remain");
 
+	current = make_chord(2, "Dpow", 1.0f);
+	ChordResult measured_diminished = make_chord(2, "Ddim", 0.658686f);
+	measured_diminished.tones[2] = measured_diminished.tones[5] = measured_diminished.tones[8] = true;
+	prefer_mixed_source_plain_chord(current, measured_diminished, {}, {});
+	runner.expect(std::strcmp(current.label, "Ddim") == 0,
+		      "mixed source chord fallback: supported same-root diminished source must replace global power");
+	current = make_chord(2, "Dpow", 1.0f);
+	ChordResult weak_source_dim = measured_diminished;
+	weak_source_dim.confidence = 0.50f;
+	prefer_mixed_source_plain_chord(current, weak_source_dim, {}, {});
+	runner.expect(std::strcmp(current.label, "Dpow") == 0,
+		      "mixed source chord fallback: weak diminished source must preserve power");
+	current = make_chord(0, "Cpow", 1.0f);
+	prefer_mixed_source_plain_chord(current, measured_diminished, {}, {});
+	runner.expect(std::strcmp(current.label, "Cpow") == 0,
+		      "mixed source chord fallback: different-root diminished source must preserve power");
+	current = make_chord(2, "D", 0.80f);
+	prefer_mixed_source_plain_chord(current, measured_diminished, {}, {});
+	runner.expect(std::strcmp(current.label, "D") == 0,
+		      "mixed source chord fallback: diminished source must preserve valid global major");
+
+	std::array<float, 12> diminished_evidence = {};
+	diminished_evidence[8] = 1.0f;
+	diminished_evidence[11] = 0.80f;
+	diminished_evidence[2] = 0.75f;
+	current = make_chord(8, "G#dim", 0.80f);
+	const ChordResult unsupported_minor = make_chord(8, "G#m", 0.90f);
+	prefer_mixed_source_plain_chord(current, unsupported_minor, {}, {}, &diminished_evidence);
+	runner.expect(std::strcmp(current.label, "G#dim") == 0,
+		      "mixed source chord fallback: complete diminished evidence must reject unsupported minor fifth");
+	diminished_evidence[3] = 0.80f;
+	prefer_mixed_source_plain_chord(current, unsupported_minor, {}, {}, &diminished_evidence);
+	runner.expect(std::strcmp(current.label, "G#m") == 0,
+		      "mixed source chord fallback: supported natural fifth still permits source minor");
+
 	current = make_chord(0, "Cpow", 0.80f);
 	const ChordResult stronger_minor = make_chord(6, "F#m", 0.90f);
 	prefer_mixed_source_plain_chord(current, {}, {}, stronger_minor);
@@ -6416,6 +7005,64 @@ void check_existing_ambiguous_upper_guitar_visual_note_is_brightened(Runner &run
 	boost_existing_upper_clean_guitar_visual_notes(noisy_guitar_grid, keyboard_grid, noisy_ownership);
 	runner.expect(note_grid_midi_visual_level(noisy_guitar_grid, kMidi) < 0.37f,
 		      "existing ambiguous upper guitar visual: expected noisy G5 to stay dim");
+}
+
+void check_verified_ambiguous_upper_guitar_mirror_keeps_contrast(Runner &runner)
+{
+	static constexpr int kMidi = 79;
+
+	FullMixOwnership ownership = {};
+	ownership.debug_candidate_count = 1;
+	FullMixDebugCandidate &debug = ownership.debug_candidates[0];
+	debug.midi = kMidi;
+	debug.owner = InstrumentKind::Ambiguous;
+	debug.spectral_level = 0.95f;
+	debug.pitch_confidence = 0.95f;
+	debug.periodicity = 0.76f;
+	debug.harmonic_fit_error = 0.05f;
+	debug.local_noise_level = 0.04f;
+	debug.vocal_score = 0.08f;
+	debug.third_octave_ratio = 0.02f;
+
+	NoteCandidateList candidates;
+	candidates.push_back(NoteCandidate{kMidi, 1.0f, 0.20f, true});
+	attenuate_ambiguous_high_register_guitar_display_candidates(candidates, ownership);
+	runner.expect(candidates[0].display_mirror,
+		      "verified ambiguous guitar mirror: expected analytic mirror provenance to remain set");
+	runner.expect(candidates[0].ownership_confidence >= 0.88f,
+		      "verified ambiguous guitar mirror: expected strong pitch to keep bright display confidence");
+	runner.expect(note_candidate_display_visual_scale(candidates[0]) == 1.0f,
+		      "verified ambiguous guitar mirror: expected full visual scale for strong pitch evidence");
+
+	debug.pitch_confidence = 0.70f;
+	NoteCandidateList weak_candidates;
+	weak_candidates.push_back(NoteCandidate{kMidi, 1.0f, 0.20f, true});
+	attenuate_ambiguous_high_register_guitar_display_candidates(weak_candidates, ownership);
+	runner.expect(weak_candidates[0].ownership_confidence <= 0.40f,
+		      "verified ambiguous guitar mirror: expected weak pitch to remain attenuated");
+}
+
+void check_ambiguous_upper_guitar_visual_cap_preserves_verified_pitch(Runner &runner)
+{
+	FullMixDebugCandidate debug = {};
+	debug.midi = 79;
+	debug.owner = InstrumentKind::Ambiguous;
+	debug.ownership_confidence = 0.60f;
+	debug.guitar_score = 0.40f;
+	debug.vocal_score = 0.40f;
+	debug.spectral_level = 0.95f;
+	debug.pitch_confidence = 0.95f;
+	debug.periodicity = 0.76f;
+	debug.harmonic_fit_error = 0.05f;
+	debug.local_noise_level = 0.04f;
+	debug.third_octave_ratio = 0.02f;
+
+	runner.expect(!ambiguous_high_register_guitar_visual_cap_required(debug),
+		      "ambiguous upper guitar visual cap: expected verified pitch to stay bright");
+
+	debug.local_noise_level = 0.20f;
+	runner.expect(ambiguous_high_register_guitar_visual_cap_required(debug),
+		      "ambiguous upper guitar visual cap: expected noisy pitch to stay capped");
 }
 
 void check_existing_reed_brass_other_visual_note_is_brightened(Runner &runner)
@@ -6756,6 +7403,38 @@ void check_measured_missing_low_sax_fundamental_is_promoted(Runner &runner)
 		      "missing low sax fundamental: expected unsupported profile to keep overtone");
 }
 
+void check_isolated_vocal_lower_harmonic_fundamental(Runner &runner)
+{
+	static constexpr int kExpectedMidi = 55;
+	static constexpr int kUpperHarmonicMidi = 74;
+	std::array<float, kNoteProbeCount> powers = {};
+	set_probe_level(powers, kExpectedMidi, 0.42f);
+	set_probe_level(powers, kUpperHarmonicMidi, 1.00f);
+	std::array<bool, kNoteProbeCount> tuning_matches = {};
+	tuning_matches[static_cast<std::size_t>(kExpectedMidi - kFirstMidi)] = true;
+	float selected_level = 0.0f;
+	const int recovered = select_isolated_vocal_lower_harmonic_fundamental(
+		powers, tuning_matches, kUpperHarmonicMidi, kVocalMinMidi, kVocalMaxMidi,
+		&selected_level);
+	runner.expect(recovered == kExpectedMidi,
+		      "isolated vocal harmonic recovery: expected G3 below D5 to be selected");
+	runner.expect(std::fabs(selected_level - 0.42f) < 0.001f,
+		      "isolated vocal harmonic recovery: expected raw fundamental level to be retained");
+
+	tuning_matches[static_cast<std::size_t>(kExpectedMidi - kFirstMidi)] = false;
+	runner.expect(select_isolated_vocal_lower_harmonic_fundamental(
+			powers, tuning_matches, kUpperHarmonicMidi, kVocalMinMidi, kVocalMaxMidi,
+			nullptr) < 0,
+		      "isolated vocal harmonic recovery: expected untuned lower candidate to stay rejected");
+
+	tuning_matches[static_cast<std::size_t>(kExpectedMidi - kFirstMidi)] = true;
+	set_probe_level(powers, kExpectedMidi, 0.005f);
+	runner.expect(select_isolated_vocal_lower_harmonic_fundamental(
+			powers, tuning_matches, kUpperHarmonicMidi, kVocalMinMidi, kVocalMaxMidi,
+			nullptr) < 0,
+		      "isolated vocal harmonic recovery: expected noise-level lower candidate to stay rejected");
+}
+
 void check_harmonic_product_subharmonic_evidence(Runner &runner)
 {
 	static constexpr int kFundamentalMidi = 48;
@@ -6932,6 +7611,93 @@ void check_probe_supported_guitar_rootless_minor_sixth_alias(Runner &runner)
 			      root_present.label + "`");
 }
 
+void check_note_tracking_temporal_stability(Runner &runner)
+{
+	constexpr int kMidi = 60;
+	constexpr int kReplacementMidi = 62;
+	InstrumentState state = {};
+	NoteGrid grid = {};
+	std::array<NoteTrackingState, kNoteProbeCount> tracking = {};
+	std::array<bool, kNoteProbeCount> tuning_filter;
+	tuning_filter.fill(true);
+
+	auto process = [&](int midi, const std::array<bool, kNoteProbeCount> *filter = nullptr) {
+		grid = {};
+		if (midi >= 0)
+			write_note_grid_cell(grid, NoteCandidate{midi, 1.0f}, 1.0f, 1.0f);
+		smooth_note_grid_envelope(grid, state, tracking, -1, 0.05f, 1, filter,
+					 2, 2.0f, 0.65f, kNoteEnvelopeVisibleFloor);
+	};
+	auto visible = [&](int midi) { return note_grid_midi_level(grid, midi) > 0.0f; };
+
+	process(kMidi);
+	runner.expect(!visible(kMidi),
+		      "note tracking attack: rejected a one-frame note");
+
+	InstrumentState interrupted_state = {};
+	NoteGrid interrupted_grid = {};
+	std::array<NoteTrackingState, kNoteProbeCount> interrupted_tracking = {};
+	auto process_interrupted = [&](int midi) {
+		interrupted_grid = {};
+		if (midi >= 0)
+			write_note_grid_cell(interrupted_grid, NoteCandidate{midi, 1.0f}, 1.0f, 1.0f);
+		smooth_note_grid_envelope(interrupted_grid, interrupted_state, interrupted_tracking, -1,
+					  0.05f, 1, nullptr, 2, 2.0f, 0.65f, kNoteEnvelopeVisibleFloor);
+	};
+	process_interrupted(kMidi);
+	process_interrupted(-1);
+	process_interrupted(kMidi);
+	runner.expect(note_grid_midi_level(interrupted_grid, kMidi) == 0.0f,
+		      "note tracking attack: did not carry confirmation across a missed frame");
+	process_interrupted(kMidi);
+	runner.expect(note_grid_midi_level(interrupted_grid, kMidi) > 0.0f,
+		      "note tracking attack: confirmed the note after two new consecutive frames");
+
+	process(kMidi);
+	runner.expect(visible(kMidi),
+		      "note tracking attack: confirmed a two-frame note");
+
+	process(-1);
+	runner.expect(visible(kMidi),
+		      "note tracking release: held through the first missed frame");
+	process(-1);
+	runner.expect(visible(kMidi) &&
+			      tracking[static_cast<std::size_t>(kMidi - kFirstMidi)].consecutive_misses >= 2,
+		      "note tracking release: held through the second missed frame");
+
+	tuning_filter[static_cast<std::size_t>(kMidi - kFirstMidi)] = false;
+	process(kMidi, &tuning_filter);
+	runner.expect(visible(kMidi),
+		      "note tracking tuning hysteresis: retained an active note through one failed gate");
+
+	for (int frame = 0; frame < 12; ++frame) {
+			process(-1);
+			runner.expect(visible(kMidi),
+			      "note tracking release: did not clear before the configured release period");
+		}
+	process(-1);
+	runner.expect(!visible(kMidi),
+		      "note tracking release: cleared after the configured release period");
+
+	InstrumentState replacement_state = {};
+	NoteGrid replacement_grid = {};
+	std::array<NoteTrackingState, kNoteProbeCount> replacement_tracking = {};
+	auto process_replacement = [&](int midi) {
+		replacement_grid = {};
+		write_note_grid_cell(replacement_grid, NoteCandidate{midi, 1.0f}, 1.0f, 1.0f);
+		smooth_note_grid_envelope(replacement_grid, replacement_state, replacement_tracking, -1,
+					  0.05f, 1, nullptr, 2, 2.0f, 0.65f, kNoteEnvelopeVisibleFloor);
+	};
+	process_replacement(kMidi);
+	process_replacement(kMidi);
+	process_replacement(kReplacementMidi);
+	runner.expect(note_grid_midi_level(replacement_grid, kMidi) > 0.0f,
+		      "note tracking replacement: retained the confirmed note during a one-frame candidate");
+	process_replacement(kReplacementMidi);
+	runner.expect(note_grid_midi_level(replacement_grid, kReplacementMidi) > 0.0f,
+		      "note tracking replacement: exposed a consistently detected replacement note");
+}
+
 void check_chord_tracking_preserves_equivalent_alias_order(Runner &runner)
 {
 	InstrumentState state = {};
@@ -6986,7 +7752,15 @@ void check_chord_tracking_holds_partial_frames_and_clears_silence(Runner &runner
 
 	stabilize_chord(state, tracking, missing, missing, true, 0.05f);
 	runner.expect(std::strcmp(state.label, "C") == 0,
-		      std::string("chord tracking hold: expected C through one missing frame, got `") + state.label + "`");
+			      std::string("chord tracking hold: expected C through one missing frame, got `") + state.label + "`");
+
+	for (int frame = 0; frame < 8; ++frame) {
+		// The raw frame is incomplete, but the smoothed grid still carries the
+		// held chord while audio remains present.
+		stabilize_chord(state, tracking, missing, c, true, 0.05f);
+		runner.expect(std::strcmp(state.label, "C") == 0,
+			      "chord tracking smoothed hold: expected C through incomplete raw frame");
+	}
 
 	stabilize_chord(state, tracking, g, g, true, 0.05f);
 	runner.expect(std::strcmp(state.label, "C") == 0,
@@ -6999,6 +7773,663 @@ void check_chord_tracking_holds_partial_frames_and_clears_silence(Runner &runner
 		stabilize_chord(state, tracking, missing, missing, true, 0.05f);
 	runner.expect(state.label[0] == '-' || state.label[0] == '\0',
 		      std::string("chord tracking silence: expected cleared G after hold, got `") + state.label + "`");
+}
+
+void check_chord_tracking_replaces_same_root_quality(Runner &runner)
+{
+	InstrumentState state = {};
+	ChordTrackingState tracking = {};
+	const ChordResult sus4 = make_stable_chord("G7sus4", 7);
+	const ChordResult dominant = make_stable_chord("G7", 7);
+
+	stabilize_chord(state, tracking, sus4, sus4, true, 0.05f);
+	stabilize_chord(state, tracking, sus4, sus4, true, 0.05f);
+	runner.expect(std::strcmp(state.label, "G7sus4") == 0,
+		      std::string("chord tracking quality: expected initial G7sus4, got `") + state.label + "`");
+
+	stabilize_chord(state, tracking, dominant, dominant, true, 0.05f);
+	runner.expect(std::strcmp(state.label, "G7sus4") == 0,
+		      std::string("chord tracking quality: expected pending G7 to retain G7sus4, got `") +
+			      state.label + "`");
+	stabilize_chord(state, tracking, dominant, dominant, true, 0.05f);
+	runner.expect(std::strcmp(state.label, "G7") == 0,
+		      std::string("chord tracking quality: expected confirmed G7, got `") + state.label + "`");
+}
+
+void check_chord_tracking_switches_on_strong_raw_change(Runner &runner)
+{
+	InstrumentState state = {};
+	ChordTrackingState tracking = {};
+	const ChordResult c = make_stable_chord("C", 0);
+	const ChordResult g = make_stable_chord("G", 7);
+	ChordResult strong_raw_g = g;
+	strong_raw_g.confidence = 0.80f;
+	ChordResult lingering_smoothed_c = c;
+	lingering_smoothed_c.confidence = 1.0f;
+
+	stabilize_chord(state, tracking, c, c, true, 0.05f);
+	stabilize_chord(state, tracking, c, c, true, 0.05f);
+	runner.expect(std::strcmp(state.label, "C") == 0,
+		      std::string("chord tracking raw transition: expected initial C, got `") + state.label + "`");
+
+	stabilize_chord(state, tracking, strong_raw_g, lingering_smoothed_c, true, 0.05f);
+	runner.expect(std::strcmp(state.label, "C") == 0,
+		      std::string("chord tracking raw transition: expected pending G to retain C, got `") +
+			      state.label + "`");
+	stabilize_chord(state, tracking, strong_raw_g, lingering_smoothed_c, true, 0.05f);
+	runner.expect(std::strcmp(state.label, "G") == 0,
+		      std::string("chord tracking raw transition: expected confirmed G, got `") + state.label + "`");
+}
+
+void check_global_chord_tracking_honors_selected_raw_change(Runner &runner)
+{
+	InstrumentState state = {};
+	ChordTrackingState tracking = {};
+	ChordResult c = make_stable_chord("C", 0);
+	c.confidence = 0.99f;
+	ChordResult strong_g = make_stable_chord("G", 7);
+	strong_g.confidence = 0.99f;
+	strong_g.margin = 0.30f;
+	auto process = [&](const ChordResult &raw, const ChordResult &smoothed) {
+		std::array<float, 12> chroma = {};
+		if (raw.root == 7) chroma[7] = chroma[11] = chroma[2] = 1.0f;
+		else chroma[0] = chroma[4] = chroma[7] = 1.0f;
+		stabilize_chord(state, tracking, raw, smoothed, true, 0.05f,
+			true, true, true, true, false, false, &chroma);
+	};
+	process(c, c);
+	process(c, c);
+	process(strong_g, c);
+	runner.expect(std::strcmp(state.label, "C") == 0,
+		"global chord raw change: a single transient must retain C");
+	process(c, c);
+	runner.expect(tracking.pending_frames == 0,
+		"global chord raw change: returning to C must cancel the transient");
+	for (int frame = 0; frame < kChordSwitchConfirmFrames; ++frame) process(strong_g, c);
+	runner.expect(std::strcmp(state.label, "G") == 0,
+		"global chord raw change: confirmed selected G must replace lingering smoothed C");
+	for (int control = 0; control < 2; ++control) {
+		state = {};
+		tracking = {};
+		process(c, c);
+		process(c, c);
+		ChordResult weak_change = strong_g;
+		if (control == 0) weak_change.uncertain = true;
+		else weak_change.margin = kChordCandidateMarginFloor * 0.5f;
+		for (int frame = 0; frame < 4; ++frame) process(weak_change, c);
+		runner.expect(std::strcmp(state.label, "C") == 0,
+			"global chord raw change: uncertain or low-margin evidence must retain smoothed C");
+	}
+	std::array<float, 12> overlapping = {};
+	overlapping[0] = overlapping[4] = overlapping[7] = overlapping[11] = overlapping[2] = 1.0f;
+	runner.expect(!current_chroma_confirms_plain_triad_change(&overlapping, "C", strong_g),
+		"global chord raw change: overlapping supported C and G must not displace the held chord");
+	overlapping[0] = overlapping[4] = 0.0f;
+	overlapping[11] = 0.20f;
+	runner.expect(!current_chroma_confirms_plain_triad_change(&overlapping, "C", strong_g),
+		"global chord raw change: an incomplete new triad must retain smoothing");
+	std::array<float, 12> resolved = {};
+	resolved[7] = resolved[11] = resolved[2] = 1.0f;
+	runner.expect(current_chroma_confirms_plain_triad_change(&resolved, "Csus2=Gsus4", strong_g),
+		"global chord raw change: equivalent suspended aliases must release when their missing tone resolves");
+	resolved[0] = 1.0f;
+	runner.expect(!current_chroma_confirms_plain_triad_change(&resolved, "Csus2=Gsus4", strong_g),
+		"global chord raw change: a supported suspension must retain smoothing");
+	resolved[0] = 0.0f;
+	runner.expect(!current_chroma_confirms_plain_triad_change(&resolved, "Csus2=G", strong_g),
+		"global chord raw change: aliases with different tone sets must not be treated as one suspension");
+}
+
+void check_chord_candidate_prefers_unambiguous_raw_common_chord(Runner &runner)
+{
+	ChordResult raw = make_stable_chord("G9", 7);
+	raw.confidence = 0.58f;
+	raw.margin = 0.08f;
+	ChordResult smoothed = make_stable_chord("Dm6=Bm7b5", 2);
+	smoothed.confidence = 0.92f;
+	smoothed.margin = 0.01f;
+
+	const ChordResult selected = choose_chord_candidate(raw, smoothed);
+	runner.expect(std::strcmp(selected.label, "G9") == 0,
+			      std::string("raw common chord chooser: expected G9 over ambiguous smoothed alias, got `") +
+				      selected.label + "`");
+}
+
+void check_chord_suspension_requires_missing_third(Runner &runner)
+{
+	std::array<float, 12> dominant_with_suspension_spill = {};
+	dominant_with_suspension_spill[7] = 0.82f; // G root
+	dominant_with_suspension_spill[11] = 0.70f; // B major third
+	dominant_with_suspension_spill[2] = 0.65f; // D fifth
+	dominant_with_suspension_spill[5] = 0.76f; // F seventh
+	dominant_with_suspension_spill[0] = 0.72f; // C suspension-like spill
+	const ChordResult dominant = detect_chord(dominant_with_suspension_spill);
+	runner.expect(std::strcmp(dominant.label, "G7") == 0,
+		      std::string("suspension disambiguation: expected G7 when its third is strong, got `") +
+			      dominant.label + "`");
+
+	std::array<float, 12> real_suspension = {};
+	real_suspension[7] = 0.82f; // G root
+	real_suspension[11] = 0.24f; // weak B residue
+	real_suspension[2] = 0.65f; // D fifth
+	real_suspension[5] = 0.76f; // F seventh
+	real_suspension[0] = 0.72f; // C suspended fourth
+	const ChordResult suspension = detect_chord(real_suspension);
+	runner.expect(std::strcmp(suspension.label, "G7sus4") == 0,
+			      std::string("suspension disambiguation: expected real G7sus4 to remain suspended, got `") +
+			      suspension.label + "`");
+}
+
+void check_chord_recovery_accepts_weak_keyboard_root(Runner &runner)
+{
+	std::array<float, 12> weak_root_major = {};
+	weak_root_major[0] = 0.14f;
+	weak_root_major[4] = 0.86f;
+	weak_root_major[7] = 0.78f;
+	const ChordResult recovered = detect_chord(weak_root_major, -1, true, true, false, true);
+	runner.expect(std::strcmp(recovered.label, "C") == 0,
+			  std::string("weak keyboard root recovery: expected C, got `") + recovered.label + "`");
+
+	const ChordResult strict = detect_chord(weak_root_major, -1, true, true, false, false);
+	runner.expect(std::strcmp(strict.label, "C") != 0,
+			  "weak keyboard root recovery: strict path must not accept the weak root");
+
+	std::array<float, 12> weak_root_dyad = {};
+	weak_root_dyad[0] = 0.14f;
+	weak_root_dyad[7] = 0.82f;
+	const ChordResult dyad = detect_chord(weak_root_dyad, -1, true, true, false, true);
+	runner.expect(std::strcmp(dyad.label, "C") != 0,
+			  "weak keyboard root recovery: two tones must not become a major chord");
+}
+
+void check_keyboard_minor_quality_survives_major_seventh_residue(Runner &runner)
+{
+	NoteGrid grid = {};
+	auto add_note = [&](int midi, float level) {
+		write_note_grid_cell(grid, NoteCandidate{midi, level, 1.0f, true}, level, level);
+	};
+	add_note(62, 0.82f);  // D root
+	add_note(65, 0.322f); // F minor third
+	add_note(69, 0.923f); // A fifth
+	add_note(61, 0.404f); // C# residue
+	add_note(68, 0.910f); // unrelated resonance
+	char reason[128] = {};
+	const ChordResult chord =
+		detect_keyboard_chord_from_grid(grid, true, 2, reason, sizeof(reason), 0.12f, true);
+	runner.expect(std::strcmp(chord.label, "Dm") == 0,
+			  std::string("keyboard minor residue: expected Dm over DmMaj7/power fallback, got `") +
+				  chord.label + "` reason `" + reason + "`");
+}
+
+void check_keyboard_strong_minor_major_seventh_is_preserved(Runner &runner)
+{
+	NoteGrid grid = {};
+	auto add_note = [&](int midi, float level) {
+		write_note_grid_cell(grid, NoteCandidate{midi, level, 1.0f, true}, level, level);
+	};
+	add_note(62, 0.90f);  // D root
+	add_note(65, 0.80f);  // F minor third
+	add_note(69, 0.85f);  // A fifth
+	add_note(73, 0.78f);  // C# major seventh
+	char reason[128] = {};
+	const ChordResult chord =
+		detect_keyboard_chord_from_grid(grid, true, 2, reason, sizeof(reason), 0.12f, true);
+	runner.expect(std::strstr(chord.label, "DmMaj7") != nullptr,
+			  std::string("keyboard minor major seventh: expected strong DmMaj7, got `") +
+				  chord.label + "` reason `" + reason + "`");
+}
+
+void check_initial_chord_confirmation_preserves_minor_third_evidence(Runner &runner)
+{
+	auto sequence = [&](const char *second_quality, int frames = 4, bool weak_second = false) {
+		InstrumentState state = {};
+		ChordTrackingState tracking = {};
+		for (int frame = 0; frame < frames; ++frame) {
+			const bool alternate = frame % 2 != 0;
+			ChordResult candidate = make_stable_chord(alternate ? second_quality : "Dm", 2);
+			candidate.confidence = alternate ? (weak_second ? 0.50f : 0.69f) : 0.72f;
+			candidate.margin = 0.10f;
+			candidate.tones[2] = true;
+			candidate.tones[std::strcmp(candidate.label, "D") == 0 ? 6 : 5] = true;
+			candidate.tones[std::strcmp(candidate.label, "Ddim") == 0 ? 8 : 9] = true;
+			stabilize_chord(state, tracking, candidate, candidate, true, 0.05f,
+				true, true, true, true);
+		}
+		return state;
+	};
+	runner.expect(sequence("Ddim").label[0] != '-',
+		"initial chord confirmation: repeated root/minor-third evidence must not remain blank when fifth alternates");
+	runner.expect(sequence("Ddim", 2).label[0] == '-',
+		"initial chord confirmation: changing fifth requires a third confirming frame");
+	runner.expect(std::strcmp(sequence("Ddim", 3).label, "Dm") == 0,
+		"initial chord confirmation: publish current minor quality after three frames");
+	runner.expect(sequence("Ddim", 4, true).label[0] == '-',
+		"initial chord confirmation: weak fifth-quality evidence cannot accumulate confirmation");
+	runner.expect(sequence("D").label[0] == '-',
+		"initial chord confirmation: changing major/minor third must still require a new stable quality");
+}
+
+void check_chord_candidate_prefers_same_root_smoothed_triad(Runner &runner)
+{
+	ChordResult raw_d_power = make_stable_chord("Dpow", 2);
+	raw_d_power.confidence = 1.0f;
+	raw_d_power.tones[2] = raw_d_power.tones[9] = true;
+	ChordResult smoothed_diminished = make_stable_chord("Ddim", 2);
+	smoothed_diminished.confidence = 0.60f;
+	smoothed_diminished.margin = 0.10f;
+	smoothed_diminished.tones[2] = smoothed_diminished.tones[5] =
+		smoothed_diminished.tones[8] = true;
+	const ChordResult diminished_selected = choose_chord_candidate(raw_d_power, smoothed_diminished);
+	runner.expect(std::strcmp(diminished_selected.label, "Ddim") == 0,
+		      "chord candidate smoothing: complete confirmed diminished triad must not collapse to raw power");
+	ChordResult weak_diminished = smoothed_diminished;
+	weak_diminished.confidence = 0.50f;
+	runner.expect(std::strcmp(choose_chord_candidate(raw_d_power, weak_diminished).label, "Dpow") == 0,
+		      "chord candidate smoothing: weak diminished estimate must keep raw power");
+	ChordResult incomplete_diminished = smoothed_diminished;
+	incomplete_diminished.tones[8] = false;
+	runner.expect(std::strcmp(choose_chord_candidate(raw_d_power, incomplete_diminished).label, "Dpow") == 0,
+		      "chord candidate smoothing: incomplete diminished evidence must keep raw power");
+	ChordResult low_margin_diminished = smoothed_diminished;
+	low_margin_diminished.margin = 0.0f;
+	runner.expect(std::strcmp(choose_chord_candidate(raw_d_power, low_margin_diminished).label, "Dpow") == 0,
+		      "chord candidate smoothing: low-margin diminished evidence must keep raw power");
+
+	const ChordResult raw_power = make_stable_chord("Cpow", 0);
+	const ChordResult smoothed_major = make_stable_chord("C", 0);
+	const ChordResult selected = choose_chord_candidate(raw_power, smoothed_major);
+	ChordResult raw_suspended = make_stable_chord("Fsus4=A#sus2", 5);
+	raw_suspended.confidence = 1.0f;
+	ChordResult smoothed_power = make_stable_chord("A#pow", 10);
+	smoothed_power.confidence = 0.70f;
+	const ChordResult rescued = choose_chord_candidate(raw_suspended, smoothed_power);
+	runner.expect(std::strcmp(rescued.label, "A#pow") == 0,
+		      std::string("chord candidate smoothing: expected A#pow over raw suspended residue, got `") +
+			      rescued.label + "`");
+	const ChordResult strict_suspended = make_stable_chord("G7sus4", 7);
+	const ChordResult recovered_dominant = make_stable_chord("G7", 7);
+	runner.expect(should_use_recovered_keyboard_chord(strict_suspended, recovered_dominant),
+		      "raw keyboard recovery: resolve a same-root suspended dominant with a weak third");
+	const ChordResult strict_altered_dominant = make_stable_chord("G7#5", 7);
+	runner.expect(should_use_recovered_keyboard_chord(strict_altered_dominant, recovered_dominant),
+		      "raw keyboard recovery: simplify a weak altered dominant to plain 7");
+	const ChordResult strict_major = make_stable_chord("A#", 10);
+	const ChordResult recovered_add9 = make_stable_chord("A#add9", 10);
+	runner.expect(!should_use_recovered_keyboard_chord(strict_major, recovered_add9),
+			  "raw keyboard recovery: preserve a valid plain triad over weak add9 residue");
+	const ChordResult recovered_major_seventh = make_stable_chord("A#maj7", 10);
+	runner.expect(should_use_recovered_keyboard_chord(strict_major, recovered_major_seventh),
+			  "raw keyboard recovery: preserve a same-root major seventh when its evidence is comparable");
+	InstrumentState displayed_state = {};
+	std::snprintf(displayed_state.label, sizeof(displayed_state.label), "%s", "C");
+	displayed_state.confidence = 0.64f;
+	ChordTrackingState displayed_tracking = {};
+	std::snprintf(displayed_tracking.displayed_label,
+				 sizeof(displayed_tracking.displayed_label), "%s", "C");
+	runner.expect(!keyboard_chord_display_below_floor_should_clear(
+				 displayed_state, displayed_tracking, false),
+				 "chord display floor: preserve an already displayed low-confidence chord");
+
+	ChordTrackingState pending_tracking = {};
+	runner.expect(keyboard_chord_display_below_floor_should_clear(
+				 displayed_state, pending_tracking, false),
+				 "chord display floor: suppress an unconfirmed low-confidence chord");
+
+	const ChordResult c_chord = make_stable_chord("C", 0);
+	const ChordResult g_chord = make_stable_chord("G", 7);
+	InstrumentState transition_state = {};
+	ChordTrackingState transition_tracking = {};
+	stabilize_chord(transition_state, transition_tracking, c_chord, c_chord, true, 0.05f,
+			       true, false, false, true, true);
+	stabilize_chord(transition_state, transition_tracking, c_chord, c_chord, true, 0.05f,
+			       true, false, false, true, true);
+	for (int frame = 0; frame < kChordSwitchConfirmFrames - 1; ++frame)
+		stabilize_chord(transition_state, transition_tracking, g_chord, g_chord, true, 0.05f,
+					   true, false, false, true, true);
+	runner.expect(std::strcmp(transition_state.label, "C") == 0,
+			      "chord tracking: do not switch C to a one-frame G candidate");
+	stabilize_chord(transition_state, transition_tracking, g_chord, g_chord, true, 0.05f,
+			       true, false, false, true, true);
+	runner.expect(std::strcmp(transition_state.label, "G") == 0,
+			      "chord tracking: switch to G after consistent confirmation");
+	runner.expect(std::strcmp(selected.label, "C") == 0,
+		      std::string("chord candidate smoothing: expected same-root C triad over Cpow, got `") +
+				  selected.label + "`");
+}
+
+void check_keyboard_chord_keeps_a_weak_third(Runner &runner)
+{
+	NoteGrid grid = {};
+	write_note_grid_cell(grid, NoteCandidate{60, 1.0f}, 1.0f, 1.0f);
+	write_note_grid_cell(grid, NoteCandidate{64, 0.17f}, 1.0f, 1.0f);
+	write_note_grid_cell(grid, NoteCandidate{67, 0.90f}, 1.0f, 1.0f);
+
+	const ChordResult chord = detect_keyboard_chord_from_grid(grid, false, -1);
+	runner.expect(std::strcmp(chord.label, "C") == 0,
+		      std::string("keyboard weak-third chord: expected C, got `") + chord.label + "`");
+
+	grid = {};
+	write_note_grid_cell(grid, NoteCandidate{69, 1.0f}, 1.0f, 1.0f);
+	write_note_grid_cell(grid, NoteCandidate{72, 0.17f}, 1.0f, 1.0f);
+	write_note_grid_cell(grid, NoteCandidate{76, 0.90f}, 1.0f, 1.0f);
+	const ChordResult minor = detect_keyboard_chord_from_grid(grid, true, -1);
+	runner.expect(std::strcmp(minor.label, "Am") == 0,
+		      std::string("keyboard weak-minor-third chord: expected Am, got `") + minor.label + "`");
+
+	grid = {};
+	write_note_grid_cell(grid, NoteCandidate{60, 1.0f}, 1.0f, 1.0f);
+	write_note_grid_cell(grid, NoteCandidate{63, 0.17f}, 1.0f, 1.0f);
+	write_note_grid_cell(grid, NoteCandidate{64, 0.17f}, 1.0f, 1.0f);
+	write_note_grid_cell(grid, NoteCandidate{67, 0.90f}, 1.0f, 1.0f);
+	const ChordResult ambiguous = detect_keyboard_chord_from_grid(grid, true, -1);
+	runner.expect(std::strcmp(ambiguous.label, "Cpow") == 0,
+		      std::string("keyboard ambiguous weak-third chord: expected Cpow, got `") +
+			  ambiguous.label + "`");
+
+	grid = {};
+	write_note_grid_cell(grid, NoteCandidate{60, 1.0f}, 1.0f, 1.0f);
+	write_note_grid_cell(grid, NoteCandidate{62, 0.14f}, 1.0f, 1.0f);
+	write_note_grid_cell(grid, NoteCandidate{67, 0.90f}, 1.0f, 1.0f);
+	const ChordResult sus2 = detect_keyboard_chord_from_grid(grid, true, -1);
+	runner.expect(std::strcmp(sus2.label, "Csus2=Gsus4") == 0,
+		      std::string("keyboard weak sus2 chord: expected Csus2=Gsus4, got `") + sus2.label + "`");
+
+	grid = {};
+	write_note_grid_cell(grid, NoteCandidate{60, 1.0f}, 1.0f, 1.0f);
+	write_note_grid_cell(grid, NoteCandidate{63, 0.14f}, 1.0f, 1.0f);
+	write_note_grid_cell(grid, NoteCandidate{66, 0.14f}, 1.0f, 1.0f);
+	const ChordResult diminished = detect_keyboard_chord_from_grid(grid, true, -1);
+	runner.expect(std::strcmp(diminished.label, "Cdim") == 0,
+		      std::string("keyboard weak diminished chord: expected Cdim, got `") +
+			  diminished.label + "`");
+
+	grid = {};
+	write_note_grid_cell(grid, NoteCandidate{60, 1.0f}, 1.0f, 1.0f);
+	write_note_grid_cell(grid, NoteCandidate{64, 0.90f}, 1.0f, 1.0f);
+	write_note_grid_cell(grid, NoteCandidate{68, 0.14f}, 1.0f, 1.0f);
+	const ChordResult augmented = detect_keyboard_chord_from_grid(grid, true, -1);
+	runner.expect(std::strcmp(augmented.label, "Caug=Eaug=G#aug") == 0,
+		      std::string("keyboard weak augmented chord: expected Caug=Eaug=G#aug, got `") +
+			  augmented.label + "`");
+
+	grid = {};
+	write_note_grid_cell(grid, NoteCandidate{60, 1.0f}, 1.0f, 1.0f);
+	write_note_grid_cell(grid, NoteCandidate{64, 0.90f}, 1.0f, 1.0f);
+	write_note_grid_cell(grid, NoteCandidate{67, 0.90f}, 1.0f, 1.0f);
+	write_note_grid_cell(grid, NoteCandidate{70, 0.14f}, 1.0f, 1.0f);
+	const ChordResult seventh = detect_keyboard_chord_from_grid(grid, true, -1);
+	runner.expect(std::strcmp(seventh.label, "C7") == 0,
+		      std::string("keyboard weak seventh chord: expected C7, got `") + seventh.label + "`");
+
+	grid = {};
+	write_note_grid_cell(grid, NoteCandidate{36, 1.0f}, 1.0f, 1.0f);
+	write_note_grid_cell(grid, NoteCandidate{40, 0.55f}, 1.0f, 1.0f);
+	write_note_grid_cell(grid, NoteCandidate{43, 0.90f}, 1.0f, 1.0f);
+	const ChordResult low_register = detect_keyboard_chord_from_grid(grid, true, -1);
+	runner.expect(std::strcmp(low_register.label, "C") == 0,
+				  std::string("keyboard low-register weak-third chord: expected C, got `") +
+					  low_register.label + "`");
+
+	grid = {};
+	write_note_grid_cell(grid, NoteCandidate{60, 0.030f}, 1.0f, 1.0f);
+	write_note_grid_cell(grid, NoteCandidate{64, 0.021f}, 1.0f, 1.0f);
+	write_note_grid_cell(grid, NoteCandidate{67, 0.036f}, 1.0f, 1.0f);
+	const ChordResult quiet_major = detect_keyboard_chord_from_grid(grid, true, -1);
+	runner.expect(std::strcmp(quiet_major.label, "C") == 0,
+				  std::string("keyboard quiet major chord: expected C, got `") +
+					  quiet_major.label + "`");
+}
+
+void check_keyboard_chord_prefers_supported_plain_quality(Runner &runner)
+{
+	NoteGrid grid = {};
+	// A dominant voicing with a clearly measured major third is not a suspended
+	// dominant, even when the fourth is also present in the analysis grid.
+	write_note_grid_cell(grid, NoteCandidate{60, 1.00f}, 1.0f, 1.0f); // C4
+	write_note_grid_cell(grid, NoteCandidate{64, 0.84f}, 1.0f, 1.0f); // E4
+	write_note_grid_cell(grid, NoteCandidate{67, 0.90f}, 1.0f, 1.0f); // G4
+	write_note_grid_cell(grid, NoteCandidate{70, 0.80f}, 1.0f, 1.0f); // Bb4
+	write_note_grid_cell(grid, NoteCandidate{65, 0.82f}, 1.0f, 1.0f); // F4
+	const ChordResult dominant_with_fourth = detect_keyboard_chord_from_grid(grid, true, -1);
+	runner.expect(std::strcmp(dominant_with_fourth.label, "C7") == 0,
+			  std::string("keyboard supported dominant: expected C7, got `") +
+				  dominant_with_fourth.label + "`");
+
+	grid = {};
+	// The smoothed grid may retain a measurable but sub-threshold third.  It is
+	// still enough evidence to reject a suspended label when the other dominant
+	// tones are strong.
+	write_note_grid_cell(grid, NoteCandidate{60, 1.00f}, 1.0f, 1.0f); // C4
+	write_note_grid_cell(grid, NoteCandidate{64, 0.17f}, 1.0f, 1.0f); // weak E4
+	write_note_grid_cell(grid, NoteCandidate{67, 0.90f}, 1.0f, 1.0f); // G4
+	write_note_grid_cell(grid, NoteCandidate{70, 0.82f}, 1.0f, 1.0f); // Bb4
+	write_note_grid_cell(grid, NoteCandidate{65, 0.84f}, 1.0f, 1.0f); // F4
+	const ChordResult recovered_dominant =
+		detect_keyboard_chord_from_grid(grid, true, -1, nullptr, 0, 0.12f, true);
+	runner.expect(std::strcmp(recovered_dominant.label, "C7") == 0,
+			  std::string("keyboard recovered dominant: expected C7, got `") +
+				  recovered_dominant.label + "`");
+
+	grid = {};
+	// A weak minor third should not turn an otherwise ordinary dominant chord
+	// into a #9 chord; a genuine altered voicing has a strong altered tone.
+	write_note_grid_cell(grid, NoteCandidate{60, 1.00f}, 1.0f, 1.0f); // C4
+	write_note_grid_cell(grid, NoteCandidate{64, 0.88f}, 1.0f, 1.0f); // E4
+	write_note_grid_cell(grid, NoteCandidate{67, 0.90f}, 1.0f, 1.0f); // G4
+	write_note_grid_cell(grid, NoteCandidate{70, 0.82f}, 1.0f, 1.0f); // Bb4
+	write_note_grid_cell(grid, NoteCandidate{63, 0.28f}, 1.0f, 1.0f); // Eb4, weak #9
+	const ChordResult weak_sharp_ninth = detect_keyboard_chord_from_grid(grid, true, -1);
+	runner.expect(std::strcmp(weak_sharp_ninth.label, "C7") == 0,
+			  std::string("keyboard weak #9: expected C7, got `") + weak_sharp_ninth.label + "`");
+
+	grid = {};
+	// Likewise, a weak major seventh over a minor triad is usually resonance,
+	// not enough evidence to expose the uncommon mMaj7 label.
+	write_note_grid_cell(grid, NoteCandidate{65, 1.00f}, 1.0f, 1.0f); // F4
+	write_note_grid_cell(grid, NoteCandidate{68, 0.86f}, 1.0f, 1.0f); // G#4
+	write_note_grid_cell(grid, NoteCandidate{72, 0.88f}, 1.0f, 1.0f); // C5
+	write_note_grid_cell(grid, NoteCandidate{76, 0.28f}, 1.0f, 1.0f); // E5, weak maj7
+	const ChordResult weak_minor_major_seventh = detect_keyboard_chord_from_grid(grid, true, -1);
+	runner.expect(std::strcmp(weak_minor_major_seventh.label, "Fm") == 0,
+			  std::string("keyboard weak mMaj7: expected Fm, got `") +
+				  weak_minor_major_seventh.label + "`");
+
+	const auto make_dominant_with_weak_alteration = [](int alteration_midi) {
+		NoteGrid altered_grid = {};
+		write_note_grid_cell(altered_grid, NoteCandidate{60, 1.00f}, 1.0f, 1.0f); // C4
+		write_note_grid_cell(altered_grid, NoteCandidate{64, 0.88f}, 1.0f, 1.0f); // E4
+		write_note_grid_cell(altered_grid, NoteCandidate{67, 0.90f}, 1.0f, 1.0f); // G4
+		write_note_grid_cell(altered_grid, NoteCandidate{70, 0.82f}, 1.0f, 1.0f); // Bb4
+		write_note_grid_cell(altered_grid, NoteCandidate{alteration_midi, 0.28f}, 1.0f, 1.0f);
+		return altered_grid;
+	};
+	for (const int alteration_midi : {66, 68, 63, 61}) {
+		const ChordResult plain_dominant = detect_keyboard_chord_from_grid(
+			make_dominant_with_weak_alteration(alteration_midi), true, -1,
+			nullptr, 0, 0.12f, true);
+		runner.expect(std::strcmp(plain_dominant.label, "C7") == 0,
+				  std::string("keyboard weak dominant alteration: expected C7, got `") +
+					  plain_dominant.label + "`");
+	}
+
+	std::array<float, 12> strong_altered_chroma = {};
+	strong_altered_chroma[0] = 1.00f;
+	strong_altered_chroma[4] = 0.88f;
+	strong_altered_chroma[7] = 0.90f;
+	strong_altered_chroma[10] = 0.82f;
+	strong_altered_chroma[8] = 0.72f;
+	const ChordResult strong_altered_input = make_stable_chord("C7#5", 0);
+	const ChordResult strong_altered_output = simplify_weak_keyboard_altered_dominant(
+		strong_altered_chroma, strong_altered_input, 1.0f, true, true);
+	runner.expect(std::strcmp(strong_altered_output.label, "C7#5") == 0,
+			  std::string("keyboard strong altered dominant: expected C7#5, got `") +
+				  strong_altered_output.label + "`");
+}
+
+void check_keyboard_power_chord_recovers_buried_fifth(Runner &runner)
+{
+	NoteGrid grid = {};
+	// A weak spectral spill should not erase a measurable root/fifth pair.
+	write_note_grid_cell(grid, NoteCandidate{66, 1.00f}, 1.0f, 1.0f); // F#4
+	write_note_grid_cell(grid, NoteCandidate{73, 0.34f}, 1.0f, 1.0f); // C#5
+	write_note_grid_cell(grid, NoteCandidate{67, 0.24f}, 1.0f, 1.0f); // weak G4 spill
+
+	const ChordResult chord = detect_keyboard_chord_from_grid(grid, true, -1);
+	runner.expect(std::strcmp(chord.label, "F#pow") == 0,
+			  std::string("keyboard buried-fifth power chord: expected F#pow, got `") +
+				  chord.label + "`");
+}
+
+void check_keyboard_power_chord_crosses_hand_span(Runner &runner)
+{
+	NoteGrid grid = {};
+	// Some rendered piano power voicings place the root and fifth just beyond
+	// the normal two-octave hand cluster.  Keep this recovery limited to the
+	// sparse root/fifth shape rather than widening ordinary chord clustering.
+	write_note_grid_cell(grid, NoteCandidate{61, 0.58f}, 1.0f, 1.0f); // C#4
+	write_note_grid_cell(grid, NoteCandidate{90, 1.00f}, 1.0f, 1.0f); // F#6
+
+	const ChordResult chord = detect_keyboard_chord_from_grid(grid, false, -1);
+	runner.expect(std::strcmp(chord.label, "F#pow") == 0,
+			  std::string("keyboard cross-span power chord: expected F#pow, got `") +
+				  chord.label + "`");
+}
+
+void check_keyboard_power_chord_recovers_weak_inverted_root(Runner &runner)
+{
+	NoteGrid grid = {};
+	// A high piano root can be much quieter than a lower fifth. The nearby C
+	// is a bounded spectral spill, not a third of the B power dyad.
+	write_note_grid_cell(grid, NoteCandidate{66, 1.00f}, 1.0f, 1.0f); // F#4
+	write_note_grid_cell(grid, NoteCandidate{95, 0.15f}, 1.0f, 1.0f); // B6
+	write_note_grid_cell(grid, NoteCandidate{96, 0.10f}, 1.0f, 1.0f); // C7 spill
+
+	const ChordResult chord = detect_keyboard_chord_from_grid(grid, false, -1);
+	runner.expect(std::strcmp(chord.label, "Bpow") == 0,
+			  std::string("keyboard weak inverted-root power chord: expected Bpow, got `") +
+				  chord.label + "`");
+}
+
+void check_keyboard_power_chord_display_floor(Runner &runner)
+{
+	InstrumentState power = {};
+	std::snprintf(power.label, sizeof(power.label), "F#pow");
+	power.confidence = 0.50f;
+	ChordTrackingState empty_tracking = {};
+	runner.expect(!keyboard_chord_display_below_floor_should_clear(power, empty_tracking, false),
+			  "keyboard power display floor: expected a validated F#pow to remain visible");
+
+	InstrumentState plain = power;
+	std::snprintf(plain.label, sizeof(plain.label), "F#");
+	runner.expect(keyboard_chord_display_below_floor_should_clear(plain, empty_tracking, false),
+			  "keyboard plain display floor: expected a low-confidence plain chord to stay suppressed");
+}
+
+void check_keyboard_chord_recovers_wide_span_weak_dim(Runner &runner)
+{
+	NoteGrid grid = {};
+	write_note_grid_cell(grid, NoteCandidate{68, 1.00f}, 1.0f, 1.0f); // G#4
+	write_note_grid_cell(grid, NoteCandidate{71, 0.80f}, 1.0f, 1.0f); // B4
+	write_note_grid_cell(grid, NoteCandidate{98, 0.15f}, 1.0f, 1.0f); // D7, weak and beyond the hand span
+
+	const ChordResult chord =
+		detect_keyboard_chord_from_grid(grid, true, -1, nullptr, 0, 0.12f, true);
+	runner.expect(std::strcmp(chord.label, "G#dim") == 0,
+			  std::string("keyboard wide-span weak dim: expected G#dim, got `") + chord.label + "`");
+
+	// The offline recovery experiment tests diminished quality with extensions
+	// disabled. Normal FullMix builds still suppress this weak, wide-span case.
+	const ChordResult mixed_chord =
+		detect_keyboard_chord_from_grid(grid, false, -1, nullptr, 0, 0.12f, true);
+#if defined(MAO_GOAL_DIM_RECOVERY)
+	runner.expect(std::strcmp(mixed_chord.label, "G#dim") == 0,
+			  std::string("keyboard FullMix weak dim: expected G#dim, got `") + mixed_chord.label + "`");
+#else
+	runner.expect(!valid_chord_result(mixed_chord),
+			  "normal FullMix weak dim: experimental wide-span recovery must remain disabled");
+#endif
+}
+
+void check_keyboard_quality_recovery_ignores_resonance(Runner &runner)
+{
+	NoteGrid grid = {};
+	// Keep the diminished third weak while adding several quieter resonance
+	// classes. The strongest three classes still form G#dim and should win.
+	write_note_grid_cell(grid, NoteCandidate{68, 0.62f}, 1.0f, 1.0f); // G#4
+	write_note_grid_cell(grid, NoteCandidate{71, 1.00f}, 1.0f, 1.0f); // B4
+	write_note_grid_cell(grid, NoteCandidate{74, 0.12f}, 1.0f, 1.0f); // D5
+	write_note_grid_cell(grid, NoteCandidate{72, 0.115f}, 1.0f, 1.0f); // C5 resonance
+	write_note_grid_cell(grid, NoteCandidate{75, 0.11f}, 1.0f, 1.0f); // D#5 resonance
+	write_note_grid_cell(grid, NoteCandidate{70, 0.105f}, 1.0f, 1.0f); // A#4 resonance
+
+	const ChordResult chord = detect_keyboard_chord_from_grid(
+		grid, true, -1, nullptr, 0, 0.12f, true);
+	runner.expect(std::strcmp(chord.label, "G#dim") == 0,
+			  std::string("keyboard resonance quality recovery: expected G#dim, got `") +
+				  chord.label + "`");
+}
+
+void check_keyboard_chord_only_grid_recovers_weak_tone(Runner &runner)
+{
+	std::array<float, kNoteProbeCount> powers = {};
+	set_probe_level(powers, 60, 1.00f); // C4
+	set_probe_level(powers, 64, 0.13f); // E4, below the visible-note floor
+	set_probe_level(powers, 67, 0.90f); // G4
+
+	NoteGrid visible_grid = {};
+	InstrumentState visible_state = {};
+	set_instrument_note_set(visible_grid, visible_state, powers, kKeyboardMinMidi,
+					kKeyboardMaxMidi, -1, 1.0f, 0.10f, 10, nullptr, nullptr,
+					false, nullptr, 0.15f, false, false);
+
+	NoteGrid chord_grid = {};
+	InstrumentState chord_state = {};
+	set_instrument_note_set(chord_grid, chord_state, powers, kKeyboardMinMidi,
+					kKeyboardMaxMidi, -1, 1.0f, 0.10f, 12, nullptr, nullptr,
+					false, nullptr, 0.08f, false, false);
+
+	runner.expect(note_grid_midi_visual_level(visible_grid, 64) == 0.0f,
+		      "keyboard chord-only grid: expected weak E4 to stay out of visible notes");
+	runner.expect(note_grid_midi_visual_level(chord_grid, 64) > 0.0f,
+		      "keyboard chord-only grid: expected weak E4 in analysis candidates");
+	const ChordResult chord = detect_keyboard_chord_from_grid(chord_grid, true, -1);
+	runner.expect(std::strcmp(chord.label, "C") == 0,
+		      std::string("keyboard chord-only grid: expected C, got `") + chord.label + "`");
+
+	NoteGrid very_weak_grid = {};
+	write_note_grid_cell(very_weak_grid, NoteCandidate{60, 1.00f}, 1.0f, 1.0f);
+	write_note_grid_cell(very_weak_grid, NoteCandidate{64, 0.09f}, 1.0f, 1.0f);
+	write_note_grid_cell(very_weak_grid, NoteCandidate{67, 0.90f}, 1.0f, 1.0f);
+	const ChordResult default_recovery = detect_keyboard_chord_from_grid(very_weak_grid, true, -1);
+	const ChordResult relaxed_recovery =
+		detect_keyboard_chord_from_grid(very_weak_grid, true, -1, nullptr, 0, 0.08f);
+	runner.expect(std::strcmp(default_recovery.label, "C") != 0,
+		      "keyboard chord-only grid: expected default floor to reject very weak third");
+	runner.expect(std::strcmp(relaxed_recovery.label, "C") == 0,
+		      std::string("keyboard chord-only grid: expected relaxed floor C, got `") +
+			  relaxed_recovery.label + "`");
+}
+
+void check_keyboard_smoothed_grid_tolerates_chromatic_spill(Runner &runner)
+{
+	NoteGrid grid = {};
+	write_note_grid_cell(grid, NoteCandidate{60, 1.00f}, 1.0f, 1.0f); // C4
+	write_note_grid_cell(grid, NoteCandidate{61, 0.85f}, 1.0f, 1.0f); // adjacent spectral spill
+	write_note_grid_cell(grid, NoteCandidate{62, 0.85f}, 1.0f, 1.0f); // adjacent spectral spill
+	write_note_grid_cell(grid, NoteCandidate{63, 0.75f}, 1.0f, 1.0f); // adjacent spectral spill
+	write_note_grid_cell(grid, NoteCandidate{64, 0.85f}, 1.0f, 1.0f); // E4
+	write_note_grid_cell(grid, NoteCandidate{67, 0.82f}, 1.0f, 1.0f); // G4
+
+	const ChordResult raw_chord = detect_keyboard_chord_from_grid(grid, true, 0);
+	runner.expect(raw_chord.root < 0,
+		      "keyboard raw chromatic spill: expected strict frame to reject crowded candidate");
+
+	char debug_reason[64] = {};
+	const ChordResult chord = detect_keyboard_chord_from_grid(
+		grid, true, 0, debug_reason, sizeof(debug_reason), 0.12f, true);
+	runner.expect(chord.root == 0 && valid_chord_result(chord),
+		      std::string("keyboard smoothed chromatic spill: expected stable C chord, got `") +
+			  chord.label + "` reason `" + debug_reason + "`");
 }
 
 void check_keyboard_owned_clean_low_mid_guitar_display(Runner &runner)
@@ -7100,6 +8531,42 @@ void check_full_mix_direct_vocal_owner_requires_voice_evidence(Runner &runner)
 	runner.expect(!full_mix_direct_vocal_owner_supported(clean_keyboard_profile, 69),
 		      "direct vocal ownership: expected ordinary clean keyboard profile to be rejected");
 
+	FullMixDebugCandidate weak_sustained_voice = {};
+	weak_sustained_voice.owner = InstrumentKind::Keyboard;
+	weak_sustained_voice.midi = 69;
+	weak_sustained_voice.spectral_level = 0.30f;
+	weak_sustained_voice.pitch_confidence = 0.29f;
+	weak_sustained_voice.periodicity = 0.64f;
+	weak_sustained_voice.harmonic_fit_error = 0.04f;
+	weak_sustained_voice.local_noise_level = 0.408f;
+	weak_sustained_voice.spectral_centroid = 0.20f;
+	weak_sustained_voice.harmonic_product_score = 10.0f;
+	weak_sustained_voice.harmonic_ratios = {1.0f, 0.095f, 0.030f, 0.022f, 0.013f};
+	runner.expect(full_mix_supported_misrouted_vocal_display(weak_sustained_voice),
+		      "vocal mirror: expected weak sustained voice to recover from a keyboard owner");
+	FullMixDebugCandidate keyboard_sustained_voice = {};
+	keyboard_sustained_voice.owner = InstrumentKind::Keyboard;
+	keyboard_sustained_voice.midi = 69;
+	keyboard_sustained_voice.spectral_level = 1.0f;
+	keyboard_sustained_voice.pitch_confidence = 0.84f;
+	keyboard_sustained_voice.periodicity = 0.68f;
+	keyboard_sustained_voice.harmonic_fit_error = 0.067f;
+	keyboard_sustained_voice.local_noise_level = 0.207f;
+	keyboard_sustained_voice.spectral_centroid = 0.135f;
+	keyboard_sustained_voice.spectral_slope = 0.151f;
+	keyboard_sustained_voice.harmonic_product_score = 12.0f;
+	keyboard_sustained_voice.harmonic_ratios = {1.0f, 0.024f, 0.006f, 0.027f, 0.122f};
+	runner.expect(full_mix_supported_misrouted_vocal_display(keyboard_sustained_voice),
+		      "vocal mirror: expected a sustained keyboard-owned voice to recover");
+	FullMixOwnership protected_vocal_display = {};
+	protected_vocal_display.debug_candidate_count = 1;
+	protected_vocal_display.debug_candidates[0] = keyboard_sustained_voice;
+	runner.expect(full_mix_vocal_display_profile_protected(protected_vocal_display, 69),
+		      "vocal mirror: expected the measured keyboard-owned voice to keep visual contrast");
+	weak_sustained_voice.spectral_level = 0.80f;
+	runner.expect(!full_mix_supported_misrouted_vocal_display(weak_sustained_voice),
+		      "vocal mirror: expected an ordinary louder keyboard fundamental to stay out");
+
 	FullMixDebugCandidate guitar_without_voice = {};
 	guitar_without_voice.owner = InstrumentKind::Guitar;
 	guitar_without_voice.midi = 64;
@@ -7181,9 +8648,9 @@ void check_full_mix_direct_vocal_owner_requires_voice_evidence(Runner &runner)
 													0.20f),
 			      "vocal mirror: expected a direct vocal owner to keep its low-confidence candidate");
 	vocal_mirror_ownership.vocal[64 - kFirstMidi] = false;
-	runner.expect(mao::production_full_mix_vocal_mirror_candidate_allowed(vocal_mirror_ownership, 64,
-													0.24f),
-			      "vocal mirror: expected the measured boundary confidence to remain available");
+	runner.expect(!mao::production_full_mix_vocal_mirror_candidate_allowed(vocal_mirror_ownership, 64,
+															0.24f),
+				      "vocal mirror: expected an unowned boundary-confidence mirror to stay hidden");
 	runner.expect(mao::production_full_mix_vocal_mirror_candidate_allowed(vocal_mirror_ownership, 64,
 													0.25f),
 			      "vocal mirror: expected a measured higher-confidence mirror to remain available");
@@ -7220,6 +8687,66 @@ void check_confirmed_exact_other_owner_display(Runner &runner)
 
 void check_measured_guitar_owned_b3_vocal_display_recovery(Runner &runner)
 {
+	mao::FullMixDebugCandidate keyboard_owned_upper_voice = {};
+	keyboard_owned_upper_voice.owner = mao::InstrumentKind::Keyboard;
+	keyboard_owned_upper_voice.midi = 69;
+	keyboard_owned_upper_voice.ownership_confidence = 0.96f;
+	keyboard_owned_upper_voice.keyboard_score = 0.96f;
+	keyboard_owned_upper_voice.vocal_score = 0.0f;
+	keyboard_owned_upper_voice.spectral_level = 1.0f;
+	keyboard_owned_upper_voice.pitch_confidence = 0.89f;
+	keyboard_owned_upper_voice.periodicity = 0.69f;
+	keyboard_owned_upper_voice.harmonic_fit_error = 0.05f;
+	keyboard_owned_upper_voice.spectral_centroid = 0.05f;
+	keyboard_owned_upper_voice.spectral_slope = 0.04f;
+	keyboard_owned_upper_voice.local_noise_level = 0.10f;
+	keyboard_owned_upper_voice.harmonic_product_score = 10.0f;
+	keyboard_owned_upper_voice.third_octave_ratio = 0.01f;
+	keyboard_owned_upper_voice.harmonic_ratios = {1.0f, 0.020f, 0.004f, 0.010f, 0.001f};
+	runner.expect(mao::full_mix_display_mirror_supported(
+			mao::FullMixDisplayRow::Vocal, keyboard_owned_upper_voice, 69),
+			"upper voice display: expected a clean keyboard-owned sustained voice recovery");
+	keyboard_owned_upper_voice.harmonic_ratios[1] = 0.12f;
+	runner.expect(!mao::full_mix_display_mirror_supported(
+			mao::FullMixDisplayRow::Vocal, keyboard_owned_upper_voice, 69),
+			"upper voice display: expected a broad piano partial stack to stay suppressed");
+	keyboard_owned_upper_voice.harmonic_ratios[1] = 0.020f;
+	mao::FullMixOwnership clean_upper_ownership = {};
+	clean_upper_ownership.global_note_levels[69 - mao::kFirstMidi] = 1.0f;
+	clean_upper_ownership.debug_candidate_count = 1;
+	clean_upper_ownership.debug_candidates[0] = keyboard_owned_upper_voice;
+	runner.expect(mao::full_mix_clean_upper_vocal_fundamental_supported(keyboard_owned_upper_voice),
+			      "upper voice display: expected clean upper profile predicate");
+	runner.expect(mao::full_mix_display_mirror_midi(mao::FullMixDisplayRow::Vocal,
+									 keyboard_owned_upper_voice, clean_upper_ownership) == 69,
+			      "upper voice display: expected exact pitch mirror");
+	mao::NoteCandidateList clean_upper_candidates;
+	mao::add_full_mix_display_mirror(clean_upper_candidates, clean_upper_ownership,
+						 keyboard_owned_upper_voice, mao::FullMixDisplayRow::Vocal);
+	runner.expect(candidate_list_has_midi(clean_upper_candidates, 69),
+				      "upper voice display: expected production mirror assembly to retain a clean upper voice");
+		for (const mao::NoteCandidate &clean_upper_candidate : clean_upper_candidates) {
+			if (clean_upper_candidate.midi == 69) {
+				runner.expect(clean_upper_candidate.ownership_confidence >= 0.88f,
+					      "upper voice display: expected clean upper voice to keep full visual ownership");
+				break;
+		}
+	}
+	std::array<float, mao::kNoteProbeCount> clean_upper_raw_powers = {};
+	clean_upper_raw_powers[69 - mao::kFirstMidi] = 1.0f;
+	mao::NoteCandidateList clean_upper_raw_candidates;
+	mao::append_full_mix_raw_exact_pitch_candidates(clean_upper_raw_candidates,
+										 clean_upper_ownership,
+										 mao::FullMixDisplayRow::Vocal,
+										 clean_upper_raw_powers);
+		for (const mao::NoteCandidate &clean_upper_candidate : clean_upper_raw_candidates) {
+			if (clean_upper_candidate.midi == 69) {
+				runner.expect(clean_upper_candidate.ownership_confidence >= 0.88f,
+					      "upper voice display: expected raw exact-pitch merge to preserve full visual ownership");
+				break;
+			}
+		}
+
 	// Both real vocal B3 fixtures have this same full-mix profile after the
 	// Guitar owner wins arbitration. Keep the regression tied to that shape.
 	mao::FullMixDebugCandidate candidate = {};
@@ -7290,6 +8817,771 @@ void check_measured_guitar_owned_b3_vocal_display_recovery(Runner &runner)
 		      "B3 vocal display: expected Guitar-owned Vocal mirror to survive shadow cleanup");
 }
 
+void check_generic_full_mix_recovers_strong_raw_fundamental(Runner &runner)
+{
+	std::array<float, kNoteProbeCount> powers = {};
+	std::array<float, kNoteProbeCount> detection_powers = {};
+	std::array<float, kNoteProbeCount> previous_levels = {};
+	std::array<float, kNoteProbeCount> current_levels = {};
+	constexpr int lower_midi = 64;
+	constexpr int upper_midi = lower_midi + 12;
+
+	// The upper octave wins peak ranking, while the direct lower fundamental is
+	// still strong in the raw probe. This is the common full-mix guitar/string
+	// failure mode that named-source recovery already handles.
+	set_probe_level(detection_powers, upper_midi, 1.0f);
+	set_probe_level(powers, upper_midi, 1.0f);
+	set_probe_level(powers, lower_midi, 0.50f);
+
+	const FullMixOwnership ownership = build_full_mix_ownership(
+			powers, detection_powers, 1.0f, previous_levels, current_levels,
+			AnalysisInputMode::FullMix, false, true, true);
+	runner.expect(current_levels[static_cast<std::size_t>(lower_midi - kFirstMidi)] > 0.0f,
+			      "generic full mix raw fundamental: expected lower note level recovery");
+	runner.expect(full_mix_debug_for_midi(ownership, lower_midi) != nullptr,
+			      "generic full mix raw fundamental: expected lower debug candidate");
+
+	current_levels.fill(0.0f);
+	const FullMixOwnership disabled_optional_rows = build_full_mix_ownership(
+			powers, detection_powers, 1.0f, previous_levels, current_levels,
+			AnalysisInputMode::FullMix, false, false, false);
+	runner.expect(disabled_optional_rows.vocal_candidates.empty(),
+			      "disabled full mix Vocal path: expected no Vocal candidates");
+	runner.expect(disabled_optional_rows.other_candidates.empty(),
+			      "disabled full mix Other path: expected no Other candidates");
+
+	powers.fill(0.0f);
+	detection_powers.fill(0.0f);
+	current_levels.fill(0.0f);
+	set_probe_level(detection_powers, upper_midi, 1.0f);
+	set_probe_level(powers, upper_midi, 1.0f);
+	set_probe_level(powers, lower_midi, 0.14f);
+	const FullMixOwnership quiet_ownership = build_full_mix_ownership(
+			powers, detection_powers, 1.0f, previous_levels, current_levels,
+			AnalysisInputMode::FullMix, false, true, true);
+	runner.expect(current_levels[static_cast<std::size_t>(lower_midi - kFirstMidi)] > 0.0f,
+			      "generic full mix raw fundamental: expected measurable quiet lower recovery");
+	runner.expect(full_mix_debug_for_midi(quiet_ownership, lower_midi) != nullptr,
+			      "generic full mix raw fundamental: expected quiet lower debug candidate");
+
+	set_probe_level(powers, lower_midi, 0.08f);
+	current_levels.fill(0.0f);
+	const FullMixOwnership noise_ownership = build_full_mix_ownership(
+			powers, detection_powers, 1.0f, previous_levels, current_levels,
+			AnalysisInputMode::FullMix, false, true, true);
+	runner.expect(current_levels[static_cast<std::size_t>(lower_midi - kFirstMidi)] == 0.0f,
+			      "generic full mix raw fundamental: expected sub-floor lower probe to stay out");
+	runner.expect(full_mix_debug_for_midi(noise_ownership, lower_midi) == nullptr,
+			      "generic full mix raw fundamental: expected no sub-floor lower debug candidate");
+}
+
+void check_raw_shared_pitch_display_fallback(Runner &runner)
+{
+	std::array<float, kNoteProbeCount> raw_powers = {};
+	const int midi = 60;
+	set_probe_level(raw_powers, midi, 1.0f);
+
+	FullMixOwnership ownership;
+	ownership.debug_candidate_count = 1;
+	FullMixDebugCandidate &debug = ownership.debug_candidates[0];
+	debug.midi = midi;
+	debug.owner = InstrumentKind::Keyboard;
+	debug.ownership_confidence = 1.0f;
+	debug.keyboard_score = 0.80f;
+	debug.guitar_score = 0.18f;
+	debug.vocal_score = 0.34f;
+	// Keep this a measured shared-pitch recovery case, not the clean instrumental
+	// profile that is intentionally blocked from the Vocal display row.
+	debug.spectral_level = 1.0f;
+	debug.pitch_confidence = 0.90f;
+	debug.periodicity = 0.80f;
+	debug.harmonic_fit_error = 0.04f;
+	debug.local_noise_level = 0.08f;
+	debug.harmonicity = 1.40f;
+	debug.harmonic_product_score = 10.0f;
+	debug.third_octave_ratio = 0.01f;
+	debug.spectral_centroid = 0.20f;
+	debug.spectral_slope = 0.25f;
+	debug.harmonic_ratios = {1.0f, 0.20f, 0.12f, 0.10f, 0.05f};
+	ownership.global_note_levels[static_cast<std::size_t>(midi - kFirstMidi)] = 1.0f;
+
+	const NoteCandidateList guitar =
+		full_mix_display_candidates(ownership, FullMixDisplayRow::Guitar, &raw_powers);
+	const NoteCandidateList vocal =
+		full_mix_display_candidates(ownership, FullMixDisplayRow::Vocal, &raw_powers);
+	runner.expect(candidate_list_has_midi(guitar, midi),
+			  "raw shared pitch fallback preserves a keyboard-owned guitar-range pitch");
+	runner.expect(candidate_list_has_midi(vocal, midi),
+			  "raw shared pitch fallback preserves a keyboard-owned vocal-range pitch");
+
+		FullMixOwnership bright_vocal_ownership;
+		bright_vocal_ownership.debug_candidate_count = 1;
+		FullMixDebugCandidate &bright_vocal = bright_vocal_ownership.debug_candidates[0];
+		bright_vocal.midi = midi;
+		bright_vocal.owner = InstrumentKind::Other;
+		bright_vocal.ownership_confidence = 0.82f;
+	bright_vocal.other_score = 0.82f;
+	bright_vocal.guitar_score = 0.18f;
+	bright_vocal.vocal_score = 0.34f;
+		bright_vocal.spectral_level = 0.32f;
+		bright_vocal.pitch_confidence = 0.22f;
+		bright_vocal.periodicity = 0.72f;
+		bright_vocal.harmonic_fit_error = 0.62f;
+		bright_vocal.local_noise_level = 0.09f;
+		bright_vocal.spectral_centroid = 0.49f;
+		bright_vocal.spectral_slope = 1.45f;
+	bright_vocal.harmonicity = 2.89f;
+	bright_vocal.harmonic_product_score = 10.0f;
+	bright_vocal.third_octave_ratio = 0.01f;
+		bright_vocal.harmonic_ratios = {1.0f, 0.59f, 1.86f, 0.29f, 0.15f};
+		const NoteCandidateList bright_vocal_candidates =
+			full_mix_display_candidates(bright_vocal_ownership, FullMixDisplayRow::Vocal,
+							   &raw_powers);
+		runner.expect(candidate_list_has_midi(bright_vocal_candidates, midi),
+				  "raw shared pitch fallback preserves a bright vocal fundamental owned by Other");
+		runner.expect(candidate_score_for_midi(bright_vocal_candidates, midi) > 1.0f,
+				  "raw shared pitch fallback promotes the bright vocal fundamental over its harmonic alias");
+
+		FullMixOwnership borderline_vocal_ownership;
+		borderline_vocal_ownership.debug_candidate_count = 1;
+		FullMixDebugCandidate &borderline_vocal = borderline_vocal_ownership.debug_candidates[0];
+		borderline_vocal.midi = 59;
+	borderline_vocal.owner = InstrumentKind::Guitar;
+	borderline_vocal.ownership_confidence = 0.82f;
+	borderline_vocal.guitar_score = 0.82f;
+	borderline_vocal.vocal_score = 0.34f;
+		borderline_vocal.spectral_level = 0.57f;
+		borderline_vocal.pitch_confidence = 0.42f;
+		borderline_vocal.periodicity = 0.77f;
+		borderline_vocal.harmonic_fit_error = 0.33f;
+		borderline_vocal.local_noise_level = 0.26f;
+		borderline_vocal.spectral_centroid = 0.28f;
+	borderline_vocal.harmonicity = 1.40f;
+	borderline_vocal.harmonic_product_score = 10.0f;
+	borderline_vocal.third_octave_ratio = 0.01f;
+		borderline_vocal.harmonic_ratios = {1.0f, 0.18f, 0.12f, 0.08f, 0.04f};
+		std::array<float, kNoteProbeCount> borderline_raw_powers = {};
+		set_probe_level(borderline_raw_powers, borderline_vocal.midi, 0.24f);
+		const NoteCandidateList borderline_vocal_candidates =
+			full_mix_display_candidates(borderline_vocal_ownership, FullMixDisplayRow::Vocal,
+							   &borderline_raw_powers);
+		runner.expect(candidate_list_has_midi(borderline_vocal_candidates, borderline_vocal.midi),
+				  "raw shared pitch fallback preserves a noisy but coherent vocal-range fundamental");
+	runner.expect(candidate_score_for_midi(borderline_vocal_candidates, borderline_vocal.midi) > 1.0f,
+				  "raw shared pitch fallback gives a noisy coherent vocal fundamental strong evidence");
+
+	FullMixOwnership raw_exact_ownership;
+	std::array<float, kNoteProbeCount> raw_exact_powers = {};
+	set_probe_level(raw_exact_powers, 72, 1.0f);
+	set_probe_level(raw_exact_powers, 71, 0.20f);
+	set_probe_level(raw_exact_powers, 73, 0.12f);
+	NoteCandidateList raw_keyboard_candidates;
+	append_full_mix_raw_exact_pitch_candidates(raw_keyboard_candidates, raw_exact_ownership,
+													 FullMixDisplayRow::Keyboard, raw_exact_powers);
+	runner.expect(candidate_list_has_midi(raw_keyboard_candidates, 72),
+				  "exact raw Keyboard pitch is recovered without a classifier candidate");
+        NoteCandidateList raw_guitar_candidates;
+        append_full_mix_raw_exact_pitch_candidates(raw_guitar_candidates, raw_exact_ownership,
+                                                    FullMixDisplayRow::Guitar, raw_exact_powers);
+        runner.expect(candidate_list_has_midi(raw_guitar_candidates, 72),
+                      "exact raw Guitar pitch is recovered without a classifier candidate");
+
+        NoteCandidateList raw_vocal_candidates;
+        append_full_mix_raw_exact_pitch_candidates(raw_vocal_candidates, raw_exact_ownership,
+                                                    FullMixDisplayRow::Vocal, raw_exact_powers);
+        runner.expect(candidate_list_has_midi(raw_vocal_candidates, 72),
+                      "exact raw Vocal pitch is recovered without a classifier candidate");
+        runner.expect(candidate_score_for_midi(raw_vocal_candidates, 72) > 1.0f,
+                      "exact raw Vocal pitch receives strong display evidence");
+    }
+
+void check_raw_supported_guitar_display_recovery(Runner &runner)
+{
+	constexpr int lower_midi = 45;
+	constexpr int upper_midi = lower_midi + 12;
+	FullMixOwnership ownership = {};
+	ownership.debug_candidate_count = 1;
+	FullMixDebugCandidate &debug = ownership.debug_candidates[0];
+	debug.midi = upper_midi;
+	debug.owner = InstrumentKind::Other;
+	debug.guitar_score = 0.13f;
+	debug.other_score = 0.87f;
+
+	std::array<float, kNoteProbeCount> tuned_powers = {};
+	set_probe_level(tuned_powers, lower_midi, 0.90f);
+	set_probe_level(tuned_powers, upper_midi, 1.00f);
+	set_probe_level(tuned_powers, upper_midi + 12, 8.00f);
+	NoteCandidateList candidates;
+	restore_raw_supported_guitar_display_candidates(candidates, ownership, tuned_powers);
+	runner.expect(candidate_list_has_midi(candidates, lower_midi),
+			      "raw guitar display recovery: expected strong lower fundamental mirror");
+
+	set_probe_level(tuned_powers, lower_midi, 0.10f);
+	candidates = {};
+	restore_raw_supported_guitar_display_candidates(candidates, ownership, tuned_powers);
+	runner.expect(!candidate_list_has_midi(candidates, lower_midi),
+			      "raw guitar display recovery: expected weak lower probe to stay out");
+
+	debug.owner = InstrumentKind::Keyboard;
+	debug.guitar_score = 0.0f;
+	tuned_powers = {};
+	set_probe_level(tuned_powers, lower_midi, 0.90f);
+	set_probe_level(tuned_powers, upper_midi, 1.00f);
+	candidates = {};
+	restore_raw_supported_guitar_display_candidates(candidates, ownership, tuned_powers);
+	runner.expect(candidate_list_has_midi(candidates, lower_midi),
+			      "raw guitar display recovery: expected non-vocal pitched alias to remain visible");
+}
+
+void check_shared_pitch_vocal_display_recovery(Runner &runner)
+{
+	FullMixOwnership ownership = {};
+	ownership.debug_candidate_count = 1;
+	FullMixDebugCandidate &debug = ownership.debug_candidates[0];
+	debug.owner = InstrumentKind::Keyboard;
+	debug.midi = 57;
+	debug.keyboard_score = 0.70f;
+	debug.vocal_score = 0.0f;
+	debug.spectral_level = 1.0f;
+	debug.pitch_confidence = 0.82f;
+	debug.periodicity = 0.84f;
+	debug.harmonic_fit_error = 0.20f;
+	debug.local_noise_level = 0.18f;
+	debug.spectral_centroid = 0.34f;
+	debug.harmonic_ratios = {1.0f, 0.18f, 0.65f, 0.15f, 0.05f};
+	ownership.global_note_levels[static_cast<std::size_t>(57 - kFirstMidi)] = 1.0f;
+	ownership.guitar_candidates.push_back(NoteCandidate{57, 0.77f, 0.77f});
+	ownership.other_candidates.push_back(NoteCandidate{57, 0.95f, 0.95f});
+
+	runner.expect(full_mix_shared_pitch_vocal_display_supported(debug, ownership, 57),
+			  "shared vocal pitch: expected a strong exact-pitch display recovery");
+	FullMixDebugCandidate clean_high_instrument = debug;
+	clean_high_instrument.owner = InstrumentKind::Ambiguous;
+	clean_high_instrument.keyboard_score = 0.0f;
+	clean_high_instrument.vocal_score = 0.0f;
+	clean_high_instrument.spectral_centroid = 0.076f;
+	clean_high_instrument.harmonic_ratios = {1.0f, 0.12f, 0.037f, 0.015f, 0.0f};
+	runner.expect(!full_mix_shared_pitch_vocal_display_supported(clean_high_instrument, ownership, 57),
+			  "shared vocal pitch: expected clean high instrumental shape to stay out");
+	runner.expect(full_mix_display_mirror_supported(FullMixDisplayRow::Vocal, debug, ownership, 57),
+			  "shared vocal pitch: expected Vocal mirror support");
+	NoteCandidateList candidates;
+	add_full_mix_display_mirror(candidates, ownership, debug, FullMixDisplayRow::Vocal);
+	runner.expect(candidate_list_has_midi(candidates, 57),
+			  "shared vocal pitch: expected Vocal candidate after mirror assembly");
+	NoteGrid protected_vocal_grid = {};
+	set_midi(protected_vocal_grid, 57, 0.24f);
+	InstrumentState protected_vocal_state = {};
+	NoteGrid protected_keyboard_grid = {};
+	set_midi(protected_keyboard_grid, 57, 0.40f);
+	suppress_named_owned_same_pitch_vocal_shadows(protected_vocal_grid, protected_vocal_state,
+								  protected_keyboard_grid, ownership,
+								  InstrumentKind::Keyboard, -1);
+	runner.expect(note_grid_midi_visual_level(protected_vocal_grid, 57) > 0.0f,
+				  "shared vocal pitch: expected exact-pitch Vocal mirror to survive shadow cleanup");
+	debug.midi = 69;
+	ownership.guitar_candidates.push_back(NoteCandidate{57, 0.77f, 0.77f});
+	ownership.other_candidates.push_back(NoteCandidate{57, 0.95f, 0.95f});
+	runner.expect(full_mix_display_mirror_midi(FullMixDisplayRow::Vocal, debug, ownership) == 57,
+			  "shared vocal pitch: expected octave alias without lower global envelope");
+	runner.expect(full_mix_shared_pitch_vocal_display_protected(ownership, 57),
+			  "shared vocal pitch: expected cleanup protection for an octave alias");
+
+	ownership.guitar_candidates.count = 0;
+	ownership.other_candidates.count = 0;
+	runner.expect(!full_mix_shared_pitch_vocal_display_supported(debug, ownership, 57),
+			  "shared vocal pitch: expected no recovery without a competing measured pitch");
+	debug.vocal_rejected_for_polyphony = true;
+	ownership.guitar_candidates.push_back(NoteCandidate{57, 0.80f, 0.80f});
+	runner.expect(!full_mix_shared_pitch_vocal_display_supported(debug, ownership, 57),
+			  "shared vocal pitch: expected polyphony rejection to remain authoritative");
+}
+
+void check_root_initial_lock_window(Runner &runner)
+{
+	runner.expect(!root_initial_lock_ready(1, 150, 0.10f),
+		      "root tracking: one 100 ms vote must not lock the initial root");
+	runner.expect(root_initial_lock_ready(10, 150, 0.10f),
+		      "root tracking: one second of stable votes should lock the initial root");
+	runner.expect(root_initial_lock_ready(2, 2, 0.10f),
+		      "root tracking: a shorter configured window should cap the initial lock");
+	runner.expect(!root_initial_lock_ready(0, 150, 0.10f),
+		      "root tracking: an empty vote window must not lock the initial root");
+}
+
+void check_tempo_peak_refractory(Runner &runner)
+{
+	runner.expect(tempo_peak_too_close(0.10f, 0.0f),
+			  "tempo peak refractory: adjacent 100 ms crests must merge");
+	runner.expect(!tempo_peak_too_close(0.16f, 0.0f),
+			  "tempo peak refractory: exact 160 ms boundary must remain distinct");
+	runner.expect(!tempo_peak_too_close(0.0f, 0.10f),
+			  "tempo peak refractory: non-forward time must not merge");
+}
+
+void check_tempo_switch_confirmation_policy(Runner &runner)
+{
+	runner.expect(
+		std::abs(tempo_switch_confirmation_seconds(true, false, true) - 0.70f) < 0.001f,
+		"tempo switch policy: harmonic rivals retain the long hold");
+	runner.expect(
+		std::abs(tempo_switch_confirmation_seconds(true, false, false) - 0.70f) < 0.001f,
+		"tempo switch policy: weak harmonic rival must retain the long hold");
+	runner.expect(
+		std::abs(tempo_switch_confirmation_seconds(true, true, false) - 0.14f) < 0.001f,
+		"tempo switch policy: corrected midtempo grid keeps its short confirmation");
+	runner.expect(
+		std::abs(tempo_switch_confirmation_seconds(false, false, true) - 0.14f) < 0.001f,
+		"tempo switch policy: directly supported ordinary change stays responsive");
+	runner.expect(
+		std::abs(tempo_switch_confirmation_seconds(false, false, false) - 0.32f) < 0.001f,
+		"tempo switch policy: uncertain ordinary change keeps a grace period");
+}
+
+void check_full_mix_secondary_display_candidate_recovery(Runner &runner)
+{
+	FullMixOwnership ownership;
+	FullMixDebugCandidate &debug = ownership.debug_candidates[0];
+	debug.midi = 64;
+	debug.owner = InstrumentKind::Keyboard;
+	debug.ownership_confidence = 0.86f;
+	debug.keyboard_score = 0.92f;
+	debug.guitar_score = 0.68f;
+	ownership.debug_candidate_count = 1;
+
+	runner.expect(
+		full_mix_secondary_display_supported(debug, FullMixDisplayRow::Guitar),
+		"full-mix secondary display: strong guitar timbre must survive keyboard ownership");
+	runner.expect(
+		!full_mix_secondary_display_supported(debug, FullMixDisplayRow::Vocal),
+		"full-mix secondary display: unsupported vocal alternative must stay out");
+
+	NoteGrid guitar;
+	restore_full_mix_secondary_display_candidates(
+		guitar, ownership, FullMixDisplayRow::Guitar, 0.20f, 6);
+	runner.expect(
+		note_grid_has_midi(guitar, 64),
+		"full-mix secondary display: accepted guitar candidate must be visible");
+
+	debug.guitar_score = 0.20f;
+	runner.expect(
+		!full_mix_secondary_display_supported(debug, FullMixDisplayRow::Guitar),
+		"full-mix secondary display: weak timbre alternative must stay out");
+	debug.guitar_score = 0.68f;
+	debug.midi = kGuitarMinMidi - 1;
+	runner.expect(
+		!full_mix_secondary_display_supported(debug, FullMixDisplayRow::Guitar),
+		"full-mix secondary display: out-of-range guitar pitch must stay out");
+}
+
+void check_low_guitar_owned_bass_display_recovery(Runner &runner)
+{
+	FullMixDebugCandidate candidate = {};
+	candidate.owner = InstrumentKind::Guitar;
+	candidate.midi = 40;
+	candidate.ownership_confidence = 1.0f;
+	candidate.guitar_score = 1.0f;
+	candidate.spectral_level = 1.0f;
+	candidate.pitch_confidence = 0.69f;
+	candidate.periodicity = 0.69f;
+	candidate.harmonicity = 0.83f;
+	candidate.harmonic_fit_error = 0.08f;
+	candidate.spectral_centroid = 0.25f;
+	candidate.local_noise_level = 0.56f;
+	candidate.harmonic_ratios = {1.0f, 0.56f, 0.17f, 0.08f, 0.04f};
+	runner.expect(full_mix_debug_bass_display_supported(candidate),
+		      "low guitar-owned bass: expected noisy E2 fundamental recovery");
+
+	FullMixOwnership ownership = {};
+	ownership.debug_candidate_count = 1;
+	ownership.debug_candidates[0] = candidate;
+	NoteGrid bass_grid;
+	NoteGrid guitar_grid;
+	InstrumentState bass_state = {};
+	write_note_grid_cell(bass_grid, NoteCandidate{40, 0.50f}, 1.0f, 1.0f);
+	write_note_grid_cell(guitar_grid, NoteCandidate{40, 1.0f}, 1.0f, 1.0f);
+	suppress_guitar_dominant_same_pitch_bass_shadows(
+		bass_grid, bass_state, guitar_grid, ownership, -1, false);
+	runner.expect(note_grid_has_midi(bass_grid, 40),
+		      "low guitar-owned bass: cleanup must preserve the recovered bass row");
+
+	candidate.midi = 44;
+	runner.expect(!full_mix_debug_bass_display_supported(candidate),
+		      "low guitar-owned bass: expected recovery to stay within measured range");
+}
+
+void check_live_drum_context_arbitration(Runner &runner)
+{
+	runner.expect(
+		music_analyzer::update_live_drum_context(0.0f, 0.72f, true) >= 0.71f,
+		"live drum context: strong current hit must seed context");
+	runner.expect(
+		music_analyzer::update_live_drum_context(0.72f, 0.0f, true) >= 0.59f,
+		"live drum context: one missed frame must retain recent context");
+	runner.expect(
+		music_analyzer::preserved_live_drum_cap(0.72f, 0.80f, 0.40f, true, false) >= 0.62f,
+		"live drum context: established secondary hit must resist primary cap");
+	runner.expect(
+		music_analyzer::preserved_live_drum_cap(0.20f, 0.80f, 0.40f, true, false) == 0.40f,
+		"live drum context: unconfirmed context must not bypass cap");
+	runner.expect(
+		music_analyzer::preserved_live_drum_cap(0.72f, 0.80f, 0.40f, false, false) == 0.40f,
+		"live drum context: isolated input must keep existing arbitration");
+	runner.expect(
+		music_analyzer::preserved_live_drum_cap(0.72f, 0.80f, 0.40f, true, true) == 0.40f,
+		"live drum context: one-shot fixtures must keep existing arbitration");
+}
+
+void check_generic_tonal_drum_bleed(Runner &runner)
+{
+	runner.expect(
+		music_analyzer::should_suppress_generic_tonal_drum_bleed(true, false, true),
+		"generic tonal drum bleed: full-mix unlabelled tone must be suppressed");
+	runner.expect(
+		!music_analyzer::should_suppress_generic_tonal_drum_bleed(true, true, true),
+		"generic tonal drum bleed: named drum source must retain calibration");
+	runner.expect(
+		!music_analyzer::should_suppress_generic_tonal_drum_bleed(true, false, false),
+		"generic tonal drum bleed: corroborated transient must retain detection");
+		runner.expect(
+		!music_analyzer::should_suppress_generic_tonal_drum_bleed(false, false, true),
+		"generic tonal drum bleed: isolated mode must retain existing behavior");
+	runner.expect(
+		music_analyzer::should_suppress_generic_cymbal_cluster_bleed(true, false, 0.70f, 0.65f,
+												0.72f, 0.05f),
+			"generic cymbal cluster: empty generic cymbal probes must be suppressed");
+	runner.expect(
+		!music_analyzer::should_suppress_generic_cymbal_cluster_bleed(true, true, 0.70f, 0.65f,
+												0.72f, 0.05f),
+			"generic cymbal cluster: named drum source must retain calibration");
+	runner.expect(
+		!music_analyzer::should_suppress_generic_cymbal_cluster_bleed(true, false, 0.70f, 0.65f,
+												0.72f, 0.12f),
+			"generic cymbal cluster: supported raw cymbal evidence must remain visible");
+	runner.expect(
+		!music_analyzer::should_suppress_generic_cymbal_cluster_bleed(false, false, 0.70f, 0.65f,
+																0.72f, 0.05f),
+			"generic cymbal cluster: isolated mode must retain existing behavior");
+	runner.expect(
+		music_analyzer::should_suppress_generic_unsupported_drum_bleed(
+			true, false, false, 0.34f, 1.20f, 1.42f),
+		"generic unsupported drum bleed: unlabelled unsupported row must be suppressed");
+	runner.expect(
+		!music_analyzer::should_suppress_generic_unsupported_drum_bleed(
+			true, true, false, 0.34f, 1.20f, 1.42f),
+		"generic unsupported drum bleed: named drum source must retain calibration");
+	runner.expect(
+		!music_analyzer::should_suppress_generic_unsupported_drum_bleed(
+			true, false, true, 0.34f, 1.20f, 1.42f),
+		"generic unsupported drum bleed: supported shape must remain visible");
+	runner.expect(
+		!music_analyzer::should_suppress_generic_unsupported_drum_bleed(
+			true, false, false, 0.34f, 1.42f, 1.42f),
+		"generic unsupported drum bleed: threshold-reaching score must remain visible");
+	runner.expect(
+		!music_analyzer::should_suppress_generic_unsupported_drum_bleed(
+			false, false, false, 0.34f, 1.20f, 1.42f),
+		"generic unsupported drum bleed: isolated mode must retain existing behavior");
+	runner.expect(
+				music_analyzer::should_suppress_generic_low_band_pitched_kick_bleed(
+						true, false, true, false, true, false, 0.85f, 0.90f, 0.12f, 0.03f, 0.08f, 1.0f),
+		"generic pitched kick bleed: low-band vocal tail must be suppressed");
+	runner.expect(
+				!music_analyzer::should_suppress_generic_low_band_pitched_kick_bleed(
+						true, true, true, false, true, false, 0.85f, 0.90f, 0.12f, 0.03f, 0.08f, 1.0f),
+		"generic pitched kick bleed: named drum source must retain calibration");
+	runner.expect(
+				!music_analyzer::should_suppress_generic_low_band_pitched_kick_bleed(
+						true, false, true, false, true, true, 0.85f, 0.90f, 0.12f, 0.03f, 0.08f, 1.0f),
+		"generic pitched kick bleed: corroborated non-kick shape must remain visible");
+	runner.expect(
+				!music_analyzer::should_suppress_generic_low_band_pitched_kick_bleed(
+						true, false, true, false, true, false, 0.85f, 0.90f, 0.12f, 0.03f, 0.18f, 1.0f),
+		"generic pitched kick bleed: kick click evidence must remain visible");
+	runner.expect(
+				!music_analyzer::should_suppress_generic_low_band_pitched_kick_bleed(
+						true, false, false, false, true, false, 0.85f, 0.90f, 0.12f, 0.03f, 0.08f, 1.0f),
+		"generic pitched kick bleed: unpitched kick must retain generic detection");
+	runner.expect(
+				!music_analyzer::should_suppress_generic_low_band_pitched_kick_bleed(
+						false, false, true, false, true, false, 0.85f, 0.90f, 0.12f, 0.03f, 0.08f, 1.0f),
+		"generic pitched kick bleed: isolated mode must retain existing behavior");
+	runner.expect(
+		music_analyzer::should_suppress_source_hinted_vocal_drum_bleed(true, false, true, 0.70f),
+		"vocal source drum bleed: explicit vocal source must suppress unlabelled row");
+	runner.expect(
+		!music_analyzer::should_suppress_source_hinted_vocal_drum_bleed(true, true, true, 0.70f),
+		"vocal source drum bleed: named drum source must retain kit detection");
+	runner.expect(
+		!music_analyzer::should_suppress_source_hinted_vocal_drum_bleed(true, false, false, 0.70f),
+		"vocal source drum bleed: generic full mix must retain existing detection");
+	runner.expect(
+		!music_analyzer::should_suppress_source_hinted_vocal_drum_bleed(false, false, true, 0.70f),
+		"vocal source drum bleed: isolated mode must retain existing behavior");
+	runner.expect(
+		music_analyzer::should_suppress_generic_high_confidence_vocal_drum_bleed(
+			true, false, 0.90f, false, 1.0f, 0.70f),
+		"generic confident vocal drum bleed: quiet generic kit row must be suppressed");
+	runner.expect(
+		!music_analyzer::should_suppress_generic_high_confidence_vocal_drum_bleed(
+			true, false, 0.899f, false, 1.0f, 0.70f),
+		"generic confident vocal drum bleed: confidence below boundary must remain visible");
+	runner.expect(
+		!music_analyzer::should_suppress_generic_high_confidence_vocal_drum_bleed(
+			true, false, 0.95f, true, 1.0f, 0.70f),
+		"generic confident vocal drum bleed: corroborated transient must remain visible");
+	runner.expect(
+		!music_analyzer::should_suppress_generic_high_confidence_vocal_drum_bleed(
+			true, true, 0.95f, false, 1.0f, 0.70f),
+		"generic confident vocal drum bleed: named drum source must retain calibration");
+	runner.expect(
+		!music_analyzer::should_suppress_generic_high_confidence_vocal_drum_bleed(
+			false, false, 0.95f, false, 1.0f, 0.70f),
+		"generic confident vocal drum bleed: isolated mode must retain existing behavior");
+	runner.expect(
+		!music_analyzer::should_suppress_generic_high_confidence_vocal_drum_bleed(
+			true, false, 0.95f, false, 1.0f, 0.30f),
+		"generic confident vocal drum bleed: display-floor row must remain unchanged");
+	runner.expect(
+		!music_analyzer::should_suppress_generic_high_confidence_vocal_drum_bleed(
+			true, false, 0.95f, false, 1.11f, 0.70f),
+		"generic confident vocal drum bleed: measurable transient ratio must remain visible");
+	runner.expect(
+		music_analyzer::should_suppress_generic_voiced_drum_bleed(
+			true, false, true, false, 1.20f, 0.70f),
+		"generic voiced drum bleed: quiet non-kick row without a transient must be suppressed");
+	runner.expect(
+		!music_analyzer::should_suppress_generic_voiced_drum_bleed(
+			true, false, true, true, 1.20f, 0.70f),
+		"generic voiced drum bleed: corroborated transient must remain visible");
+	runner.expect(
+		!music_analyzer::should_suppress_generic_voiced_drum_bleed(
+			true, true, true, false, 1.20f, 0.70f),
+		"generic voiced drum bleed: named drum source must retain calibration");
+	runner.expect(
+		!music_analyzer::should_suppress_generic_voiced_drum_bleed(
+			true, false, true, false, 1.26f, 0.70f),
+		"generic voiced drum bleed: stronger transient ratio must remain visible");
+	runner.expect(
+				music_analyzer::should_suppress_generic_tonal_non_kick_drum_bleed(true, false, true, false, false,
+															0.70f),
+		"generic tonal non-kick drum bleed: unlabelled soft tonal row must be suppressed");
+	runner.expect(
+				music_analyzer::should_suppress_generic_tonal_non_kick_drum_bleed(true, false, true, false, true,
+															0.70f),
+		"generic tonal non-kick drum bleed: vocal harmonic shape must not bypass suppression");
+	runner.expect(
+				!music_analyzer::should_suppress_generic_tonal_non_kick_drum_bleed(true, false, true, false, true,
+															0.70f, 1.30f),
+		"generic tonal non-kick drum bleed: supported soft crest must remain visible");
+	runner.expect(
+				music_analyzer::should_suppress_generic_tonal_non_kick_drum_bleed(true, false, true, false, true,
+															0.70f, 1.10f),
+		"generic tonal non-kick drum bleed: supported low crest must be suppressed");
+	runner.expect(
+				!music_analyzer::should_suppress_generic_tonal_non_kick_drum_bleed(true, false, true, true, false,
+															0.70f),
+		"generic tonal non-kick drum bleed: corroborated transient must remain visible");
+	runner.expect(
+				!music_analyzer::should_suppress_generic_tonal_non_kick_drum_bleed(true, true, true, false, false,
+															0.70f),
+		"generic tonal non-kick drum bleed: named drum source must retain calibration");
+	runner.expect(
+				!music_analyzer::should_suppress_generic_tonal_non_kick_drum_bleed(true, false, true, false, false,
+															0.30f),
+		"generic tonal non-kick drum bleed: display-floor row must remain unchanged");
+	runner.expect(
+		music_analyzer::should_suppress_generic_pitched_empty_drum_band_bleed(
+			true, false, true, true, 0.95f, 0.01f, 0.31f, 0.26f, 0.20f, 0.54f),
+		"generic empty drum band: pitched onset bleed must be suppressed");
+	runner.expect(
+		!music_analyzer::should_suppress_generic_pitched_empty_drum_band_bleed(
+			true, false, true, true, 0.95f, 0.08f, 0.31f, 0.26f, 0.20f, 0.54f),
+		"generic empty drum band: measured class band must remain visible");
+	runner.expect(
+		!music_analyzer::should_suppress_generic_pitched_empty_drum_band_bleed(
+			true, true, true, true, 0.95f, 0.01f, 0.31f, 0.26f, 0.20f, 0.54f),
+		"generic empty drum band: named drum source must retain calibration");
+	runner.expect(
+		!music_analyzer::should_suppress_generic_pitched_empty_drum_band_bleed(
+			true, false, true, true, 0.95f, 0.01f, 0.31f, 0.50f, 0.20f, 0.30f),
+		"generic empty drum band: low-band hit must retain existing detection");
+	runner.expect(
+		music_analyzer::should_suppress_generic_monophonic_pitched_drum_bleed(
+			true, false, 1, 0.60f, 1.55f, 1.90f, 0.08f, 0.76f, 0.16f),
+		"generic monophonic pitched drum bleed: weak mid-dominant tone must be suppressed");
+	runner.expect(
+		music_analyzer::should_suppress_generic_monophonic_pitched_drum_bleed(
+			true, false, 1, 0.60f, 1.55f, 1.90f, 0.60f, 0.33f, 0.07f),
+		"generic monophonic pitched drum bleed: weak low-dominant tone must be suppressed");
+	runner.expect(
+		!music_analyzer::should_suppress_generic_monophonic_pitched_drum_bleed(
+			true, false, 2, 0.60f, 1.55f, 1.90f, 0.08f, 0.76f, 0.16f),
+		"generic monophonic pitched drum bleed: polyphonic mix must retain detection");
+	runner.expect(
+		!music_analyzer::should_suppress_generic_monophonic_pitched_drum_bleed(
+			true, true, 1, 0.60f, 1.55f, 1.90f, 0.08f, 0.76f, 0.16f),
+		"generic monophonic pitched drum bleed: named drum source must retain calibration");
+	runner.expect(
+		!music_analyzer::should_suppress_generic_monophonic_pitched_drum_bleed(
+			true, false, 1, 0.60f, 1.95f, 1.90f, 0.08f, 0.76f, 0.16f),
+		"generic monophonic pitched drum bleed: sharp transient must retain detection");
+}
+
+void check_direct_display_prioritizes_owned_candidates(Runner &runner)
+{
+	NoteCandidateList candidates;
+	candidates.push_back(NoteCandidate{72, 1.0f, 0.20f, true});
+	candidates.push_back(NoteCandidate{60, 0.15f, 0.75f, false});
+	prioritize_confident_direct_display_candidates(candidates, 0.55f);
+
+	NoteGrid grid;
+	InstrumentState state = {};
+	set_instrument_note_set_from_candidates(grid, state, candidates, -1, 1.0f, 0.10f, 1);
+	runner.expect(note_grid_has_midi(grid, 60),
+			  "direct display priority: expected owned direct note to win over a mirror");
+	runner.expect(!note_grid_has_midi(grid, 72),
+			  "direct display priority: expected displaced mirror to stay out of the one-note view");
+}
+
+void check_vocal_mirror_confidence_boundary(Runner &runner)
+{
+	FullMixOwnership ownership = {};
+	static constexpr int kMidi = 60;
+	runner.expect(
+		!production_full_mix_vocal_mirror_candidate_allowed(ownership, kMidi, 0.24f),
+		"vocal mirror boundary: expected unconfirmed 0.24 mirror to stay out");
+	ownership.vocal[static_cast<std::size_t>(kMidi - kFirstMidi)] = true;
+	runner.expect(
+		production_full_mix_vocal_mirror_candidate_allowed(ownership, kMidi, 0.24f),
+		"vocal mirror boundary: expected confirmed Vocal row to retain its boundary candidate");
+	runner.expect(
+		production_full_mix_vocal_mirror_candidate_allowed(FullMixOwnership{}, kMidi, 0.25f),
+		"vocal mirror boundary: expected stronger mirror evidence to remain available");
+}
+
+void check_shared_pitch_vocal_requires_voice_evidence(Runner &runner)
+{
+	FullMixOwnership ownership = {};
+	ownership.other_candidates.push_back(NoteCandidate{60, 0.80f, 0.90f, false});
+	FullMixDebugCandidate debug = {};
+	debug.owner = InstrumentKind::Other;
+	debug.midi = 60;
+	debug.vocal_score = 0.0f;
+	debug.spectral_level = 0.90f;
+	debug.pitch_confidence = 0.90f;
+	debug.periodicity = 0.80f;
+	debug.harmonic_fit_error = 0.20f;
+	debug.spectral_centroid = 0.20f;
+	debug.local_noise_level = 0.10f;
+	debug.harmonic_ratios[1] = 0.20f;
+	debug.harmonic_ratios[2] = 0.10f;
+
+	runner.expect(
+		!full_mix_shared_pitch_vocal_display_supported(debug, ownership, 60),
+		"shared Vocal pitch: expected an unprofiled zero-score instrumental to stay out");
+	debug.vocal_tone_profile_supported = true;
+	runner.expect(
+		full_mix_shared_pitch_vocal_display_supported(debug, ownership, 60),
+		"shared Vocal pitch: expected a profile-backed recovery to remain available");
+	debug.vocal_tone_profile_supported = false;
+	debug.owner = InstrumentKind::Ambiguous;
+	runner.expect(
+		!full_mix_shared_pitch_vocal_display_supported(debug, ownership, 60),
+		"shared Vocal pitch: expected an unprofiled zero-score ambiguous owner to stay out");
+}
+
+void check_low_mid_vocal_recovery_requires_voice_evidence(Runner &runner)
+{
+	FullMixDebugCandidate instrumental_b3 = {};
+	instrumental_b3.owner = InstrumentKind::Guitar;
+	instrumental_b3.midi = 59;
+	instrumental_b3.spectral_level = 0.95f;
+	instrumental_b3.pitch_confidence = 0.90f;
+	instrumental_b3.periodicity = 0.82f;
+	instrumental_b3.harmonic_fit_error = 0.08f;
+	instrumental_b3.local_noise_level = 0.08f;
+	instrumental_b3.spectral_centroid = 0.20f;
+	instrumental_b3.spectral_slope = 0.16f;
+	instrumental_b3.harmonic_product_score = 12.0f;
+	instrumental_b3.harmonic_ratios = {1.0f, 0.30f, 0.10f, 0.04f, 0.02f};
+	runner.expect(
+		!full_mix_low_mid_vocal_recovery_supported(instrumental_b3),
+		"low-mid Vocal recovery: expected an unprofiled instrumental B3 to stay hidden");
+
+	FullMixDebugCandidate profiled_voice = instrumental_b3;
+	profiled_voice.vocal_score = 0.20f;
+	profiled_voice.vocal_tone_profile_supported = true;
+	runner.expect(
+		full_mix_low_mid_vocal_recovery_supported(profiled_voice),
+		"low-mid Vocal recovery: expected a profiled low-register voice to remain supported");
+}
+
+void check_compact_mid_voice_profile_boundary(Runner &runner)
+{
+	NoteEvidence compact_voice = {};
+	compact_voice.spectral_level = 1.0f;
+	compact_voice.pitch_confidence = 0.89f;
+	compact_voice.periodicity = 0.83f;
+	compact_voice.harmonic_fit_error = 0.04f;
+	compact_voice.local_noise_level = 0.15f;
+	compact_voice.spectral_centroid = 0.24f;
+        compact_voice.spectral_slope = 0.26f;
+        compact_voice.simultaneous_onset = 0.25f;
+        compact_voice.pitch_stability = 0.42f;
+        compact_voice.harmonic_ratios = {1.0f, 0.32f, 0.25f, 0.05f, 0.04f};
+        runner.expect(
+            full_mix_vocal_tone_profile_supported(compact_voice, 60, 0.32f, 0.25f, 0.05f, 0.04f),
+            "compact Vocal profile: expected a settled mid voice to be admitted");
+        compact_voice.ownership_scores[static_cast<std::size_t>(InstrumentKind::Vocal)] = 0.70f;
+        runner.expect(
+            full_mix_direct_vocal_owner_supported(compact_voice, 60),
+            "compact Vocal profile: expected the full-mix owner gate to retain the admitted voice");
+
+        compact_voice.pitch_confidence = 0.70f;
+        runner.expect(
+		!full_mix_vocal_tone_profile_supported(compact_voice, 60, 0.32f, 0.25f, 0.05f, 0.04f),
+		"compact Vocal profile: expected weak pitch confidence to stay rejected");
+	compact_voice.local_noise_level = 0.15f;
+	compact_voice.pitch_confidence = 0.89f;
+	compact_voice.simultaneous_onset = 0.45f;
+	runner.expect(
+		!full_mix_vocal_tone_profile_supported(compact_voice, 60, 0.32f, 0.25f, 0.05f, 0.04f),
+		"compact Vocal profile: expected crowded onset to stay rejected");
+}
+
+void check_misrouted_vocal_harmonic_stack_boundary(Runner &runner)
+{
+	FullMixDebugCandidate voice = {};
+	voice.midi = 60;
+	voice.spectral_level = 0.92f;
+	voice.pitch_confidence = 0.89f;
+	voice.periodicity = 0.78f;
+	voice.harmonic_fit_error = 0.06f;
+	voice.local_noise_level = 0.14f;
+	voice.spectral_centroid = 0.22f;
+	voice.spectral_slope = 0.18f;
+	voice.harmonic_ratios = {1.0f, 0.18f, 0.08f, 0.06f, 0.04f};
+	runner.expect(
+		full_mix_misrouted_vocal_harmonic_stack_supported(voice),
+		"misrouted Vocal profile: expected a voiced upper-harmonic tail to qualify for display recovery");
+
+	voice.harmonic_ratios = {1.0f, 0.32f, 0.05f, 0.03f, 0.002f};
+	runner.expect(
+		!full_mix_misrouted_vocal_harmonic_stack_supported(voice),
+		"misrouted Vocal profile: expected a clean guitar-like decay to stay rejected");
+	voice.harmonic_ratios = {1.0f, 0.08f, 0.05f, 0.006f, 0.001f};
+	runner.expect(
+		!full_mix_misrouted_vocal_harmonic_stack_supported(voice),
+		"misrouted Vocal profile: expected a clean piano-like decay to stay rejected");
+
+	voice.harmonic_ratios = {1.0f, 0.18f, 0.08f, 0.06f, 0.04f};
+	voice.local_noise_level = 0.40f;
+	runner.expect(
+		!full_mix_misrouted_vocal_harmonic_stack_supported(voice),
+		"misrouted Vocal profile: expected a noisy transient to stay rejected");
+}
+
 int run()
 {
 	Runner runner;
@@ -7297,6 +9589,9 @@ int run()
 	check_measured_ride_shape_recovery(runner);
     check_confirmed_exact_other_owner_display(runner);
 	check_measured_guitar_owned_b3_vocal_display_recovery(runner);
+	check_generic_full_mix_recovers_strong_raw_fundamental(runner);
+	check_raw_shared_pitch_display_fallback(runner);
+	check_raw_supported_guitar_display_recovery(runner);
 	mao::FullMixDebugCandidate sparse_vocal_octave_alias;
 	sparse_vocal_octave_alias.owner = mao::InstrumentKind::Vocal;
 	sparse_vocal_octave_alias.midi = 60;
@@ -7349,9 +9644,17 @@ int run()
 	check_shared_keyboard_display_recovers_strong_pitched_body(runner);
 	check_full_mix_direct_vocal_owner_requires_voice_evidence(runner);
 	check_misrouted_vocal_mirror_requires_classifier_evidence(runner);
+	check_soft_vocal_display_recovers_exact_midrange_pitch(runner);
+	check_sustained_other_owned_vocal_display_recovery(runner);
+	check_shared_pitch_vocal_display_recovery(runner);
+	check_clean_instrumental_vocal_mirror_blocks_misclassified_owner(runner);
+	check_vocal_confirmation_suppresses_all_pending_candidates(runner);
+	check_tracked_vocal_continuation(runner);
+	check_generic_vocal_display_confirmation(runner);
 	check_low_vocal_alias_requires_classifier_evidence(runner);
 	check_missing_low_acoustic_e1_keyboard_octave_alias(runner);
 	check_clean_acoustic_guitar_piano_confusion_recovery(runner);
+	check_ambiguous_full_mix_display_fallback(runner);
 	check_initial_generic_snare_onset_recovery(runner);
 	check_low_wind_other_octave_alias_without_lower_level(runner);
 	check_mid_acoustic_guitar_display_floor(runner);
@@ -7391,8 +9694,29 @@ int run()
 	check_probe_supported_guitar_source_dominant_seventh_aliases_after_prune(runner);
 	check_probe_supported_guitar_rootless_major_seventh_with_analysis_residue(runner);
 	check_probe_supported_guitar_rootless_minor_sixth_alias(runner);
+	check_note_tracking_temporal_stability(runner);
 	check_chord_tracking_preserves_equivalent_alias_order(runner);
 	check_chord_tracking_holds_partial_frames_and_clears_silence(runner);
+	check_chord_tracking_replaces_same_root_quality(runner);
+	check_chord_tracking_switches_on_strong_raw_change(runner);
+	check_global_chord_tracking_honors_selected_raw_change(runner);
+	check_chord_candidate_prefers_unambiguous_raw_common_chord(runner);
+	check_chord_suspension_requires_missing_third(runner);
+	check_chord_recovery_accepts_weak_keyboard_root(runner);
+	check_keyboard_minor_quality_survives_major_seventh_residue(runner);
+	check_keyboard_strong_minor_major_seventh_is_preserved(runner);
+	check_chord_candidate_prefers_same_root_smoothed_triad(runner);
+	check_initial_chord_confirmation_preserves_minor_third_evidence(runner);
+	check_keyboard_chord_keeps_a_weak_third(runner);
+	check_keyboard_chord_prefers_supported_plain_quality(runner);
+	check_keyboard_power_chord_recovers_buried_fifth(runner);
+	check_keyboard_power_chord_crosses_hand_span(runner);
+	check_keyboard_power_chord_recovers_weak_inverted_root(runner);
+	check_keyboard_power_chord_display_floor(runner);
+	check_keyboard_chord_recovers_wide_span_weak_dim(runner);
+	check_keyboard_quality_recovery_ignores_resonance(runner);
+	check_keyboard_chord_only_grid_recovers_weak_tone(runner);
+	check_keyboard_smoothed_grid_tolerates_chromatic_spill(runner);
 	check_ambiguous_guitar_power_quality_keeps_both_plain_aliases(runner);
 	check_display_guitar_power_opposite_quality_alias(runner);
 	check_compact_guitar_power_raw_profile_third_aliases(runner);
@@ -7415,25 +9739,32 @@ int run()
     check_missing_low_ambiguous_e1_f1_keyboard_octave_aliases(runner);
     check_other_owned_electronic_keyboard_alias_mirrors_upper_note(runner);
 	check_clean_organ_keyboard_alias_mirrors_supported_upper_note(runner);
-	check_low_electronic_bass_alias_promotes_fundamental_display(runner);
+	check_low_confidence_bass_octave_keyboard_alias_visual_cap(runner);
 	check_ambiguous_electronic_keyboard_promotes_exact_lower_octave(runner);
 	check_raw_supported_mid_keyboard_lower_octave_promotes_alias(runner);
 	check_measured_low_keyboard_octave_alias_becomes_primary(runner);
 	check_measured_low_keyboard_double_octave_alias_becomes_primary(runner);
 	check_lower_non_guitar_pitch_class_guitar_octave_shadow_uses_measured_levels(runner);
+	check_final_low_bass_harmonic_alias_cap(runner);
+	check_final_low_keyboard_display_recovery(runner);
 	check_non_guitar_owned_guitar_octave_alias_display_is_suppressed(runner);
 	check_other_dominant_same_pitch_guitar_display_is_pruned(runner);
 	check_other_dominant_octave_alias_guitar_display_is_pruned(runner);
 	check_display_ownership_scale_keeps_confirmed_mid_confidence_visible(runner);
+	check_direct_display_promotion_is_post_cleanup_only(runner);
 	check_stable_vocal_display_floor_keeps_score_and_confidence_in_sync(runner);
 	check_low_confidence_mirror_cell_uses_visual_floor_without_changing_level(runner);
 	check_note_smoothing_preserves_visual_floor_and_display_attenuation(runner);
 	check_low_acoustic_guitar_display_mirror_gets_bright_score_floor(runner);
-	check_high_clean_acoustic_guitar_display_mirror_gets_bright_score_floor(runner);
+    check_high_clean_acoustic_guitar_display_mirror_gets_bright_score_floor(runner);
+    check_moderate_guitar_owner_display_survives_shadow_cleanup(runner);
+    check_low_other_owned_guitar_mirror_survives_shadow_cleanup(runner);
 	check_existing_upper_clean_guitar_visual_note_is_brightened(runner);
 	check_existing_upper_keyboard_visual_note_profile(runner);
 	check_mixed_source_plain_chord_fallback(runner);
 	check_existing_ambiguous_upper_guitar_visual_note_is_brightened(runner);
+	check_verified_ambiguous_upper_guitar_mirror_keeps_contrast(runner);
+	check_ambiguous_upper_guitar_visual_cap_preserves_verified_pitch(runner);
 	check_existing_reed_brass_other_visual_note_is_brightened(runner);
 	check_other_owned_low_wind_alias_maps_to_lower_octave(runner);
 	check_ambiguous_smooth_violin_alias_maps_to_lower_octave(runner);
@@ -7442,8 +9773,23 @@ int run()
 	check_low_wind_other_octave_alias_promotes_raw_fundamental(runner);
 	check_low_wind_other_octave_alias_requires_upper_stack(runner);
 	check_measured_missing_low_sax_fundamental_is_promoted(runner);
+	check_mixed_other_harmonic_stack_recovers_low_fundamental(runner);
+	check_isolated_vocal_lower_harmonic_fundamental(runner);
 	check_harmonic_product_subharmonic_evidence(runner);
 	check_residual_polyphonic_pitch_set_recovery(runner);
+	check_root_initial_lock_window(runner);
+	check_tempo_peak_refractory(runner);
+	check_tempo_switch_confirmation_policy(runner);
+	check_full_mix_secondary_display_candidate_recovery(runner);
+	check_low_guitar_owned_bass_display_recovery(runner);
+	check_live_drum_context_arbitration(runner);
+	check_generic_tonal_drum_bleed(runner);
+	check_direct_display_prioritizes_owned_candidates(runner);
+	check_vocal_mirror_confidence_boundary(runner);
+	check_shared_pitch_vocal_requires_voice_evidence(runner);
+	check_low_mid_vocal_recovery_requires_voice_evidence(runner);
+	check_compact_mid_voice_profile_boundary(runner);
+	check_misrouted_vocal_harmonic_stack_boundary(runner);
 	if (runner.failures) {
 		std::fprintf(stderr, "analyzer_internal: %d/%d checks failed\n", runner.failures,
 			     runner.checks);

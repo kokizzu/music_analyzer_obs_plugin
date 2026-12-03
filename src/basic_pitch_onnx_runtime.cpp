@@ -1,8 +1,16 @@
 #include "basic_pitch_onnx_runtime.hpp"
 
-#if defined(__ANDROID__)
+#if defined(__ANDROID__) || defined(MAO_NO_ONNX_RUNTIME)
 
 namespace mao {
+
+namespace {
+#if defined(__ANDROID__)
+constexpr const char *kDisabledRuntimeMessage = "ONNX Runtime is unavailable in this Android build";
+#else
+constexpr const char *kDisabledRuntimeMessage = "ONNX Runtime is disabled in this build";
+#endif
+} // namespace
 
 BasicPitchOnnxRuntime::~BasicPitchOnnxRuntime()
 {
@@ -11,7 +19,7 @@ BasicPitchOnnxRuntime::~BasicPitchOnnxRuntime()
 
 bool BasicPitchOnnxRuntime::check_status(void *, const char *)
 {
-	last_error_ = "ONNX Runtime is unavailable in this Android build";
+	last_error_ = kDisabledRuntimeMessage;
 	return false;
 }
 
@@ -27,13 +35,13 @@ void BasicPitchOnnxRuntime::reset()
 bool BasicPitchOnnxRuntime::load(const char *, const char *)
 {
 	reset();
-	last_error_ = "ONNX Runtime is unavailable in this Android build";
+	last_error_ = kDisabledRuntimeMessage;
 	return false;
 }
 
 bool BasicPitchOnnxRuntime::infer(const float *, std::size_t, BasicPitchOnnxOutput &)
 {
-	last_error_ = "ONNX Runtime is unavailable in this Android build";
+	last_error_ = kDisabledRuntimeMessage;
 	return false;
 }
 
@@ -41,7 +49,14 @@ bool BasicPitchOnnxRuntime::infer(const float *, std::size_t, BasicPitchOnnxOutp
 
 #else
 
+#if defined(_WIN32)
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#else
 #include <dlfcn.h>
+#endif
 #include <onnxruntime_c_api.h>
 
 #include <algorithm>
@@ -51,6 +66,18 @@ namespace mao {
 namespace {
 
 using GetApiBaseFn = const OrtApiBase *(ORT_API_CALL *)(void);
+
+#if defined(_WIN32)
+std::wstring utf8_path(const char *path)
+{
+	const int count = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path, -1, nullptr, 0);
+	if (count <= 0) return {};
+	std::wstring result(static_cast<std::size_t>(count), L'\0');
+	if (!MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path, -1, result.data(), count)) return {};
+	result.resize(static_cast<std::size_t>(count - 1));
+	return result;
+}
+#endif
 
 const OrtApi *as_api(const void *api)
 {
@@ -97,7 +124,11 @@ void BasicPitchOnnxRuntime::reset()
 	environment_ = nullptr;
 	api_ = nullptr;
 	if (library_)
+	#if defined(_WIN32)
+		FreeLibrary(static_cast<HMODULE>(library_));
+	#else
 		dlclose(library_);
+	#endif
 	library_ = nullptr;
 }
 
@@ -109,12 +140,27 @@ bool BasicPitchOnnxRuntime::load(const char *runtime_library_path, const char *m
 		last_error_ = "runtime library and model paths are required";
 		return false;
 	}
+#if defined(_WIN32)
+	const std::wstring runtime_path = utf8_path(runtime_library_path);
+	const std::wstring model = utf8_path(model_path);
+	if (runtime_path.empty() || model.empty()) {
+		last_error_ = "runtime library or model path is not valid UTF-8";
+		return false;
+	}
+	library_ = LoadLibraryExW(runtime_path.c_str(), nullptr, LOAD_WITH_ALTERED_SEARCH_PATH);
+	if (!library_) {
+		last_error_ = "LoadLibraryExW failed: " + std::to_string(GetLastError());
+		return false;
+	}
+	auto get_api_base = reinterpret_cast<GetApiBaseFn>(GetProcAddress(static_cast<HMODULE>(library_), "OrtGetApiBase"));
+#else
 	library_ = dlopen(runtime_library_path, RTLD_NOW | RTLD_LOCAL);
 	if (!library_) {
 		last_error_ = dlerror();
 		return false;
 	}
 	auto get_api_base = reinterpret_cast<GetApiBaseFn>(dlsym(library_, "OrtGetApiBase"));
+#endif
 	if (!get_api_base) {
 		last_error_ = "OrtGetApiBase is missing from the ONNX Runtime library";
 		reset();
@@ -133,7 +179,13 @@ bool BasicPitchOnnxRuntime::load(const char *runtime_library_path, const char *m
 	if (!check_status(api->CreateEnv(ORT_LOGGING_LEVEL_WARNING, "music_analyzer", &environment), "CreateEnv") ||
 	    !check_status(api->CreateSessionOptions(&options), "CreateSessionOptions") ||
 	    !check_status(api->SetIntraOpNumThreads(options, 1), "SetIntraOpNumThreads") ||
-	    !check_status(api->CreateSession(environment, model_path, options, &session), "CreateSession")) {
+	    !check_status(api->CreateSession(environment,
+	#if defined(_WIN32)
+				    model.c_str(),
+	#else
+				    model_path,
+	#endif
+				    options, &session), "CreateSession")) {
 		environment_ = environment;
 		session_options_ = options;
 		session_ = session;

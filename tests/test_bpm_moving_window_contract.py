@@ -19,16 +19,17 @@ def require(pattern: str, text: str, message: str) -> None:
 
 def main() -> int:
     require(
-        r"estimate_three_second_source_bpm\(float interval_seconds\).*?"
-        r"constexpr float kWindowSeconds = 3\.0f;",
+        r"(?:const )?SourceBpmEstimate immediate_source = "
+        r"estimate_source_bpm\(interval_seconds, 3\.0f\);",
         ANALYZER,
-        "BPM estimator must use a three-second window",
+        "BPM estimator must compute a three-second source window",
     )
     require(
-        r"const float immediate_source_bpm = estimate_three_second_source_bpm\(interval_seconds\);"
-        r".*?snapshot\.estimated_bpm = immediate_source_bpm;",
+        r"snapshot\.immediate_source_bpm = immediate_source_bpm;"
+        r".*?bpm_display_stability_\.update\("
+        r".*?snapshot\.estimated_bpm = stable_display_bpm;",
         ANALYZER,
-        "every analysis hop must publish the freshly computed source-window BPM",
+        "every analysis hop must publish the fresh source estimate through the display stabilizer",
     )
     for fallback in [
         "kEnablePermissiveBeatTrackerFallback",

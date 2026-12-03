@@ -1,9 +1,17 @@
 #pragma once
 
-#include "basic_pitch_onnx_worker.hpp"
-#include "basic_pitch_pcm_history.hpp"
+#include "bpm_display_stability.hpp"
+#include "audio_activity_gate.hpp"
+#include "pcm_tempo_history.hpp"
+#include "pcm_spectral_tempo.hpp"
 #include "routing_duplicate_consensus.hpp"
 #include "native_timbre_features.hpp"
+
+#if defined(MAO_ENABLE_BASIC_PITCH)
+#include "basic_pitch_onnx_worker.hpp"
+#include "basic_pitch_pcm_history.hpp"
+#include "basic_pitch_result_timing.hpp"
+#endif
 
 #include <array>
 #include <cstddef>
@@ -17,8 +25,9 @@ namespace mao {
 
 constexpr std::size_t kLegacyAnalysisWindow = 4096;
 constexpr std::size_t kAnalysisWindow = 8192;
-// Keep the dormant Other classifier code available without emitting a separate
-// low-confidence catch-all instrument result.
+// Keep the optional Other classifier code available for diagnostics without
+// enabling a low-confidence catch-all instrument result in normal products.
+constexpr bool kEnableVocalDetection = true;
 constexpr bool kEnableOtherDetection = true;
 // The optional tracker may fill an otherwise uncertain BPM only after it
 // clears the cross-corpus no-misleading-output gate at its stricter certainty
@@ -106,6 +115,8 @@ enum DrumDebugRuleFlag : uint64_t {
 	DrumDebugHighLocalHihatRecovery = 1ull << 29,
 	DrumDebugDenseFullMixHihatRecovery = 1ull << 30,
 	DrumDebugTomBodySnareTieRecovery = 1ull << 31,
+	DrumDebugStrongCrashRideBleed = 1ull << 32,
+	DrumDebugHighCrackSnareRecovery = 1ull << 33,
 };
 
 enum class AnalysisInputMode {
@@ -135,11 +146,22 @@ struct AnalysisSettings {
 	uint32_t analysis_window_samples = 0;
 	float root_window_seconds = 15.0f;
 	AnalysisInputMode input_mode = AnalysisInputMode::Auto;
+	// Vocal and Other rows are diagnostic opt-ins. Product frontends leave them
+	// disabled so the normal analysis path only tracks drums, bass, keys, and
+	// guitar; corpus tests can enable them explicitly.
+	bool enable_vocal_detection = false;
+	bool enable_other_detection = false;
 	// Test/corpus-harness diagnostic only. When set, retain this candidate in
 	// the final tempo debug snapshot even when it is not in the score top five.
 	int tempo_debug_probe_bpm = 0;
 	bool experimental_piano_guitar_filter = false;
 	bool native_piano_duplicate_consensus = true;
+	// Verified causal three-second PCM agreement corrects supported half-tempo
+	// estimates. Retain the original field name for callers' explicit opt-out.
+	bool experimental_pcm_tempo_correction = true;
+	// Conservative native Voice-bleed trial. Kept off until paired integrated
+	// corpus checks establish preservation of correct native Voice cells.
+	bool experimental_keyboard_voice_suppression = false;
 	// Optional Basic Pitch mirror configuration.  These paths are deliberately
 	// empty by default: model loading and inference remain outside OBS's audio
 	// callback and the feature stays disabled unless the user supplies both
@@ -148,6 +170,19 @@ struct AnalysisSettings {
 	std::string basic_pitch_runtime_library;
 	std::string basic_pitch_model;
 };
+
+// Basic Pitch uses a two-second causal window and is substantially more
+// expensive than the native analyzer. Keep the PCM history at the analyzer
+// cadence, but submit inference at most four times per second.
+constexpr std::size_t basic_pitch_submit_interval_samples(uint32_t sample_rate)
+{
+	return sample_rate >= 4 ? static_cast<std::size_t>(sample_rate / 4u) : 1u;
+}
+
+constexpr bool basic_pitch_submit_due(std::size_t accumulated_samples, uint32_t sample_rate)
+{
+	return accumulated_samples >= basic_pitch_submit_interval_samples(sample_rate);
+}
 
 struct DrumState {
 	char label[12] = {};
@@ -268,6 +303,9 @@ struct AnalysisSnapshot {
 	// reported separately so replay tooling can audit it without conflating it
 	// with the normal phase tracker or display fallback decision.
 	float immediate_source_bpm = 0.0f;
+	float immediate_source_bpm_confidence = 0.0f;
+	float extended_source_bpm = 0.0f;
+	float extended_source_bpm_confidence = 0.0f;
 	float permissive_tracker_bpm = 0.0f;
 	float permissive_tracker_confidence = 0.0f;
 	float high_tempo_tracker_bpm = 0.0f;
@@ -307,7 +345,11 @@ struct AnalysisSnapshot {
 	float drum_debug_upper_tom_body = 0.0f;
 	int drum_debug_body_shape = -1;
 	int drum_debug_cymbal_shape = -1;
+	float drum_debug_ride_tail_ratio = 0.0f;
+	float drum_debug_cymbal_tail_ratio = 0.0f;
 	uint64_t drum_debug_rule_flags = 0;
+	bool drum_debug_tonal_suppressed = false;
+	bool drum_debug_named_source = false;
 	int bass_debug_spectral_midi = -1;
 	float bass_debug_spectral_confidence = 0.0f;
 	float bass_debug_spectral_score = 0.0f;
@@ -322,6 +364,9 @@ struct AnalysisSnapshot {
 	std::size_t full_mix_keyboard_display_provenance_count = 0;
 	std::array<FullMixDisplayProvenance, kFullMixDisplayProvenanceCount>
 		full_mix_keyboard_display_provenance = {};
+	std::size_t full_mix_vocal_display_provenance_count = 0;
+	std::array<FullMixDisplayProvenance, kFullMixDisplayProvenanceCount>
+		full_mix_vocal_display_provenance = {};
 	std::size_t full_mix_guitar_display_provenance_count = 0;
 	std::array<FullMixDisplayProvenance, kFullMixDisplayProvenanceCount>
 		full_mix_guitar_display_provenance = {};
@@ -346,7 +391,18 @@ struct AnalysisSnapshot {
 	InstrumentState keyboard = {};
 	NoteGrid keyboard_notes = {};
 	InstrumentState keyboard_chord = {};
+	NoteGrid keyboard_chord_analysis_notes = {};
 	NoteGrid keyboard_chord_smoothed_notes = {};
+	int keyboard_debug_raw_polyphonic_peak_count = 0;
+	int keyboard_debug_strict_tuned_note_count = 0;
+	std::array<float, 12> keyboard_debug_probe_levels = {};
+	std::array<float, 12> keyboard_debug_detection_levels = {};
+	char keyboard_chord_raw_label[256] = {};
+	float keyboard_chord_raw_confidence = 0.0f;
+	char keyboard_chord_smoothed_label[256] = {};
+	float keyboard_chord_smoothed_confidence = 0.0f;
+	char keyboard_chord_raw_debug_reason[96] = {};
+	char keyboard_chord_smoothed_debug_reason[96] = {};
 	char keyboard_chord_debug_reason[96] = {};
 	InstrumentState vocal = {};
 	NoteGrid vocal_notes = {};
@@ -402,7 +458,11 @@ struct ChordTrackingState {
 	char pending_label[256] = {};
 	float pending_confidence = 0.0f;
 	int pending_frames = 0;
+	char pending_extension_label[256] = {};
+	float pending_extension_confidence = 0.0f;
+	int pending_extension_frames = 0;
 	float missing_seconds = 0.0f;
+	float silence_seconds = 0.0f;
 };
 
 std::size_t resolve_analysis_window_samples(const AnalysisSettings &settings);
@@ -414,10 +474,18 @@ public:
 
 	void configure(uint32_t sample_rate);
 	void reset();
+	// Capture frontends call this when they intentionally skip analysis hops.
+	// It invalidates only the experimental PCM evidence, not native detections.
+	void invalidate_pcm_tempo_history();
+	// Skipped audio breaks both tempo and model input continuity. Preserve
+	// native instrument/note tracking while discarding retained input/results.
+	void invalidate_audio_history();
 	AnalysisSnapshot analyze(const float *samples, std::size_t count, const AnalysisSettings &settings,
 				  const char *source_name, uint64_t dropped_windows);
 
 private:
+	// Test harnesses can capture bounded onset histories without adding live I/O.
+	friend struct SourceTempoDiagnostics;
 	routing::DuplicateConsensus<kNoteProbeCount * 2> routing_duplicate_consensus_;
 	timbre::CepstralExtractor routing_cepstra_;
 	struct Probe {
@@ -445,11 +513,18 @@ private:
 	static constexpr int kMaxTempoBpm = 220;
 	static constexpr std::size_t kTempoBpmCount =
 		static_cast<std::size_t>(kMaxTempoBpm - kMinTempoBpm + 1);
+	static constexpr std::size_t kTuningProbeCount = 5;
 
 	std::array<float, kAnalysisWindow> window_ = {};
 	std::array<Probe, kNoteProbeCount> note_probes_ = {};
+	std::array<std::array<Probe, kTuningProbeCount>, kNoteProbeCount> tuning_probes_ = {};
 	std::array<Probe, 15> drum_probes_ = {};
 	uint32_t sample_rate_ = 0;
+	pcm_tempo::History pcm_tempo_history_;
+	pcm_tempo::SpectralCache pcm_spectral_cache_;
+	pcm_tempo::BandTempos pcm_spectral_tempos_ = {};
+	std::vector<float> pcm_tempo_slice_;
+	uint64_t pcm_tempo_dropped_windows_ = 0;
 	float previous_rms_ = 0.0f;
 	std::array<float, 3> previous_tempo_band_levels_ = {};
 	std::array<float, 3> tempo_band_average_ = {};
@@ -457,6 +532,7 @@ private:
 	std::array<float, 12> previous_tempo_bass_chroma_ = {};
 	std::array<float, kDrumCount> drum_average_ = {};
 	std::array<float, kDrumCount> drum_level_ = {};
+	std::array<float, kDrumCount> drum_context_ = {};
 	std::array<RootVote, kMaxRootVotes> root_votes_ = {};
 	std::array<float, 12> root_sum_ = {};
 	std::array<float, kMaxTempoEvents> tempo_events_ = {};
@@ -511,6 +587,8 @@ private:
 	std::size_t tempo_flux_pos_ = 0;
 	std::size_t tempo_flux_count_ = 0;
 	int locked_root_ = -1;
+	int provisional_root_ = -1;
+	int provisional_root_hits_ = 0;
 	float silence_seconds_ = 0.0f;
 	float tempo_clock_seconds_ = 0.0f;
 	float tempo_silence_seconds_ = 0.0f;
@@ -524,29 +602,49 @@ private:
 	float pending_tempo_bpm_ = 0.0f;
 	float pending_tempo_confidence_ = 0.0f;
 	float pending_tempo_seconds_ = 0.0f;
+	BpmDisplayStability bpm_display_stability_;
+	AudioActivityGate audio_activity_gate_;
 	::Opaque_BTT_Struct *permissive_beat_tracker_ = nullptr;
 	::Opaque_BTT_Struct *high_tempo_beat_tracker_ = nullptr;
 	std::size_t analysis_window_samples_ = 0;
 	AnalysisInputMode active_input_mode_ = AnalysisInputMode::Auto;
 	bool has_active_input_mode_ = false;
 	char active_source_[64] = {};
+#if defined(MAO_ENABLE_BASIC_PITCH)
 	std::unique_ptr<BasicPitchOnnxWorker> basic_pitch_worker_;
 	std::unique_ptr<BasicPitchPcmHistory> basic_pitch_pcm_history_;
 	BasicPitchCausalNotes basic_pitch_notes_ = {};
 	std::string basic_pitch_runtime_library_;
 	std::string basic_pitch_model_;
 	bool basic_pitch_notes_ready_ = false;
+	std::size_t basic_pitch_unsubmitted_samples_ = 0;
+	BasicPitchResultTiming basic_pitch_result_timing_;
+	uint64_t basic_pitch_source_samples_ = 0;
+	std::optional<double> basic_pitch_notes_age_ms_;
+	uint64_t basic_pitch_notes_sequence_ = 0;
+#if defined(MAO_TEST_BASIC_PITCH_REPLAY)
+	AnalysisSnapshot basic_pitch_before_octave_recovery_;
+#endif
+	// Retained until the corresponding Voice envelope fully releases. A model
+	// mirror must never serve as native confirmation for octave recovery.
+	std::array<bool, kNoteProbeCount> basic_pitch_vocal_model_influenced_ = {};
+	bool restore_basic_pitch_vocal_octaves(AnalysisSnapshot &snapshot,
+		const FullMixDebugCandidate *parents, std::size_t parent_count, uint64_t clock_ms);
+	bool mirror_basic_pitch_low_guitar_notes(AnalysisSnapshot &snapshot,
+		const FullMixDebugCandidate *candidates, std::size_t candidate_count, uint64_t clock_ms,
+		bool other_row_disabled = false);
 
+	void reset_basic_pitch_vocal_context();
+	bool refresh_basic_pitch_result_age(uint64_t sequence, uint64_t clock_ms);
 	void update_basic_pitch_vocal_fusion(const float *samples, std::size_t count,
 					     const AnalysisSettings &settings);
+#endif
 	void rebuild_plans(uint32_t sample_rate);
 	void rebuild_permissive_beat_tracker();
 	void clear_permissive_beat_tracker();
 	void rebuild_window(std::size_t window_samples);
 	void reset_note_envelopes();
 	void reset_analysis_state();
-	void reset_basic_pitch_recovery_context();
-	uint64_t basic_pitch_recovery_dropped_windows_ = 0;
 	void update_tempo(float event_strength, float event_body_strength, float event_low_body_strength,
 			  float event_mid_body_strength, float event_subdivision_strength,
 			  float flux_strength, float flux_body_strength, float flux_low_body_strength,
@@ -556,6 +654,14 @@ private:
 			  float event_time_offset_seconds, float interval_seconds, float rms,
 			  int tempo_debug_probe_bpm,
 			  AnalysisSnapshot &snapshot);
+	struct SourceBpmEstimate {
+		float bpm = 0.0f;
+		float confidence = 0.0f;
+		float score = 0.0f;
+		float runner_up_score = 0.0f;
+		std::size_t peak_count = 0;
+	};
+	SourceBpmEstimate estimate_source_bpm(float interval_seconds, float window_seconds) const;
 	float estimate_three_second_source_bpm(float interval_seconds) const;
 	float goertzel_power(const float *samples, std::size_t count, float mean, const Probe &probe) const;
 	float goertzel_power_at_frequency(const float *samples, std::size_t count, float mean, float freq) const;

@@ -43,6 +43,8 @@ struct SourceStats {
 struct DrumSampleAnalysis {
 	mao::AnalysisSnapshot snapshot = {};
 	mao::AnalysisSnapshot merged_expected_snapshot = {};
+	mao::AnalysisSnapshot gate_snapshot = {};
+	bool gate_frame_seen = false;
 	bool merged_expected_from_later_frame = false;
 };
 
@@ -506,6 +508,9 @@ DrumSampleAnalysis analyze_sample(const mao_test::Buffer &sample, uint32_t sampl
 	mao::AnalysisSnapshot selected = {};
 	mao::AnalysisSnapshot best_expected = {};
 	float best_expected_level = -1.0f;
+	uint64_t all_frame_rule_flags = 0;
+	mao::AnalysisSnapshot gate_snapshot = {};
+	bool gate_frame_seen = false;
 	const std::size_t hop = std::max<std::size_t>(1, static_cast<std::size_t>(
 							 std::lround(static_cast<double>(sample_rate) *
 								     static_cast<double>(settings.analysis_interval_seconds))));
@@ -517,6 +522,11 @@ DrumSampleAnalysis analyze_sample(const mao_test::Buffer &sample, uint32_t sampl
 			std::copy_n(sample.begin() + static_cast<std::ptrdiff_t>(offset), count, shifted.begin());
 		}
 		snapshot = engine.analyze(shifted.data(), shifted.size(), settings, "drum sample", 0);
+		all_frame_rule_flags |= snapshot.drum_debug_rule_flags;
+		if ((snapshot.drum_debug_rule_flags & mao::DrumDebugStrongCrashRideBleed) != 0) {
+			gate_snapshot = snapshot;
+			gate_frame_seen = true;
+		}
 		if (frame == 0)
 			selected = snapshot;
 		const float expected_level =
@@ -532,10 +542,14 @@ DrumSampleAnalysis analyze_sample(const mao_test::Buffer &sample, uint32_t sampl
 	// so decay in the next frame does not inflate false-positive counts.
 	DrumSampleAnalysis analysis = {};
 	analysis.snapshot = selected;
+	analysis.snapshot.drum_debug_rule_flags |= all_frame_rule_flags;
 	analysis.merged_expected_snapshot = best_expected;
+	analysis.gate_snapshot = gate_snapshot;
+	analysis.gate_frame_seen = gate_frame_seen;
 	if (expected < mao::kDrumCount && best_expected.drums[expected].level > selected.drums[expected].level) {
 		analysis.merged_expected_from_later_frame = true;
 		selected.drums[expected] = best_expected.drums[expected];
+		selected.drum_debug_rule_flags |= best_expected.drum_debug_rule_flags;
 		analysis.snapshot = selected;
 	}
 	return analysis;
@@ -567,15 +581,16 @@ std::string debug_details(const mao::AnalysisSnapshot &snapshot, bool merged_exp
 			      snapshot.drum_debug_shape_supported[i] ? 1 : 0, snapshot.drums[i].level);
 		text += part;
 	}
-	char part[416] = {};
+	char part[512] = {};
 	std::snprintf(part, sizeof(part),
-		      " | transient=%.6f onset=%.6f energy=%.6f/%.6f/%.6f body=%.6f/%.6f/%.6f crack=%.6f upper_tom=%.6f body_shape=%d cymbal_shape=%d rule_flags=0x%llx",
+		      " | transient=%.6f onset=%.6f energy=%.6f/%.6f/%.6f body=%.6f/%.6f/%.6f crack=%.6f upper_tom=%.6f body_shape=%d cymbal_shape=%d ride_tail=%.6f cymbal_tail=%.6f rule_flags=0x%llx",
 		      snapshot.drum_debug_transient_ratio, snapshot.drum_debug_onset,
 		      snapshot.low_energy, snapshot.mid_energy, snapshot.high_energy,
 		      snapshot.drum_debug_kick_body, snapshot.drum_debug_snare_body,
 		      snapshot.drum_debug_tom_body, snapshot.drum_debug_snare_crack,
 		      snapshot.drum_debug_upper_tom_body, snapshot.drum_debug_body_shape,
-		      snapshot.drum_debug_cymbal_shape,
+		      snapshot.drum_debug_cymbal_shape, snapshot.drum_debug_ride_tail_ratio,
+		      snapshot.drum_debug_cymbal_tail_ratio,
 		      static_cast<unsigned long long>(snapshot.drum_debug_rule_flags));
 	text += part;
 	text += merged_expected_from_later_frame ? " merged_expected=1" : " merged_expected=0";
@@ -734,6 +749,12 @@ int main()
 				     fields[1].c_str(), category_name(expected),
 				     active_details(snapshot100).c_str(),
 				     debug_details(snapshot100, analysis100.merged_expected_from_later_frame).c_str());
+		}
+		if (verbose_all && analysis100.gate_frame_seen && verbose_all_lines < verbose_primary_limit) {
+			++verbose_all_lines;
+			std::fprintf(stderr, "analyzer_drum_samples: gate 100ms %s expected %s [%s]\n",
+				     fields[1].c_str(), category_name(expected),
+				     debug_details(analysis100.gate_snapshot, false).c_str());
 		}
 		if (verbose_merged_expected && analysis100.merged_expected_from_later_frame &&
 		    verbose_all_lines < verbose_primary_limit) {

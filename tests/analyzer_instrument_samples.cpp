@@ -1253,7 +1253,8 @@ bool expects_full_mix_other_display_octave_recovery(const std::string &suite_fam
 	       (row.program_name == "metallic_pad" && (row.note == "G4" || row.note == "C5")) ||
 	       (row.program_name == "halo_pad" && row.note == "C2") ||
 	       (row.program_name == "calliope_lead" && row.note == "G4") ||
-	       (row.program_name == "charang_lead" && row.note == "C5");
+	       (row.program_name == "charang_lead" && row.note == "C5") ||
+	       (row.program_name == "sweep_pad" && row.note == "G5");
 }
 
 bool expects_full_mix_other_recovery(const std::string &suite_family, const SampleRow &row)
@@ -1362,6 +1363,57 @@ void check_instrument_samples(Runner &runner, const std::string &root, std::ostr
 								  full_mix_anywhere, raw,
 								  debug_candidate_for_pitch(full_mix_snapshot, row.midi));
 				}
+				const mao::FullMixDebugCandidate *expected_debug =
+					debug_candidate_for_pitch(full_mix_snapshot, row.midi);
+				const mao::NoteGrid &full_mix_expected_grid = family_grid(full_mix_snapshot, family);
+				auto full_mix_grid_level = [&](int midi) {
+					float level = 0.0f;
+					for (const mao::NoteCell &cell : full_mix_expected_grid.cells)
+						if (cell.active && cell.midi == midi)
+							level = std::max(level, cell.level);
+					for (const auto &row_cells : full_mix_expected_grid.rows)
+						for (const mao::NoteCell &cell : row_cells)
+							if (cell.active && cell.midi == midi)
+								level = std::max(level, cell.level);
+					return level;
+				};
+				const std::string expected_debug_summary =
+					expected_debug
+						? " debug_midi=" + std::to_string(expected_debug->midi) +
+						      " debug_owner=" + std::string(instrument_kind_name(expected_debug->owner)) +
+							  " debug_conf=" + std::to_string(expected_debug->ownership_confidence) +
+							  " keyboard=" + std::to_string(expected_debug->keyboard_score) +
+							  " vocal=" + std::to_string(expected_debug->vocal_score) +
+							  " bass=" + std::to_string(expected_debug->bass_score) +
+							  " other=" + std::to_string(expected_debug->other_score) +
+							  " level=" + std::to_string(expected_debug->spectral_level) +
+							  " pitch=" + std::to_string(expected_debug->pitch_confidence) +
+							  " periodicity=" + std::to_string(expected_debug->periodicity) +
+							  " harmonicity=" + std::to_string(expected_debug->harmonicity) +
+							  " fit=" + std::to_string(expected_debug->harmonic_fit_error) +
+							  " centroid=" + std::to_string(expected_debug->spectral_centroid) +
+							  " slope=" + std::to_string(expected_debug->spectral_slope) +
+							  " noise=" + std::to_string(expected_debug->local_noise_level) +
+							      " h2=" + std::to_string(expected_debug->harmonic_ratios[1]) +
+							      " h3=" + std::to_string(expected_debug->harmonic_ratios[2]) +
+							      " h4=" + std::to_string(expected_debug->harmonic_ratios[3]) +
+							      " h5=" + std::to_string(expected_debug->harmonic_ratios[4]) +
+							      " lower_sub=" +
+								  std::to_string(expected_debug->lower_subharmonic_product_ratio) +
+							      " harmonic_product=" +
+								  std::to_string(expected_debug->harmonic_product_score) +
+							      " third_octave=" +
+								  std::to_string(expected_debug->third_octave_ratio)
+						: " debug_owner=--";
+				const std::string expected_grid_summary =
+					" grid_primary=" + std::to_string(
+						grid_primary_pitch_class_midi(full_mix_expected_grid, row.midi)) +
+					" grid_target_level=" + std::to_string(
+						full_mix_grid_level(row.midi)) +
+					" grid_minus12_level=" + std::to_string(
+						full_mix_grid_level(row.midi - 12)) +
+					" grid_minus24_level=" + std::to_string(
+						full_mix_grid_level(row.midi - 24));
 				if (expect_full_mix_vocal) {
 					runner.expect(grid_has_pitch_class(full_mix_snapshot.vocal_notes, row.midi),
 						      context + ": expected full-mix vocal row recovery, got label `" +
@@ -1373,8 +1425,9 @@ void check_instrument_samples(Runner &runner, const std::string &root, std::ostr
 									      row.midi);
 					runner.expect(primary_midi == row.midi,
 						      context +
-							      ": expected full-mix vocal primary octave recovery, got `" +
-							      grid_debug_label(full_mix_snapshot.vocal_notes) + "`");
+								  ": expected full-mix vocal primary octave recovery, got `" +
+								  grid_debug_label(full_mix_snapshot.vocal_notes) + "`" +
+								  expected_debug_summary);
 				}
 				if (expect_full_mix_vocal_display) {
 					const int display_midi =
@@ -1408,11 +1461,14 @@ void check_instrument_samples(Runner &runner, const std::string &root, std::ostr
 				if (expect_full_mix_keyboard_primary) {
 					const int primary_midi =
 						grid_primary_pitch_class_midi(full_mix_snapshot.keyboard_notes,
-									      row.midi);
+										      row.midi);
 					runner.expect(primary_midi == row.midi,
 						      context +
 							      ": expected full-mix keyboard primary octave recovery, got `" +
-							      grid_debug_label(full_mix_snapshot.keyboard_notes) + "`");
+							      grid_debug_label(full_mix_snapshot.keyboard_notes) + "`" +
+							      " row_midi=" + std::to_string(row.midi) +
+							      " primary_midi=" + std::to_string(primary_midi) +
+							      expected_debug_summary + expected_grid_summary);
 				}
 				if (expect_full_mix_guitar_primary) {
 					const int primary_midi =
@@ -1426,11 +1482,12 @@ void check_instrument_samples(Runner &runner, const std::string &root, std::ostr
 				if (expect_full_mix_other_primary) {
 					const int primary_midi =
 						grid_primary_pitch_class_midi(full_mix_snapshot.other_notes,
-									      row.midi);
+										      row.midi);
 					runner.expect(primary_midi == row.midi,
-						      context +
-							      ": expected full-mix other primary octave recovery, got `" +
-							      grid_debug_label(full_mix_snapshot.other_notes) + "`");
+							      context +
+								      ": expected full-mix other primary octave recovery, got `" +
+							      grid_debug_label(full_mix_snapshot.other_notes) + "`" +
+							      expected_debug_summary + expected_grid_summary);
 				}
 				if (expect_full_mix_other_display) {
 					const int display_midi =
@@ -1446,15 +1503,23 @@ void check_instrument_samples(Runner &runner, const std::string &root, std::ostr
 							      full_mix_snapshot.other.label + "`");
 				}
 				if (expect_full_mix_low_synth_prune) {
+					const RawNoteAttributes fifth_raw =
+						measure_raw_note_attributes(buffer, sample_rate, row.midi + 5);
+					const std::string fifth_raw_summary =
+						" fifth_raw_peak=" + std::to_string(fifth_raw.expected_peak) +
+						" fifth_raw_ratio=" + std::to_string(fifth_raw.expected_ratio) +
+						" fifth_tuned_ratio=" + std::to_string(fifth_raw.tuned_ratio);
 					runner.expect(grid_active_distinct_midi_count(full_mix_snapshot.other_notes) <= 1,
 						      context +
 							      ": expected compact low-synth other display, got `" +
-							      grid_debug_label(full_mix_snapshot.other_notes) + "`");
+							      grid_debug_label(full_mix_snapshot.other_notes) + "`" +
+							      expected_debug_summary + expected_grid_summary + fifth_raw_summary);
 					runner.expect(!grid_has_active_midi_at_or_above(full_mix_snapshot.other_notes,
 										 row.midi + 12),
 						      context +
 							      ": expected upper harmonic aliases pruned, got `" +
-							      grid_debug_label(full_mix_snapshot.other_notes) + "`");
+							      grid_debug_label(full_mix_snapshot.other_notes) + "`" +
+							      expected_debug_summary + expected_grid_summary);
 				}
 				runner.expect(label_ok || grid_ok,
 					      context + ": expected detected note, got label `" +

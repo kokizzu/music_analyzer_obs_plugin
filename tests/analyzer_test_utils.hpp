@@ -85,6 +85,10 @@ inline mao::AnalysisSettings default_settings()
 	settings.analysis_interval_seconds = 0.25f;
 	settings.analysis_window_samples = static_cast<uint32_t>(mao::kLegacyAnalysisWindow);
 	settings.root_window_seconds = 15.0f;
+	// The corpus suite intentionally exercises the optional diagnostic rows.
+	// Product frontends leave both flags disabled by default.
+	settings.enable_vocal_detection = true;
+	settings.enable_other_detection = true;
 	return settings;
 }
 

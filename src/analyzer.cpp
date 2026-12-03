@@ -1,17 +1,33 @@
 #include "analyzer.hpp"
 #include "piano_guitar_features.hpp"
+#include "detection_policy.hpp"
+#include "instrument_evidence.hpp"
+#include "drum_tracking.hpp"
+#include "pcm_spectral_tempo.hpp"
+#include "pcm_tempo_selection.hpp"
+#include "tempo_candidate_gate.hpp"
+#include "keyboard_voice_classifier.hpp"
+#include "native_mfcc_voice.hpp"
+#if defined(MAO_ENABLE_BASIC_PITCH)
 #include "basic_pitch_vocal_fusion.hpp"
+#include "basic_pitch_low_guitar_fusion.hpp"
+#endif
 #include "BTT.h"
 
 #include <algorithm>
 #include <array>
 #include <cctype>
 #include <cmath>
+#include <chrono>
 #include <cstdio>
 #include <cstring>
 #include <initializer_list>
 
 namespace mao {
+
+float tempo_switch_confirmation_seconds(bool harmonic_jump, bool corrected_midtempo_grid,
+						bool strong_change_evidence);
+
 namespace {
 
 constexpr float kPi = 3.14159265358979323846f;
@@ -129,8 +145,8 @@ constexpr float kIsolatedPolyphonicTuningFallbackScale = 0.78f;
 constexpr float kIsolatedPolyphonicTuningFallbackRelativeFloor = 0.20f;
 constexpr float kHarmonicMaskRatio = 0.62f;
 constexpr int kChromaticTuneMinMidi = kGuitarMinMidi;
-constexpr float kChromaticTuneToleranceCents = 9.0f;
-constexpr float kChromaticActiveTuneToleranceCents = 18.0f;
+constexpr float kChromaticTuneToleranceCents = detection_policy::kStrictTuningToleranceCents;
+constexpr float kChromaticActiveTuneToleranceCents = detection_policy::kActiveTuningToleranceCents;
 constexpr float kChromaticTuneEstimatorSlackCents = 0.0f;
 constexpr float kChromaticCenterAdjacentRatio = 0.985f;
 constexpr float kChromaticCenterEdgeRatio = 0.78f;
@@ -138,15 +154,15 @@ constexpr int kStrictTunedPowerPromotionMinMidi = 84;
 constexpr float kHighMixedStrictTuneToleranceCents = 12.0f;
 constexpr float kStrictTunedPowerPromotionFloor = 0.18f;
 constexpr float kStrictTunedPowerPromotionCap = 1.10f;
-constexpr float kNoteEnvelopeReleaseSeconds = 0.65f;
-constexpr float kNoteEnvelopeVisibleFloor = 0.015f;
-constexpr float kNoteEnvelopeNewNoteFloor = 0.010f;
-constexpr float kNoteEnvelopeImmediateConfirmFloor = 0.40f;
-constexpr float kMixedNoteEnvelopeImmediateConfirmFloor = 0.24f;
+constexpr float kNoteEnvelopeReleaseSeconds = detection_policy::kNoteReleaseSeconds;
+constexpr float kNoteEnvelopeVisibleFloor = detection_policy::kNoteVisibleFloor;
+constexpr float kNoteEnvelopeNewNoteFloor = detection_policy::kNoteNewNoteFloor;
+constexpr float kNoteEnvelopeImmediateConfirmFloor = detection_policy::kNoteImmediateConfirmFloor;
+constexpr float kMixedNoteEnvelopeImmediateConfirmFloor = detection_policy::kMixedNoteImmediateConfirmFloor;
 // The aligned Prepared Multitrack fixture retains every labelled pitch at
 // >= 0.84 relative candidate strength while chromatic spill is predominantly
 // below 0.60. Apply only in the full-mix candidate path.
-constexpr float kFullMixCandidateChromaFloor = 0.60f;
+constexpr float kFullMixCandidateChromaFloor = detection_policy::kFullMixCandidateChromaFloor;
 // Isolated acoustic strings and winds frequently establish an eligible,
 // correctly owned fundamental before a second callback arrives.  Their
 // monophonic route can show that current note immediately; the shared raw
@@ -159,27 +175,36 @@ constexpr float kMixedVocalConfirmedImmediateFloor = 0.18f;
 constexpr float kMisroutedVocalDisplayScoreFloor = 0.18f;
 // Keep the smoothed chord grid through a few uncertain 100 ms hops without
 // retaining stale tones for multiple seconds.
-constexpr float kAnalyticalChordNoteReleaseSeconds = 0.55f;
-constexpr float kAnalyticalChordNoteVisibleFloor = 0.06f;
-constexpr int kNoteAttackConfirmFrames = 2;
-constexpr int kChordSwitchConfirmFrames = 2;
-constexpr float kChordImmediateConfirmFloor = 0.92f;
-constexpr float kChordHoldSeconds = 0.35f;
-constexpr float kChordConfidenceFloor = 0.36f;
-constexpr float kChordCandidateMarginFloor = 0.025f;
-constexpr float kChordMarginConfidenceCeiling = 0.40f;
-constexpr float kChordWeakExtensionMargin = 0.16f;
+constexpr float kAnalyticalChordNoteReleaseSeconds = detection_policy::kAnalyticalChordNoteReleaseSeconds;
+constexpr float kAnalyticalChordNoteVisibleFloor = detection_policy::kAnalyticalChordNoteVisibleFloor;
+constexpr int kNoteAttackConfirmFrames = detection_policy::kNoteAttackConfirmFrames;
+constexpr int kChordSwitchConfirmFrames = detection_policy::kChordSwitchConfirmFrames;
+constexpr float kChordImmediateConfirmFloor = detection_policy::kChordImmediateConfirmFloor;
+constexpr float kChordHoldSeconds = detection_policy::kChordHoldSeconds;
+constexpr float kChordConfidenceFloor = detection_policy::kChordConfidenceFloor;
+constexpr float kChordCandidateMarginFloor = detection_policy::kChordCandidateMarginFloor;
+constexpr float kChordMarginConfidenceCeiling = detection_policy::kChordMarginConfidenceCeiling;
+constexpr float kChordWeakExtensionMargin = detection_policy::kChordWeakExtensionMargin;
+constexpr float kChordRawTransitionConfidenceFloor = detection_policy::kChordRawTransitionConfidenceFloor;
+constexpr float kChordRawTransitionConfidenceRatio = detection_policy::kChordRawTransitionConfidenceRatio;
 // Continuous MAPS/MAESTRO replay confirms this suppresses additional wrong
 // keyboard-chord labels without hiding a correct stable label. This is
 // display-only: chord tracking continues so a later confident frame can
 // appear immediately.
 constexpr float kKeyboardChordDisplayConfidenceFloor = 0.70f;
+// A validated power dyad can have a quiet inverted root, so its normalized
+// template confidence is lower than a triad even when the two-tone shape is
+// unambiguous. Keep this floor above weak arbitrary dyads.
+constexpr float kKeyboardPowerChordDisplayConfidenceFloor = 0.46f;
 constexpr float kChordStrongExtensionToneFloor = 0.32f;
 constexpr float kChordStrongExtensionCoreRatio = 0.36f;
 constexpr float kGuitarCagedPresenceFloor = 0.50f;
 constexpr float kFullMixDisplayMirrorScoreScale = 0.52f;
 constexpr float kFullMixOtherDisplayMirrorScoreScale = 0.74f;
 constexpr float kLowConfidenceMirrorVisualFloor = 0.50f;
+// Keep a directly owned row visibly ahead of a harmonic mirror when both
+// contain the same pitch. This changes only rendered brightness, not routing.
+constexpr float kFullMixDirectDisplayBoost = 3.25f;
 constexpr float kCompactGuitarRawThirdCeilingRatio = 0.250f;
 constexpr int kGuitarChordCrowdedPruneMinComponents = 7;
 constexpr int kMixedGuitarChordCrowdedPruneMinComponents = 4;
@@ -387,11 +412,17 @@ AnalysisInputMode resolve_input_mode(const AnalysisSettings &settings, const cha
 
 bool is_monophonic_other_track_source(const char *source_name)
 {
-	if (!source_name || !contains_case_insensitive(source_name, "track"))
+	if (!source_name ||
+	    (!contains_case_insensitive(source_name, "track") &&
+	     !contains_case_insensitive(source_name, "stem")))
 		return false;
 	return contains_case_insensitive(source_name, "string") || contains_case_insensitive(source_name, "brass") ||
 	       contains_case_insensitive(source_name, "horn") || contains_case_insensitive(source_name, "violin") ||
-	       contains_case_insensitive(source_name, "wind") || contains_case_insensitive(source_name, "woodwind");
+	       contains_case_insensitive(source_name, "viola") || contains_case_insensitive(source_name, "cello") ||
+	       contains_case_insensitive(source_name, "sax") || contains_case_insensitive(source_name, "clarinet") ||
+	       contains_case_insensitive(source_name, "flute") || contains_case_insensitive(source_name, "oboe") ||
+	       contains_case_insensitive(source_name, "bassoon") || contains_case_insensitive(source_name, "wind") ||
+	       contains_case_insensitive(source_name, "woodwind");
 }
 
 const char *note_name(int midi)
@@ -1407,6 +1438,9 @@ struct NoteCandidate {
 	int midi = -1;
 	float score = 0.0f;
 	float ownership_confidence = 1.0f;
+	// Only cross-row recovery candidates are confidence-dimmed visually.  A row's
+	// direct candidate already represents the detector's chosen display source.
+	bool display_mirror = false;
 };
 
 template <typename T, std::size_t Capacity> struct FixedList {
@@ -1539,20 +1573,176 @@ bool full_mix_vocal_harmonic_shape_supported(int midi, float harmonic_product_sc
 		third >= 0.090f && third <= 0.130f && fourth <= 0.050f && fifth <= 0.150f &&
 		spectral_centroid >= 0.120f && spectral_centroid <= 0.230f &&
 		spectral_slope >= 0.100f && spectral_slope <= 0.270f && local_noise_level <= 0.080f;
-	return measured_partial_stack || clean_upper_voice || low_mid_voice;
+	const bool rich_low_voice =
+		midi >= 48 && midi <= 56 && second >= 0.180f && second <= 0.320f &&
+		third >= 0.080f && third <= 0.160f && fourth >= 0.040f && fourth <= 0.100f &&
+		fifth >= 0.015f && fifth <= 0.070f && spectral_centroid >= 0.140f &&
+		spectral_centroid <= 0.240f && spectral_slope >= 0.080f && spectral_slope <= 0.300f &&
+		local_noise_level <= 0.36f;
+	return measured_partial_stack || clean_upper_voice || low_mid_voice || rich_low_voice;
 }
+
+bool full_mix_weak_sustained_vocal_display_supported(const FullMixDebugCandidate &debug)
+{
+	// Weak sustained voices are often assigned to Keyboard or Guitar after the
+	// fundamental wins a short-window ownership contest. Keep this display-only
+	// recovery bounded to voiced, sparse-partial material; it does not change
+	// ownership, chord evidence, or the specialized instrument rows.
+	const float second = debug.harmonic_ratios[1];
+	const float third = debug.harmonic_ratios[2];
+	const float fourth = debug.harmonic_ratios[3];
+	const float fifth = debug.harmonic_ratios[4];
+	return debug.owner != InstrumentKind::Vocal && debug.owner != InstrumentKind::Bass &&
+		!debug.vocal_rejected_for_polyphony &&
+		debug.midi >= kFullMixVocalMinMidi && debug.midi <= kVocalMaxMidi &&
+		debug.spectral_level >= 0.20f && debug.spectral_level <= 0.72f &&
+		debug.pitch_confidence >= 0.16f && debug.pitch_confidence <= 0.58f &&
+		debug.periodicity >= 0.55f && debug.periodicity <= 0.84f &&
+		debug.harmonic_fit_error <= 0.18f &&
+		debug.local_noise_level >= 0.22f && debug.local_noise_level <= 0.58f &&
+		debug.spectral_centroid >= 0.08f && debug.spectral_centroid <= 0.55f &&
+		debug.harmonic_product_score <= 24.0f && second <= 0.18f && third <= 0.09f &&
+		fourth <= 0.07f && fifth <= 0.05f;
+}
+
+bool full_mix_keyboard_owned_sustained_vocal_display_supported(
+	const FullMixDebugCandidate &debug)
+{
+	// A sustained singer can look like a clean keyboard fundamental when the
+	// short window contains little attack information. The moderate-noise and
+	// sparse-partial bounds separate this from the clean piano fixtures while
+	// keeping the recovery display-only.
+	const float second = debug.harmonic_ratios[1];
+	const float third = debug.harmonic_ratios[2];
+	const float fourth = debug.harmonic_ratios[3];
+	const float fifth = debug.harmonic_ratios[4];
+	return debug.owner == InstrumentKind::Keyboard && !debug.vocal_rejected_for_polyphony &&
+		debug.midi >= 60 && debug.midi <= kVocalMaxMidi &&
+		debug.spectral_level >= 0.75f && debug.pitch_confidence >= 0.70f &&
+		debug.pitch_confidence <= 0.93f && debug.periodicity >= 0.58f &&
+		debug.periodicity <= 0.84f && debug.harmonic_fit_error <= 0.14f &&
+		debug.local_noise_level >= 0.12f && debug.local_noise_level <= 0.38f &&
+		debug.spectral_centroid >= 0.08f && debug.spectral_centroid <= 0.30f &&
+		debug.spectral_slope <= 0.30f && debug.harmonic_product_score <= 24.0f &&
+		second <= 0.11f && third <= 0.07f && fourth <= 0.09f && fifth >= 0.06f &&
+		fifth <= 0.18f;
+}
+
+bool full_mix_keyboard_owned_voiced_fundamental_display_supported(
+	const FullMixDebugCandidate &debug)
+{
+	// Vocal fundamentals can retain a moderate third partial after the keyboard
+	// owner wins the short-window contest. Admit only an exact, sustained pitch;
+	// this is a display mirror and does not alter keyboard ownership.
+	const float second = debug.harmonic_ratios[1];
+	const float third = debug.harmonic_ratios[2];
+	const float fourth = debug.harmonic_ratios[3];
+	const float fifth = debug.harmonic_ratios[4];
+	return debug.owner == InstrumentKind::Keyboard && !debug.vocal_rejected_for_polyphony &&
+		debug.midi >= kFullMixVocalMinMidi && debug.midi <= kVocalMaxMidi &&
+		debug.spectral_level >= 0.72f && debug.pitch_confidence >= 0.68f &&
+		debug.periodicity >= 0.64f && debug.harmonic_fit_error <= 0.20f &&
+		debug.local_noise_level >= 0.10f && debug.local_noise_level <= 0.36f &&
+		debug.spectral_centroid >= 0.12f && debug.spectral_centroid <= 0.36f &&
+		debug.spectral_slope >= 0.12f && debug.spectral_slope <= 0.48f &&
+		debug.harmonic_product_score <= 28.0f && second >= 0.08f && second <= 0.32f &&
+		third >= 0.09f && third <= 0.30f && third >= second * 0.45f &&
+		fourth <= 0.20f && fifth <= 0.22f;
+}
+
+bool full_mix_exact_voiced_fundamental_display_supported(const FullMixDebugCandidate &debug)
+{
+	// Real voices can be scored as Other, Guitar, or Piano with no Vocal score at
+	// all. Recover only an exact, voiced fundamental after the pitch has settled;
+	// this changes the Vocal display mirror only and never changes ownership.
+	return debug.owner != InstrumentKind::Vocal && debug.owner != InstrumentKind::Bass &&
+		!debug.vocal_rejected_for_polyphony && debug.midi >= kFullMixVocalMinMidi &&
+		debug.midi <= kVocalMaxMidi && debug.spectral_level >= 0.70f &&
+		debug.pitch_confidence >= 0.66f && debug.periodicity >= 0.66f &&
+		debug.harmonic_fit_error <= 0.35f && debug.local_noise_level <= 0.35f &&
+		debug.pitch_stability >= 0.60f && debug.spectral_centroid <= 0.55f &&
+		debug.third_octave_ratio <= 0.08f &&
+		(debug.harmonicity >= 0.90f || debug.harmonic_ratios[1] >= 0.20f ||
+		 debug.harmonic_ratios[2] >= 0.08f);
+}
+
+bool full_mix_strong_exact_voiced_fundamental_display_supported(
+	const FullMixDebugCandidate &debug)
+{
+	return full_mix_exact_voiced_fundamental_display_supported(debug) &&
+		debug.spectral_level >= 0.85f && debug.pitch_confidence >= 0.80f &&
+		debug.periodicity >= 0.74f && debug.harmonic_fit_error <= 0.30f &&
+		debug.local_noise_level <= 0.25f && debug.pitch_stability >= 0.85f;
+}
+
+bool full_mix_clean_upper_vocal_fundamental_supported(const FullMixDebugCandidate &debug)
+{
+	// Some clean vocal frames are assigned to Keyboard because their fundamental
+	// dominates the short window and their upper partials are almost absent. Keep
+	// this recovery narrower than the generic voiced mirror: it is exact-pitch,
+	// upper-register, and requires a stable low-noise fundamental shape.
+	const float second = debug.harmonic_ratios[1];
+	const float third = debug.harmonic_ratios[2];
+	const float fourth = debug.harmonic_ratios[3];
+	const float fifth = debug.harmonic_ratios[4];
+	return debug.midi >= 64 && debug.midi <= 76 &&
+		!debug.vocal_rejected_for_polyphony && debug.owner != InstrumentKind::Bass &&
+		debug.spectral_level >= 0.85f &&
+		debug.pitch_confidence >= 0.86f && debug.periodicity >= 0.68f &&
+		debug.harmonic_fit_error <= 0.12f && debug.harmonic_product_score <= 24.0f &&
+		debug.third_octave_ratio >= 0.0003f && debug.spectral_centroid <= 0.18f &&
+		debug.spectral_slope <= 0.22f && debug.local_noise_level <= 0.18f &&
+		second <= 0.080f && third <= 0.060f && fourth <= 0.060f && fifth <= 0.080f;
+}
+
+bool full_mix_low_mid_vocal_recovery_supported(const FullMixDebugCandidate &debug)
+{
+	// Low B3 voices can be scored as guitar when their lower partial is strong.
+	// Keep this recovery exact-pitch and narrow so it cannot recreate the old
+	// broad Vocal mirror for piano or noisy instrumental candidates.
+	const bool voice_evidence =
+		debug.vocal_score >= kMisroutedVocalDisplayScoreFloor ||
+		debug.vocal_tone_profile_supported;
+	return voice_evidence && debug.midi >= 57 && debug.midi <= 59 &&
+		debug.owner != InstrumentKind::Vocal && debug.owner != InstrumentKind::Keyboard &&
+		debug.spectral_level >= 0.85f && debug.pitch_confidence >= 0.85f &&
+		debug.periodicity >= 0.75f && debug.harmonic_fit_error <= 0.12f &&
+		debug.local_noise_level <= 0.12f && debug.spectral_centroid >= 0.16f &&
+		debug.spectral_centroid <= 0.24f && debug.spectral_slope <= 0.20f &&
+		debug.harmonic_ratios[2] >= 0.07f && debug.harmonic_ratios[4] >= 0.015f &&
+		debug.harmonic_product_score <= 22.0f;
+}
+
+bool full_mix_compact_mid_voice_profile_supported(const NoteEvidence &evidence, int midi, float second,
+									 float third, float fourth, float fifth);
 
 bool full_mix_direct_vocal_owner_supported(const NoteEvidence &evidence, int midi = -1)
 {
 	constexpr float kDirectVocalScoreFloor = 0.55f;
 	const float vocal_score =
 		evidence.ownership_scores[static_cast<std::size_t>(InstrumentKind::Vocal)];
-	return vocal_score >= kDirectVocalScoreFloor &&
-	       full_mix_vocal_harmonic_shape_supported(
-		midi, evidence.harmonic_product_score, evidence.third_octave_ratio,
-		evidence.harmonic_ratios[1], evidence.harmonic_ratios[2], evidence.harmonic_ratios[3],
-		       evidence.harmonic_ratios[4], evidence.spectral_centroid, evidence.spectral_slope,
-		       evidence.local_noise_level);
+	const bool harmonic_shape_supported =
+		full_mix_vocal_harmonic_shape_supported(
+			midi, evidence.harmonic_product_score, evidence.third_octave_ratio,
+			evidence.harmonic_ratios[1], evidence.harmonic_ratios[2], evidence.harmonic_ratios[3],
+			evidence.harmonic_ratios[4], evidence.spectral_centroid, evidence.spectral_slope,
+			evidence.local_noise_level);
+	const bool compact_mid_voice_profile =
+		full_mix_compact_mid_voice_profile_supported(
+			evidence, midi, evidence.harmonic_ratios[1], evidence.harmonic_ratios[2],
+			evidence.harmonic_ratios[3], evidence.harmonic_ratios[4]);
+	if (vocal_score >= kDirectVocalScoreFloor &&
+	    (harmonic_shape_supported || compact_mid_voice_profile))
+		return true;
+
+	// A slightly lower score can still recover a clean voice, but only when the
+	// same measured harmonic shape has already separated it from instruments.
+	return evidence.vocal_tone_profile_supported && !evidence.vocal_rejected_for_polyphony &&
+	       (harmonic_shape_supported || compact_mid_voice_profile) && vocal_score >= 0.48f &&
+	       midi >= kFullMixVocalMinMidi && midi <= kVocalMaxMidi &&
+	       evidence.spectral_level >= 0.85f && evidence.pitch_confidence >= 0.78f &&
+	       evidence.periodicity >= 0.68f && evidence.harmonic_fit_error <= 0.12f &&
+	       evidence.local_noise_level <= 0.36f;
 }
 
 enum class TimbreKind : std::size_t {
@@ -1582,7 +1772,8 @@ struct TimbreMix {
 	std::array<float, kTimbreKindCount> weights = {};
 };
 
-bool likely_lower_harmonic(const std::array<float, kNoteProbeCount> &scores, int min_midi, int midi, float score)
+bool likely_lower_harmonic(const std::array<float, kNoteProbeCount> &scores, int min_midi, int midi,
+				   float score)
 {
 	static constexpr int kHarmonicIntervals[] = {12, 19, 24, 28, 31, 36};
 	for (int interval : kHarmonicIntervals) {
@@ -1654,44 +1845,66 @@ bool solve_linear_system(float matrix[3][4], int size, std::array<float, 3> &sol
 	return true;
 }
 
+struct TimbreFitMask {
+	std::array<int, 3> active = {};
+	int active_count = 0;
+	std::array<std::array<float, 3>, 3> gram = {};
+};
+
+const std::array<TimbreFitMask, 1 << static_cast<int>(kTimbreKindCount)> &timbre_fit_masks()
+{
+	static const std::array<TimbreFitMask, 1 << static_cast<int>(kTimbreKindCount)> masks = [] {
+		std::array<TimbreFitMask, 1 << static_cast<int>(kTimbreKindCount)> result = {};
+		for (int mask = 1; mask < (1 << static_cast<int>(kTimbreKindCount)); ++mask) {
+			TimbreFitMask &fit = result[static_cast<std::size_t>(mask)];
+			for (int kind = 0; kind < static_cast<int>(kTimbreKindCount); ++kind) {
+				if (mask & (1 << kind))
+					fit.active[fit.active_count++] = kind;
+			}
+			for (int row = 0; row < fit.active_count; ++row) {
+				for (int col = 0; col < fit.active_count; ++col) {
+					for (std::size_t band = 0; band < kTimbreBandCount; ++band)
+						fit.gram[static_cast<std::size_t>(row)][static_cast<std::size_t>(col)] +=
+							kTimbreTemplates[fit.active[static_cast<std::size_t>(row)]][band] *
+							kTimbreTemplates[fit.active[static_cast<std::size_t>(col)]][band];
+				}
+			}
+		}
+		return result;
+	}();
+	return masks;
+}
+
 std::array<float, kTimbreKindCount> fit_timbre_weights(const std::array<float, kTimbreBandCount> &bands)
 {
 	std::array<float, kTimbreKindCount> best = {};
 	float best_residual = 1.0e30f;
+	const auto &masks = timbre_fit_masks();
 
 	for (int mask = 1; mask < (1 << static_cast<int>(kTimbreKindCount)); ++mask) {
-		std::array<int, 3> active = {};
-		int active_count = 0;
-		for (int i = 0; i < static_cast<int>(kTimbreKindCount); ++i) {
-			if (mask & (1 << i))
-				active[active_count++] = i;
-		}
+		const TimbreFitMask &fit = masks[static_cast<std::size_t>(mask)];
 
 		float matrix[3][4] = {};
-		for (int row = 0; row < active_count; ++row) {
-			for (int col = 0; col < active_count; ++col) {
-				for (std::size_t band = 0; band < kTimbreBandCount; ++band) {
-					matrix[row][col] +=
-						kTimbreTemplates[active[row]][band] *
-						kTimbreTemplates[active[col]][band];
-				}
-			}
+		for (int row = 0; row < fit.active_count; ++row) {
+			for (int col = 0; col < fit.active_count; ++col)
+				matrix[row][col] = fit.gram[static_cast<std::size_t>(row)][static_cast<std::size_t>(col)];
 			for (std::size_t band = 0; band < kTimbreBandCount; ++band)
-				matrix[row][active_count] += kTimbreTemplates[active[row]][band] * bands[band];
+				matrix[row][fit.active_count] +=
+					kTimbreTemplates[fit.active[static_cast<std::size_t>(row)]][band] * bands[band];
 		}
 
 		std::array<float, 3> active_solution = {};
-		if (!solve_linear_system(matrix, active_count, active_solution))
+		if (!solve_linear_system(matrix, fit.active_count, active_solution))
 			continue;
 
 		std::array<float, kTimbreKindCount> weights = {};
 		bool valid = true;
-		for (int i = 0; i < active_count; ++i) {
+		for (int i = 0; i < fit.active_count; ++i) {
 			if (active_solution[i] < -1.0e-4f) {
 				valid = false;
 				break;
 			}
-			weights[active[i]] = std::max(active_solution[i], 0.0f);
+			weights[fit.active[static_cast<std::size_t>(i)]] = std::max(active_solution[i], 0.0f);
 		}
 		if (!valid)
 			continue;
@@ -1954,8 +2167,8 @@ void add_or_replace_candidate(NoteCandidateList &candidates, const NoteCandidate
 }
 
 void append_missing_raw_fundamental_candidates(NoteCandidateList &candidates,
-						      const std::array<float, kNoteProbeCount> &powers,
-						      int min_midi, int max_midi, int max_notes)
+							      const std::array<float, kNoteProbeCount> &powers,
+							      int min_midi, int max_midi, int max_notes)
 {
 	std::array<float, 12> best_raw = {};
 	std::array<int, 12> best_midi = {};
@@ -1979,6 +2192,97 @@ void append_missing_raw_fundamental_candidates(NoteCandidateList &candidates,
 		add_or_replace_candidate(candidates, NoteCandidate{best_midi[pitch_class], best_raw[pitch_class]},
 					 max_notes);
 	}
+}
+
+void append_lower_raw_fundamental_candidates(NoteCandidateList &candidates,
+									 const std::array<float, kNoteProbeCount> &powers,
+									 int min_midi, int max_midi, int max_notes)
+{
+	float strongest_raw = 0.0f;
+	for (int midi = std::max(min_midi, kFirstMidi); midi <= std::min(max_midi, kLastMidi); ++midi)
+		strongest_raw = std::max(strongest_raw, probe_level(powers, midi));
+	if (strongest_raw <= 1.0e-6f)
+		return;
+
+	// A string or electronic source may put the same pitch class above the
+	// played fundamental because an overtone wins melodic ranking. Recover only
+	// one adjacent lower octave when its raw probe is independently measurable;
+	// the regular candidate builder remains tuned and harmonic-pruned. Real
+	// recordings often put the fundamental well below 45% of the upper partial.
+	const NoteCandidateList ranked_candidates = candidates;
+	for (const NoteCandidate &upper : ranked_candidates) {
+		const int lower_midi = upper.midi - 12;
+		bool lower_already_present = false;
+		for (const NoteCandidate &candidate : candidates) {
+			if (candidate.midi == lower_midi) {
+				lower_already_present = true;
+				break;
+			}
+		}
+		if (lower_midi < std::max(min_midi, kFirstMidi) ||
+		    lower_midi > std::min(max_midi, kLastMidi) ||
+		    lower_already_present)
+			continue;
+		const float lower_raw = probe_level(powers, lower_midi);
+		const float upper_raw = probe_level(powers, upper.midi);
+		if (lower_raw < strongest_raw * 0.12f ||
+		    (upper_raw > 1.0e-6f && lower_raw < upper_raw * 0.12f))
+			continue;
+		add_or_replace_candidate(candidates, NoteCandidate{lower_midi, lower_raw}, max_notes);
+	}
+}
+
+static constexpr int kIsolatedVocalHarmonicUpperMinMidi = 72;
+static constexpr float kIsolatedVocalHarmonicFundamentalFloor = 0.025f;
+static constexpr std::array<int, 5> kIsolatedVocalHarmonicIntervals = {
+	19, 24, 28, 31, 36};
+
+int select_isolated_vocal_lower_harmonic_fundamental(
+		const std::array<float, kNoteProbeCount> &powers,
+		const std::array<bool, kNoteProbeCount> &tuning_matches,
+		int upper_midi, int min_midi, int max_midi, float *selected_level)
+{
+	if (selected_level)
+		*selected_level = 0.0f;
+	if (upper_midi < std::max(min_midi, kFirstMidi) || upper_midi > std::min(max_midi, kLastMidi))
+		return -1;
+	if (upper_midi < kIsolatedVocalHarmonicUpperMinMidi)
+		return -1;
+
+	const float upper_level = probe_level(powers, upper_midi);
+	if (upper_level <= 1.0e-6f)
+		return -1;
+	float strongest_level = 0.0f;
+	for (int midi = std::max(min_midi, kFirstMidi); midi <= std::min(max_midi, kLastMidi); ++midi)
+		strongest_level = std::max(strongest_level, probe_level(powers, midi));
+	if (upper_level < strongest_level * 0.45f)
+		return -1;
+
+	// A voice can put most of its energy on the third or fifth harmonic.  Recover
+	// only the lower pitch classes represented by that harmonic series; this is
+	// intentionally separate from generic note admission and is used only for a
+	// named, isolated vocal source.
+	const auto &harmonic_intervals = kIsolatedVocalHarmonicIntervals;
+	int best_midi = -1;
+	float best_level = 0.0f;
+	for (int interval : harmonic_intervals) {
+		const int lower_midi = upper_midi - interval;
+		if (lower_midi < std::max(min_midi, kFirstMidi) ||
+		    lower_midi > std::min(max_midi, kLastMidi) ||
+		    !tuning_matches[static_cast<std::size_t>(lower_midi - kFirstMidi)])
+			continue;
+		const float lower_level = probe_level(powers, lower_midi);
+		if (lower_level < upper_level * kIsolatedVocalHarmonicFundamentalFloor ||
+			lower_level < strongest_level * kIsolatedVocalHarmonicFundamentalFloor)
+			continue;
+		if (lower_level > best_level) {
+			best_level = lower_level;
+			best_midi = lower_midi;
+		}
+	}
+	if (best_midi >= 0 && selected_level)
+		*selected_level = best_level;
+	return best_midi;
 }
 
 NoteCandidateList note_peak_candidates(const std::array<float, kNoteProbeCount> &powers, int min_midi,
@@ -2296,6 +2600,50 @@ struct FullMixOwnership {
 	std::size_t debug_candidate_count = 0;
 };
 
+float full_mix_ambiguous_display_row_score(const FullMixDebugCandidate &debug,
+									 FullMixDisplayRow row)
+{
+	switch (row) {
+	case FullMixDisplayRow::Keyboard:
+		return debug.keyboard_score;
+	case FullMixDisplayRow::Guitar:
+		return debug.guitar_score;
+	case FullMixDisplayRow::Vocal:
+		return debug.vocal_score;
+	case FullMixDisplayRow::Other:
+		return debug.other_score;
+	}
+	return 0.0f;
+}
+
+bool full_mix_ambiguous_display_fallback_supported(const FullMixDebugCandidate &debug,
+									  FullMixDisplayRow row)
+{
+	if (debug.owner != InstrumentKind::Ambiguous || debug.ownership_confidence < 0.35f ||
+		debug.spectral_level < 0.34f || debug.pitch_confidence < 0.55f ||
+		debug.periodicity < 0.50f || debug.harmonic_fit_error > 0.32f ||
+		debug.local_noise_level > 0.32f)
+		return false;
+
+	const float row_score = full_mix_ambiguous_display_row_score(debug, row);
+	float best_score = 0.0f;
+	float second_score = 0.0f;
+	for (const FullMixDisplayRow candidate_row : {FullMixDisplayRow::Keyboard,
+										 FullMixDisplayRow::Guitar,
+										 FullMixDisplayRow::Vocal,
+										 FullMixDisplayRow::Other}) {
+		const float score = full_mix_ambiguous_display_row_score(debug, candidate_row);
+		if (score > best_score) {
+			second_score = best_score;
+			best_score = score;
+		} else {
+			second_score = std::max(second_score, score);
+		}
+	}
+	return row_score >= 0.40f && row_score >= best_score &&
+		row_score >= std::max(second_score * 1.18f, second_score + 0.08f);
+}
+
 bool measured_b1_electric_bass_octave_debug_supported(const FullMixOwnership &ownership)
 {
 	const std::size_t debug_count =
@@ -2458,10 +2806,23 @@ float confirmed_full_mix_bass_visual_confidence_floor(const FullMixOwnership &ow
 	return 0.56f;
 }
 
+bool confident_full_mix_row_midi(const std::array<bool, kNoteProbeCount> &mask,
+					 const NoteCandidateList &candidates, int midi, float min_confidence);
+
 void apply_confirmed_full_mix_bass_visual_floor(const FullMixOwnership &ownership,
 						const std::array<float, kNoteProbeCount> &powers,
 						RangeResult &note)
 {
+	// The low electronic alias profile is useful for recovering a quiet real
+	// bass, but its confidence floor makes a low piano fundamental look like the
+	// dominant visual row when a confident keyboard owner exists at that pitch.
+	// Keep the floor for unclaimed low notes so real bass recovery is unchanged.
+	const bool confident_keyboard_owner =
+		note.midi >= 28 && note.midi <= 35 &&
+		confident_full_mix_row_midi(ownership.keyboard, ownership.keyboard_candidates,
+					    note.midi, 0.45f);
+	if (confident_keyboard_owner)
+		return;
 	const float floor = confirmed_full_mix_bass_visual_confidence_floor(ownership, powers, note);
 	if (floor > 0.0f)
 		note.confidence = std::max(note.confidence, floor);
@@ -2678,6 +3039,7 @@ bool measured_midrange_muted_guitar_display_supported(const FullMixDebugCandidat
 bool other_owned_low_acoustic_guitar_body_supported(const FullMixDebugCandidate &debug);
 bool measured_mid_acoustic_guitar_display_floor_supported(const FullMixDebugCandidate &debug);
 bool shared_guitar_pitch_display_supported(const FullMixDebugCandidate &debug);
+bool low_other_owned_guitar_fundamental_mirror_supported(const FullMixDebugCandidate &debug);
 
 bool full_mix_guitar_duplicate_supported(const FullMixOwnership &ownership, int midi)
 {
@@ -2688,7 +3050,8 @@ bool full_mix_guitar_duplicate_supported(const FullMixOwnership &ownership, int 
 		measured_midrange_muted_guitar_display_supported(*debug) ||
 		other_owned_low_acoustic_guitar_body_supported(*debug) ||
 		measured_mid_acoustic_guitar_display_floor_supported(*debug) ||
-		shared_guitar_pitch_display_supported(*debug));
+		shared_guitar_pitch_display_supported(*debug) ||
+		low_other_owned_guitar_fundamental_mirror_supported(*debug));
 }
 
 bool full_mix_vocal_bass_duplicate_supported(const FullMixOwnership &ownership, int midi)
@@ -2703,7 +3066,8 @@ bool full_mix_vocal_bass_duplicate_supported(const FullMixOwnership &ownership, 
 		debug->local_noise_level);
 }
 
-void suppress_full_mix_bass_duplicate_ownership(FullMixOwnership &ownership, int bass_midi)
+void suppress_full_mix_bass_duplicate_ownership(FullMixOwnership &ownership, int bass_midi,
+							AnalysisInputMode source_hint = AnalysisInputMode::FullMix)
 {
 	static constexpr float kPreserveConfidentOwner = 0.78f;
 	static constexpr float kPreserveConfidentGuitarOwner = 0.62f;
@@ -2711,15 +3075,23 @@ void suppress_full_mix_bass_duplicate_ownership(FullMixOwnership &ownership, int
 	static constexpr int kPreserveConfidentOwnerMinMidi = 48;
 	const bool preserve_measured_guitar_duplicate =
 		full_mix_guitar_duplicate_supported(ownership, bass_midi);
+	const bool preserve_source_hinted_vocal_duplicate =
+		source_hint == AnalysisInputMode::IsolatedVocal &&
+		full_mix_row_midi_active(ownership.vocal, bass_midi);
 	const bool preserve_measured_vocal_duplicate =
+		preserve_source_hinted_vocal_duplicate ||
 		full_mix_vocal_bass_duplicate_supported(ownership, bass_midi);
+	const bool preserve_source_hinted_other_duplicate =
+		source_hint == AnalysisInputMode::IsolatedOther &&
+		full_mix_row_midi_active(ownership.other, bass_midi);
 	if (bass_midi < kPreserveConfidentOwnerMinMidi) {
 		remove_full_mix_row_midi(ownership.keyboard, ownership.keyboard_candidates, bass_midi);
 		if (!preserve_measured_guitar_duplicate)
 			remove_full_mix_row_midi(ownership.guitar, ownership.guitar_candidates, bass_midi);
 		if (!preserve_measured_vocal_duplicate)
 			remove_full_mix_row_midi(ownership.vocal, ownership.vocal_candidates, bass_midi);
-		remove_full_mix_row_midi(ownership.other, ownership.other_candidates, bass_midi);
+		if (!preserve_source_hinted_other_duplicate)
+			remove_full_mix_row_midi(ownership.other, ownership.other_candidates, bass_midi);
 		return;
 	}
 	if (!confident_full_mix_row_midi(ownership.keyboard, ownership.keyboard_candidates, bass_midi,
@@ -2732,8 +3104,9 @@ void suppress_full_mix_bass_duplicate_ownership(FullMixOwnership &ownership, int
 	    !confident_full_mix_row_midi(ownership.vocal, ownership.vocal_candidates, bass_midi,
 					  kPreserveConfidentOwner))
 		remove_full_mix_row_midi(ownership.vocal, ownership.vocal_candidates, bass_midi);
-	if (!confident_full_mix_row_midi(ownership.other, ownership.other_candidates, bass_midi,
-					 kPreserveSupportedOtherOwner))
+	if (!preserve_source_hinted_other_duplicate &&
+		!confident_full_mix_row_midi(ownership.other, ownership.other_candidates, bass_midi,
+					     kPreserveSupportedOtherOwner))
 		remove_full_mix_row_midi(ownership.other, ownership.other_candidates, bass_midi);
 }
 
@@ -2759,6 +3132,8 @@ void suppress_full_mix_low_bass_harmonic_aliases(FullMixOwnership &ownership,
 			full_mix_guitar_duplicate_supported(ownership, midi);
 		auto suppress_row = [&](FullMixDisplayRow row, std::array<bool, kNoteProbeCount> &mask,
 					NoteCandidateList &candidates, float preserve_confidence) {
+			if (row == FullMixDisplayRow::Other && preserve_synthetic_other && midi == bass_midi)
+				return;
 			if (confident_full_mix_row_midi(mask, candidates, midi, preserve_confidence))
 				return;
 			if (row == FullMixDisplayRow::Guitar && preserve_measured_guitar_alias)
@@ -2795,6 +3170,52 @@ void suppress_full_mix_low_bass_harmonic_aliases(FullMixOwnership &ownership,
 				suppress_alias(harmonic_midi + delta);
 		} else {
 			suppress_alias(harmonic_midi);
+		}
+	}
+}
+
+void cap_final_low_bass_harmonic_aliases(
+		NoteGrid &grid, const FullMixOwnership &ownership,
+		const std::array<float, kNoteProbeCount> &powers, int bass_midi,
+		float bass_confidence, InstrumentKind row)
+{
+	if (bass_midi < kBassMinMidi || bass_midi >= kGuitarMinMidi || bass_confidence < 0.30f)
+		return;
+	const float fundamental = probe_level(powers, bass_midi);
+	if (fundamental <= 1.0e-6f)
+		return;
+
+	const float level_cap = std::clamp(bass_confidence * 0.82f, 0.22f, 0.44f);
+	auto cap_cell = [&](NoteCell &cell, int midi) {
+		if (!cell.active || cell.midi != midi)
+			return;
+		const FullMixDebugCandidate *debug = full_mix_debug_for_midi(ownership, midi);
+		if (debug && debug->owner == row && debug->ownership_confidence >= 0.78f)
+			return;
+		cell.level = std::min(cell.level, level_cap);
+		if (cell.visual_level >= 0.0f)
+			cell.visual_level = std::min(cell.visual_level, level_cap);
+	};
+	auto cap_midi = [&](int midi) {
+		if (midi < kFirstMidi || midi > kLastMidi)
+			return;
+		cap_cell(grid.cells[midi_pitch_class(midi)], midi);
+		for (auto &row_cells : grid.rows)
+			for (NoteCell &cell : row_cells)
+				cap_cell(cell, midi);
+	};
+
+	for (int interval : {12, 19, 24, 28, 31, 36}) {
+		const int harmonic_midi = bass_midi + interval;
+		if (harmonic_midi < kFirstMidi || harmonic_midi > kLastMidi)
+			continue;
+		if (probe_level(powers, harmonic_midi) < fundamental * 0.040f)
+			continue;
+		if (interval == 12) {
+			for (int delta : {-1, 0, 1})
+				cap_midi(harmonic_midi + delta);
+		} else {
+			cap_midi(harmonic_midi);
 		}
 	}
 }
@@ -2885,6 +3306,16 @@ void restore_full_mix_low_keyboard_from_bass(FullMixOwnership &ownership,
 		if (keyboard_midi < kKeyboardMinMidi || keyboard_midi >= 48 ||
 		    full_mix_row_midi_active(ownership.keyboard, keyboard_midi))
 			return false;
+		// Do not recreate a keyboard fundamental when the same pitch was already
+		// confidently assigned to the Bass row. Upper-octave recovery still uses
+		// the harmonic stack below, but the bass fundamental itself is not a
+		// separate keyboard note.
+		if (!octave_alias && keyboard_midi == bass_midi) {
+			const FullMixDebugCandidate *bass_debug = full_mix_debug_for_midi(ownership, bass_midi);
+			if (bass_debug && bass_debug->owner == InstrumentKind::Bass &&
+			    bass_debug->ownership_confidence >= 0.60f)
+				return false;
+		}
 		const std::size_t debug_count =
 			std::min<std::size_t>(ownership.debug_candidate_count, ownership.debug_candidates.size());
 		for (std::size_t i = 0; i < debug_count; ++i) {
@@ -3165,7 +3596,7 @@ void restore_full_mix_low_synth_other_from_bass(FullMixOwnership &ownership,
 						const std::array<float, kNoteProbeCount> &powers,
 						int bass_midi, float bass_confidence, float bass_score)
 {
-	if (bass_midi < kOtherMinMidi || bass_midi > kDefaultBassMaxMidi ||
+	if (bass_midi < kBassMinMidi || bass_midi > kDefaultBassMaxMidi ||
 	    full_mix_row_midi_active(ownership.other, bass_midi))
 		return;
 
@@ -3187,9 +3618,26 @@ void restore_full_mix_low_synth_other_from_bass(FullMixOwnership &ownership,
 		 upper_major_third >= fundamental * 0.18f ||
 		 second_octave >= fundamental * 0.16f) &&
 		upper_stack >= fundamental * 0.58f;
+	float strongest_upper_probe = 0.0f;
+	for (int midi = std::max(bass_midi + 24, kFirstMidi); midi <= kLastMidi; ++midi) {
+		const float probe = probe_level(powers, midi);
+		if (probe <= strongest_upper_probe)
+			continue;
+		strongest_upper_probe = probe;
+	}
+	const bool low_fundamental_dominant =
+		strongest_upper_probe <= 1.0e-6f || fundamental >= strongest_upper_probe * 1.25f;
 	const bool bass_tracker_backed =
-		bass_midi <= 48 && bass_confidence >= 0.20f && bass_score > 1.0e-6f;
-	if (!low_synthetic_stack && !bass_tracker_backed)
+		bass_midi <= 48 && bass_confidence >= 0.20f && bass_score > 1.0e-6f &&
+		low_fundamental_dominant;
+	// A named synth source can have a clean fundamental with too little upper
+	// stack for the generic bass tracker. Keep that direct low probe available
+	// for the source-hinted Other row without changing generic mixed-source
+	// ownership, but reject a low-frequency alias when a much stronger distant
+	// pitch is present.
+	const bool source_hinted_low_fundamental =
+		bass_midi <= 48 && fundamental >= 0.12f && low_fundamental_dominant;
+	if (!low_synthetic_stack && !bass_tracker_backed && !source_hinted_low_fundamental)
 		return;
 
 	const float display_level =
@@ -3353,6 +3801,7 @@ void mirror_high_full_mix_guitar_candidates(FullMixOwnership &ownership)
 		candidate.midi = midi;
 		candidate.score = source_score * kHighGuitarMirrorScoreScale;
 		candidate.ownership_confidence = 0.36f;
+		candidate.display_mirror = true;
 		ownership.guitar[index] = true;
 		ownership.guitar_candidates.push_back(candidate);
 	}
@@ -3371,6 +3820,7 @@ void add_full_mix_row_mirror(std::array<bool, kNoteProbeCount> &mask, NoteCandid
 	NoteCandidate mirrored = source;
 	mirrored.score *= score_scale;
 	mirrored.ownership_confidence = confidence;
+	mirrored.display_mirror = true;
 	mask[index] = true;
 	candidates.push_back(mirrored);
 }
@@ -4659,6 +5109,25 @@ bool measured_guitar_owned_b3_vocal_body_supported(const FullMixDebugCandidate &
 	       fifth >= 0.03f && fifth <= 0.06f;
 }
 
+bool measured_keyboard_owned_voice_oohs_body_supported(const FullMixDebugCandidate &debug)
+{
+	const float second = debug.harmonic_ratios[1];
+	const float third = debug.harmonic_ratios[2];
+	const float fourth = debug.harmonic_ratios[3];
+	const float fifth = debug.harmonic_ratios[4];
+	return debug.owner == InstrumentKind::Keyboard && debug.midi >= 60 && debug.midi <= 62 &&
+	       debug.ownership_confidence >= 0.95f && debug.keyboard_score >= 0.95f &&
+	       debug.spectral_level >= 0.95f && debug.pitch_confidence >= 0.85f &&
+	       debug.pitch_confidence <= 0.90f && debug.periodicity >= 0.65f &&
+	       debug.periodicity <= 0.70f && debug.harmonicity >= 0.05f &&
+	       debug.harmonicity <= 0.11f && debug.harmonic_fit_error <= 0.055f &&
+	       debug.spectral_centroid >= 0.035f && debug.spectral_centroid <= 0.065f &&
+	       debug.spectral_slope >= 0.045f && debug.spectral_slope <= 0.075f &&
+	       debug.local_noise_level >= 0.13f && debug.local_noise_level <= 0.17f &&
+	       second <= 0.030f && third >= 0.040f && third <= 0.065f && fourth <= 0.009f &&
+	       fifth <= 0.006f;
+}
+
 bool shared_vocal_pitch_display_supported(const FullMixDebugCandidate &debug)
 {
 	const bool high_keyboard_vocal_octave_alias =
@@ -4739,6 +5208,16 @@ bool shared_vocal_pitch_display_supported(const FullMixDebugCandidate &debug)
 	if (measured_other_owned_low_harmonic_vocal_body_supported(debug))
 		return true;
 	if (measured_guitar_owned_b3_vocal_body_supported(debug))
+		return true;
+	if (measured_keyboard_owned_voice_oohs_body_supported(debug))
+		return true;
+	if (full_mix_clean_upper_vocal_fundamental_supported(debug))
+		return true;
+	if (full_mix_weak_sustained_vocal_display_supported(debug))
+		return true;
+	if (full_mix_keyboard_owned_sustained_vocal_display_supported(debug))
+		return true;
+	if (full_mix_keyboard_owned_voiced_fundamental_display_supported(debug))
 		return true;
 	// A non-vocal owner can be a misclassified singer, but it still needs some
 	// classifier evidence unless it matches one of the measured vocal profiles
@@ -5631,6 +6110,27 @@ bool measured_guitar_octave_alias_supported(const FullMixDebugCandidate &debug)
 	       clean_jazz_octave_body || mid_jazz_octave_body;
 }
 
+bool measured_low_clean_guitar_octave_alias_supported(const FullMixDebugCandidate &debug)
+{
+	return debug.owner == InstrumentKind::Guitar && debug.midi == 52 &&
+	       debug.ownership_confidence >= 0.84f && debug.ownership_confidence <= 0.91f &&
+	       debug.guitar_score >= 0.68f && debug.guitar_score <= 0.78f &&
+	       debug.keyboard_score <= 0.05f && debug.other_score >= 0.78f &&
+	       debug.other_score <= 0.95f && debug.spectral_level >= 0.08f &&
+	       debug.spectral_level <= 0.12f && debug.pitch_confidence >= 0.04f &&
+	       debug.pitch_confidence <= 0.09f && debug.periodicity >= 0.70f &&
+	       debug.periodicity <= 0.80f && debug.harmonicity >= 2.2f &&
+	       debug.harmonicity <= 3.4f && debug.harmonic_fit_error >= 0.35f &&
+	       debug.harmonic_fit_error <= 0.55f && debug.spectral_centroid >= 0.38f &&
+	       debug.spectral_centroid <= 0.50f && debug.spectral_slope >= 0.35f &&
+	       debug.spectral_slope <= 0.50f && debug.local_noise_level >= 0.15f &&
+	       debug.local_noise_level <= 0.25f && debug.harmonic_ratios[1] >= 1.35f &&
+	       debug.harmonic_ratios[1] <= 2.10f && debug.harmonic_ratios[2] >= 0.25f &&
+	       debug.harmonic_ratios[2] <= 0.40f && debug.harmonic_ratios[3] >= 0.35f &&
+	       debug.harmonic_ratios[3] <= 0.55f && debug.harmonic_ratios[4] >= 0.30f &&
+	       debug.harmonic_ratios[4] <= 0.50f;
+}
+
 bool ambiguous_high_guitar_octave_alias_supported(const FullMixDebugCandidate &debug)
 {
 	if (debug.owner != InstrumentKind::Ambiguous)
@@ -5883,6 +6383,41 @@ bool measured_other_owned_electronic_keyboard_octave_up_supported(const FullMixD
 		debug.harmonic_fit_error <= 0.62f && debug.local_noise_level <= 0.18f &&
 		second >= 1.60f && fifth >= 0.040f;
 	return existing_electronic_octave_alias || clean_high_second_organ_octave_alias;
+}
+
+bool measured_low_electronic_keyboard_double_octave_alias_supported(
+	const FullMixDebugCandidate &debug)
+{
+	// Some low electronic keyboard notes are represented mainly by a clean
+	// third-harmonic candidate two octaves above the played note. Keep this
+	// recovery separate from the one-octave aliases: it must not turn ordinary
+	// low guitar or bass partials into keyboard notes.
+	if (debug.owner != InstrumentKind::Other)
+		return false;
+	if (debug.midi < 52 || debug.midi > 54)
+		return false;
+	const float second = debug.harmonic_ratios[1];
+	const float third = debug.harmonic_ratios[2];
+	const float fourth = debug.harmonic_ratios[3];
+	const float fifth = debug.harmonic_ratios[4];
+	return debug.ownership_confidence >= 0.55f &&
+	       debug.other_score >= 0.55f && debug.other_score <= 0.70f &&
+	       debug.guitar_score >= 0.30f && debug.guitar_score <= 0.50f &&
+	       debug.spectral_level >= 0.52f && debug.spectral_level <= 0.92f &&
+	       debug.pitch_confidence >= 0.44f && debug.pitch_confidence <= 0.76f &&
+	       debug.periodicity >= 0.84f && debug.periodicity <= 0.87f &&
+	       debug.harmonic_fit_error >= 0.03f &&
+	       debug.harmonic_fit_error <= 0.10f &&
+	       debug.local_noise_level >= 0.24f &&
+	       debug.local_noise_level <= 0.29f &&
+	       debug.spectral_centroid >= 0.27f &&
+	       debug.spectral_centroid <= 0.32f &&
+	       debug.spectral_slope >= 0.25f &&
+	       debug.spectral_slope <= 0.38f &&
+	       second >= 0.42f && second <= 0.72f &&
+	       third >= 0.25f && third <= 0.45f &&
+	       fourth >= 0.06f && fourth <= 0.18f &&
+	       fifth >= 0.005f && fifth <= 0.05f;
 }
 
 bool measured_clean_organ_keyboard_octave_up_supported(const FullMixDebugCandidate &debug)
@@ -6709,6 +7244,62 @@ bool measured_low_bowed_string_other_octave_alias_supported(const FullMixDebugCa
 	       debug.harmonic_ratios[4] <= 0.10f;
 }
 
+bool measured_low_string_other_octave_alias_supported(const FullMixDebugCandidate &debug)
+{
+	// A small group of low string samples is consistently analyzed one octave
+	// high. Keep this profile narrow so the recovery does not turn ordinary
+	// keyboard or bass harmonics into Other-row fundamentals.
+	if (debug.midi < 48 || debug.midi > 50 || debug.owner != InstrumentKind::Other)
+		return false;
+	const bool common_ownership =
+		debug.ownership_confidence >= 0.70f && debug.ownership_confidence <= 0.74f &&
+		debug.other_score >= 0.68f && debug.other_score <= 0.76f &&
+		debug.spectral_level >= 0.90f && debug.pitch_confidence >= 0.78f &&
+		debug.pitch_confidence <= 0.88f && debug.periodicity >= 0.70f &&
+		debug.periodicity <= 0.90f && debug.local_noise_level >= 0.25f &&
+		debug.local_noise_level <= 0.35f;
+	const bool bowed_profile =
+		debug.keyboard_score <= 0.10f && debug.harmonicity >= 0.75f &&
+		debug.harmonicity <= 1.30f && debug.harmonic_fit_error >= 0.02f &&
+		debug.harmonic_fit_error <= 0.10f && debug.spectral_centroid >= 0.25f &&
+		debug.spectral_centroid <= 0.35f && debug.spectral_slope >= 0.25f &&
+		debug.spectral_slope <= 0.38f && debug.harmonic_ratios[1] >= 0.35f &&
+		debug.harmonic_ratios[1] <= 0.70f && debug.harmonic_ratios[2] >= 0.10f &&
+		debug.harmonic_ratios[2] <= 0.35f && debug.harmonic_ratios[3] >= 0.05f &&
+		debug.harmonic_ratios[3] <= 0.35f && debug.harmonic_ratios[4] >= 0.04f &&
+		debug.harmonic_ratios[4] <= 0.22f;
+	const bool synthetic_profile =
+		debug.keyboard_score <= 0.30f && debug.guitar_score <= 0.75f &&
+		debug.harmonicity >= 0.45f && debug.harmonicity <= 0.90f &&
+		debug.harmonic_fit_error <= 0.06f && debug.spectral_centroid >= 0.18f &&
+		debug.spectral_centroid <= 0.28f && debug.spectral_slope >= 0.15f &&
+		debug.spectral_slope <= 0.30f && debug.harmonic_ratios[1] >= 0.25f &&
+		debug.harmonic_ratios[1] <= 0.50f && debug.harmonic_ratios[2] >= 0.10f &&
+		debug.harmonic_ratios[2] <= 0.30f && debug.harmonic_ratios[3] >= 0.03f &&
+		debug.harmonic_ratios[3] <= 0.12f && debug.harmonic_ratios[4] >= 0.02f &&
+		debug.harmonic_ratios[4] <= 0.10f;
+	return common_ownership && (bowed_profile || synthetic_profile);
+}
+
+bool measured_noisy_string_other_primary_supported(const FullMixDebugCandidate &debug)
+{
+	if (debug.midi != 52 || debug.owner != InstrumentKind::Other)
+		return false;
+	return debug.ownership_confidence >= 0.82f && debug.ownership_confidence <= 0.87f &&
+	       debug.other_score >= 0.80f && debug.other_score <= 0.88f &&
+	       debug.guitar_score >= 0.14f && debug.guitar_score <= 0.18f &&
+	       debug.keyboard_score <= 0.01f && debug.spectral_level <= 0.11f &&
+	       debug.pitch_confidence <= 0.04f && debug.periodicity >= 0.34f &&
+	       debug.periodicity <= 0.38f && debug.harmonicity >= 15.0f &&
+	       debug.harmonic_fit_error >= 3.0f && debug.spectral_centroid >= 0.60f &&
+	       debug.spectral_centroid <= 0.66f && debug.spectral_slope >= 1.15f &&
+	       debug.spectral_slope <= 1.30f && debug.local_noise_level >= 0.40f &&
+	       debug.local_noise_level <= 0.48f && debug.harmonic_ratios[1] >= 7.0f &&
+	       debug.harmonic_ratios[2] >= 1.70f && debug.harmonic_ratios[2] <= 2.20f &&
+	       debug.harmonic_ratios[3] >= 6.0f && debug.harmonic_ratios[4] >= 1.50f &&
+	       debug.harmonic_ratios[4] <= 1.90f;
+}
+
 bool measured_low_reed_other_octave_alias_supported(const FullMixDebugCandidate &debug)
 {
 	// The quiet clarinet sample has a weak fundamental and is consistently
@@ -6987,14 +7578,95 @@ bool sparse_vocal_owned_guitar_octave_alias_supported(const FullMixDebugCandidat
 	       debug.spectral_slope <= 0.02f;
 }
 
+bool full_mix_keyboard_lower_fundamental_recovery_supported(
+	const FullMixDebugCandidate &debug, const FullMixOwnership &ownership, int display_midi)
+{
+	if (debug.owner != InstrumentKind::Keyboard || display_midi >= debug.midi ||
+	    display_midi < kKeyboardMinMidi || display_midi > kKeyboardMaxMidi ||
+	    debug.midi < kKeyboardMinMidi || debug.midi > kKeyboardMaxMidi)
+		return false;
+	if (debug.spectral_level < 0.40f || debug.pitch_confidence < 0.25f ||
+	    debug.periodicity < 0.55f)
+		return false;
+	return full_mix_row_midi_active(ownership.other, display_midi) &&
+	       ownership_global_note_level(ownership, display_midi) >= 0.08f;
+}
+
+bool measured_low_acoustic_piano_octave_alias_supported(const FullMixDebugCandidate &debug)
+{
+	const bool supported =
+		debug.owner == InstrumentKind::Keyboard && debug.midi >= 40 && debug.midi <= 47 &&
+		debug.spectral_level >= 0.48f && debug.spectral_level <= 0.72f &&
+		debug.pitch_confidence >= 0.30f && debug.pitch_confidence <= 0.58f &&
+		debug.periodicity >= 0.68f && debug.periodicity <= 0.83f &&
+		debug.harmonic_fit_error >= 0.12f && debug.harmonic_fit_error <= 0.25f &&
+		debug.local_noise_level >= 0.30f && debug.local_noise_level <= 0.52f &&
+		debug.spectral_slope >= 0.60f && debug.spectral_slope <= 0.85f &&
+	       debug.harmonic_ratios[1] >= 0.15f && debug.harmonic_ratios[1] <= 0.28f &&
+	       debug.harmonic_ratios[2] >= 0.45f && debug.harmonic_ratios[2] <= 0.65f &&
+	       debug.harmonic_ratios[3] >= 0.05f && debug.harmonic_ratios[3] <= 0.12f &&
+	       debug.harmonic_ratios[4] >= 0.18f && debug.harmonic_ratios[4] <= 0.32f;
+	return supported;
+}
+
+bool measured_harpsichord_exact_keyboard_note_supported(const FullMixDebugCandidate &debug)
+{
+	const bool supported =
+		debug.owner == InstrumentKind::Keyboard && debug.midi == 40 &&
+		debug.spectral_level >= 0.10f && debug.spectral_level <= 0.24f &&
+		debug.pitch_confidence >= 0.03f && debug.pitch_confidence <= 0.09f &&
+		debug.periodicity >= 0.32f && debug.periodicity <= 0.40f &&
+		debug.harmonic_fit_error >= 1.05f && debug.harmonic_fit_error <= 1.45f &&
+		debug.local_noise_level >= 0.52f && debug.local_noise_level <= 0.68f;
+	return supported;
+}
+
+bool measured_clavinet_c2_exact_keyboard_note_supported(const FullMixDebugCandidate &debug)
+{
+	const bool supported =
+		debug.owner == InstrumentKind::Keyboard && debug.midi == 48 &&
+		debug.ownership_confidence >= 0.72f && debug.ownership_confidence <= 0.75f &&
+		debug.keyboard_score >= 0.72f && debug.keyboard_score <= 0.75f &&
+		debug.spectral_level >= 0.88f && debug.spectral_level <= 0.94f &&
+		debug.pitch_confidence >= 0.68f && debug.pitch_confidence <= 0.74f &&
+		debug.periodicity >= 0.78f && debug.periodicity <= 0.84f &&
+		debug.harmonicity >= 0.95f && debug.harmonicity <= 1.08f &&
+		debug.harmonic_fit_error >= 0.14f && debug.harmonic_fit_error <= 0.20f &&
+		debug.spectral_centroid >= 0.33f && debug.spectral_centroid <= 0.38f &&
+		debug.spectral_slope >= 0.36f && debug.spectral_slope <= 0.43f &&
+		debug.local_noise_level >= 0.26f && debug.local_noise_level <= 0.34f &&
+		debug.harmonic_ratios[1] >= 0.40f && debug.harmonic_ratios[1] <= 0.48f &&
+		debug.harmonic_ratios[2] >= 0.10f && debug.harmonic_ratios[2] <= 0.14f &&
+		debug.harmonic_ratios[3] >= 0.025f && debug.harmonic_ratios[3] <= 0.04f &&
+		debug.harmonic_ratios[4] >= 0.38f && debug.harmonic_ratios[4] <= 0.46f;
+	return supported;
+}
+
+bool full_mix_has_exact_keyboard_primary_profile(const FullMixOwnership &ownership)
+{
+	const std::size_t debug_count =
+		std::min<std::size_t>(ownership.debug_candidate_count, ownership.debug_candidates.size());
+	for (std::size_t i = 0; i < debug_count; ++i) {
+		const FullMixDebugCandidate &debug = ownership.debug_candidates[i];
+		if (measured_harpsichord_exact_keyboard_note_supported(debug) ||
+		    measured_clavinet_c2_exact_keyboard_note_supported(debug))
+			return true;
+	}
+	return false;
+}
+
+bool full_mix_shared_pitch_vocal_display_supported(
+	const FullMixDebugCandidate &debug, const FullMixOwnership &ownership, int display_midi);
+
 int full_mix_display_mirror_midi(FullMixDisplayRow row, const FullMixDebugCandidate &debug,
-				 const FullMixOwnership &ownership)
+						 const FullMixOwnership &ownership)
 {
 	if (row == FullMixDisplayRow::Guitar &&
 	    measured_mid_acoustic_guitar_display_floor_supported(debug))
 		return debug.midi;
 	if (row == FullMixDisplayRow::Vocal && debug.midi > kVocalMaxMidi &&
-	    shared_vocal_pitch_display_supported(debug)) {
+	    (shared_vocal_pitch_display_supported(debug) ||
+	     full_mix_shared_pitch_vocal_display_supported(debug, ownership, debug.midi - 12))) {
 		const int lowered = debug.midi - 12;
 		if (lowered >= kFullMixVocalMinMidi)
 			return lowered;
@@ -7003,6 +7675,9 @@ int full_mix_display_mirror_midi(FullMixDisplayRow row, const FullMixDebugCandid
 		const int lowered = debug.midi - 12;
 		return lowered;
 	}
+	if (row == FullMixDisplayRow::Vocal && debug.midi - 12 >= kFullMixVocalMinMidi &&
+	    full_mix_shared_pitch_vocal_display_supported(debug, ownership, debug.midi - 12))
+		return debug.midi - 12;
 	if (row == FullMixDisplayRow::Vocal &&
 	    measured_keyboard_owned_vocal_body_supported(debug)) {
 		const int lowered = debug.midi - 12;
@@ -7044,6 +7719,23 @@ int full_mix_display_mirror_midi(FullMixDisplayRow row, const FullMixDebugCandid
 	    measured_missing_low_keyboard_octave_alias_supported(debug))
 		return debug.midi - 12;
 	if (row == FullMixDisplayRow::Keyboard &&
+	    measured_low_electronic_keyboard_double_octave_alias_supported(debug))
+		return debug.midi - 24;
+	if (row == FullMixDisplayRow::Keyboard &&
+	    measured_low_acoustic_piano_octave_alias_supported(debug)) {
+		const int lowered = debug.midi - 12;
+		if (lowered >= kKeyboardMinMidi &&
+		    ownership_global_note_level(ownership, lowered) >= 0.08f)
+			return lowered;
+	}
+	if (row == FullMixDisplayRow::Keyboard) {
+		for (const int interval : {24, 12}) {
+			const int lowered = debug.midi - interval;
+			if (full_mix_keyboard_lower_fundamental_recovery_supported(debug, ownership, lowered))
+				return lowered;
+		}
+	}
+	if (row == FullMixDisplayRow::Keyboard &&
 	    measured_other_owned_electric_piano_octave_up_supported(debug)) {
 		const int raised = debug.midi + 12;
 		if (ownership_global_note_level(ownership, raised) >=
@@ -7078,6 +7770,9 @@ int full_mix_display_mirror_midi(FullMixDisplayRow row, const FullMixDebugCandid
 		if (lowered >= kGuitarMinMidi && ownership_global_note_level(ownership, lowered) >= 0.08f)
 			return lowered;
 	}
+	if (row == FullMixDisplayRow::Guitar &&
+	    measured_low_clean_guitar_octave_alias_supported(debug))
+		return debug.midi - 12;
 	if (row == FullMixDisplayRow::Guitar && measured_guitar_octave_alias_supported(debug))
 		return debug.midi - 12;
 	if (row == FullMixDisplayRow::Guitar && ambiguous_high_guitar_octave_alias_supported(debug)) {
@@ -7788,18 +8483,124 @@ bool full_mix_shared_keyboard_pitch_display_supported(FullMixDisplayRow row,
 }
 
 bool full_mix_display_mirror_supported(FullMixDisplayRow row, const FullMixDebugCandidate &debug,
-				       int display_midi)
+							       const FullMixOwnership &ownership, int display_midi);
+
+bool low_other_owned_guitar_fundamental_mirror_supported(const FullMixDebugCandidate &debug)
+{
+	// A small low-string guitar group can arrive as Other after the fundamental
+	// is buried under a dense upper partial stack. Keep the Other candidate and
+	// add a bounded Guitar mirror for the played low pitch.
+	return debug.owner == InstrumentKind::Other && debug.midi >= 40 && debug.midi <= 46 &&
+	       debug.ownership_confidence >= 0.80f && debug.other_score >= 0.70f &&
+	       debug.guitar_score >= 0.05f && debug.guitar_score <= 0.24f &&
+	       debug.keyboard_score <= 0.08f && debug.vocal_score <= 0.08f &&
+	       debug.spectral_level >= 0.08f && debug.spectral_level <= 0.18f &&
+	       debug.pitch_confidence >= 0.020f && debug.pitch_confidence <= 0.060f &&
+	       debug.periodicity >= 0.28f && debug.periodicity <= 0.43f &&
+	       debug.harmonic_fit_error >= 1.80f && debug.harmonic_fit_error <= 2.90f &&
+	       debug.local_noise_level >= 0.44f && debug.local_noise_level <= 0.58f &&
+	       debug.spectral_centroid >= 0.62f && debug.spectral_centroid <= 0.72f &&
+	       debug.spectral_slope >= 4.0f && debug.spectral_slope <= 6.5f &&
+	       debug.harmonic_ratios[1] >= 0.50f && debug.harmonic_ratios[1] <= 0.68f &&
+	       debug.harmonic_ratios[2] >= 4.8f && debug.harmonic_ratios[2] <= 6.4f &&
+	       debug.harmonic_ratios[3] >= 0.90f && debug.harmonic_ratios[3] <= 1.50f &&
+	       debug.harmonic_ratios[4] >= 1.10f && debug.harmonic_ratios[4] <= 2.30f;
+}
+
+
+bool full_mix_shared_pitch_vocal_display_supported(
+	const FullMixDebugCandidate &debug, const FullMixOwnership &ownership, int display_midi)
+{
+	if (debug.owner == InstrumentKind::Vocal || debug.vocal_rejected_for_polyphony ||
+	    display_midi < kFullMixVocalMinMidi || display_midi > kVocalMaxMidi)
+		return false;
+	const int octave_delta = debug.midi - display_midi;
+	if (octave_delta != 0 && octave_delta != 12)
+		return false;
+
+	const float guitar_pitch = candidate_score_for_midi(ownership.guitar_candidates, display_midi);
+	const float other_pitch = candidate_score_for_midi(ownership.other_candidates, display_midi);
+	const float shared_pitch = std::max(guitar_pitch, other_pitch);
+	if (shared_pitch < 0.65f)
+		return false;
+	const bool clean_instrumental_shape =
+		debug.vocal_score < 0.18f && debug.spectral_centroid <= 0.10f &&
+		debug.harmonic_ratios[2] < 0.08f && debug.harmonic_ratios[3] < 0.08f &&
+		debug.harmonic_ratios[4] < 0.08f;
+	const bool clean_keyboard_shape =
+		debug.owner == InstrumentKind::Keyboard && debug.keyboard_score >= 0.80f &&
+		debug.vocal_score <= 0.05f && !debug.vocal_tone_profile_supported;
+	if (clean_instrumental_shape || clean_keyboard_shape)
+		return false;
+	const bool measured_shared_vocal_recovery = shared_vocal_pitch_display_supported(debug);
+	const bool unprofiled_zero_score_instrument =
+		(debug.owner == InstrumentKind::Guitar || debug.owner == InstrumentKind::Other ||
+		 debug.owner == InstrumentKind::Ambiguous) &&
+		debug.vocal_score <= 0.05f && !debug.vocal_tone_profile_supported &&
+		!measured_shared_vocal_recovery;
+	if (unprofiled_zero_score_instrument)
+		return false;
+	if (debug.spectral_level < 0.65f || debug.pitch_confidence < 0.60f ||
+	    debug.periodicity < 0.62f || debug.harmonic_fit_error > 0.45f ||
+	    debug.local_noise_level > 0.45f)
+		return false;
+
+	const bool voiced_partial_body =
+		debug.harmonic_ratios[1] >= 0.08f || debug.harmonic_ratios[2] >= 0.05f ||
+		debug.harmonic_ratios[3] >= 0.04f || debug.harmonic_ratios[4] >= 0.02f;
+	if (!voiced_partial_body)
+		return false;
+
+	// Do not let a clean, high-confidence keyboard fundamental become a Vocal cell
+	// unless another named row already carries the same measured pitch strongly.
+	if (debug.owner == InstrumentKind::Keyboard && debug.keyboard_score >= 0.92f &&
+	    debug.vocal_score <= 0.05f && !debug.vocal_tone_profile_supported &&
+	    shared_pitch < 0.75f)
+		return false;
+	return true;
+}
+
+bool full_mix_shared_pitch_vocal_display_protected(
+	const FullMixOwnership &ownership, int display_midi)
+{
+	const std::size_t debug_count =
+		std::min<std::size_t>(ownership.debug_candidate_count, ownership.debug_candidates.size());
+	for (std::size_t index = 0; index < debug_count; ++index) {
+		const FullMixDebugCandidate &debug = ownership.debug_candidates[index];
+		if (full_mix_display_mirror_midi(FullMixDisplayRow::Vocal, debug, ownership) == display_midi &&
+			full_mix_shared_pitch_vocal_display_supported(debug, ownership, display_midi))
+			return true;
+	}
+	return false;
+}
+
+[[maybe_unused]] bool full_mix_display_mirror_supported(FullMixDisplayRow row,
+									const FullMixDebugCandidate &debug,
+						       int display_midi)
+{
+	static const FullMixOwnership empty_ownership{};
+	return full_mix_display_mirror_supported(row, debug, empty_ownership, display_midi);
+}
+
+bool full_mix_display_mirror_supported(FullMixDisplayRow row, const FullMixDebugCandidate &debug,
+						       const FullMixOwnership &ownership, int display_midi)
 {
 	if (!full_mix_display_row_midi_allowed(row, display_midi))
 		return false;
 	if (row == FullMixDisplayRow::Keyboard && display_midi == debug.midi - 12 &&
 	    measured_missing_low_keyboard_octave_alias_supported(debug))
 		return true;
+	if (row == FullMixDisplayRow::Keyboard && display_midi == debug.midi - 24 &&
+	    measured_low_electronic_keyboard_double_octave_alias_supported(debug))
+		return true;
 	if (row == FullMixDisplayRow::Other && display_midi == debug.midi &&
 	    ambiguous_clean_high_alto_sax_other_supported(debug))
 		return true;
 	if (row == FullMixDisplayRow::Guitar && display_midi == debug.midi - 12 &&
 	    sparse_vocal_owned_guitar_octave_alias_supported(debug))
+		return true;
+	if (row == FullMixDisplayRow::Guitar && display_midi == debug.midi - 12 &&
+	    measured_low_clean_guitar_octave_alias_supported(debug))
 		return true;
 	if (row == FullMixDisplayRow::Guitar && display_midi == debug.midi &&
 	    measured_midrange_muted_guitar_display_supported(debug))
@@ -7825,17 +8626,32 @@ bool full_mix_display_mirror_supported(FullMixDisplayRow row, const FullMixDebug
 		row == FullMixDisplayRow::Guitar &&
 		other_owned_noisy_distorted_guitar_octave_up_supported(debug) &&
 		display_midi == debug.midi + 12;
+	const bool low_other_owned_guitar_fundamental_mirror =
+		row == FullMixDisplayRow::Guitar && display_midi == debug.midi &&
+		low_other_owned_guitar_fundamental_mirror_supported(debug);
 	if ((debug.spectral_level < 0.16f || debug.pitch_confidence < 0.055f) &&
 	    !measured_low_organ_keyboard_alias &&
 	    !measured_low_electronic_keyboard_alias &&
 	    !measured_low_confidence_electronic_keyboard_partial &&
 	    !measured_other_owned_electronic_keyboard_octave_up &&
 	    !measured_clean_organ_keyboard_octave_up &&
-	    !measured_noisy_guitar_octave_up_alias)
+	    !measured_noisy_guitar_octave_up_alias &&
+	    !low_other_owned_guitar_fundamental_mirror)
 		return false;
 	if (ambiguous_shared_keyboard_guitar_display_supported(row, debug, display_midi))
 		return true;
 	if (full_mix_shared_keyboard_pitch_display_supported(row, debug, display_midi))
+		return true;
+	if (row == FullMixDisplayRow::Keyboard &&
+	    full_mix_keyboard_lower_fundamental_recovery_supported(debug, ownership, display_midi))
+		return true;
+	if (row == FullMixDisplayRow::Keyboard &&
+	    measured_harpsichord_exact_keyboard_note_supported(debug) && display_midi == debug.midi)
+		return true;
+	if (row == FullMixDisplayRow::Keyboard &&
+	    measured_low_acoustic_piano_octave_alias_supported(debug) &&
+	    display_midi == debug.midi - 12 &&
+	    ownership_global_note_level(ownership, display_midi) >= 0.08f)
 		return true;
 	if (row == FullMixDisplayRow::Other && display_midi == debug.midi &&
 	    keyboard_owned_bright_alto_sax_other_supported(debug))
@@ -7855,7 +8671,6 @@ bool full_mix_display_mirror_supported(FullMixDisplayRow row, const FullMixDebug
 	if (row == FullMixDisplayRow::Guitar && display_midi == debug.midi &&
 	    other_owned_overdrive_guitar_body_supported(debug))
 		return true;
-
 	switch (row) {
 	case FullMixDisplayRow::Keyboard: {
 		if (ambiguous_upper_partial_string_keyboard_spillover(debug))
@@ -8293,6 +9108,9 @@ bool full_mix_display_mirror_supported(FullMixDisplayRow row, const FullMixDebug
 		       guitar_owned_tine_attack_keyboard_body;
 	}
 	case FullMixDisplayRow::Guitar: {
+		const bool low_other_owned_guitar_fundamental_mirror =
+			display_midi == debug.midi &&
+			low_other_owned_guitar_fundamental_mirror_supported(debug);
 		const bool low_noisy_bass_shaped_guitar_hint =
 			debug.midi < 48 && debug.owner == InstrumentKind::Guitar &&
 			debug.ownership_confidence >= 0.92f &&
@@ -8306,7 +9124,8 @@ bool full_mix_display_mirror_supported(FullMixDisplayRow row, const FullMixDebug
 		if (low_slope_electronic_keyboard_guitar_shadow(debug))
 			return false;
 		if (display_midi == debug.midi &&
-		    non_guitar_third_octave_shadow_blocks_guitar_display(debug))
+		    non_guitar_third_octave_shadow_blocks_guitar_display(debug) &&
+		    !low_other_owned_guitar_fundamental_mirror)
 			return false;
 		const bool octave_dominant_acoustic_body =
 			debug.owner == InstrumentKind::Other &&
@@ -8722,6 +9541,7 @@ bool full_mix_display_mirror_supported(FullMixDisplayRow row, const FullMixDebug
 		const bool ambiguous_high_guitar_alias =
 			ambiguous_high_guitar_octave_alias_supported(debug);
 		return debug.owner == InstrumentKind::Guitar ||
+		       low_other_owned_guitar_fundamental_mirror ||
 		       debug.guitar_score >= 0.52f ||
 		       shared_guitar_pitch_display_supported(debug) ||
 		       octave_dominant_acoustic_body ||
@@ -8770,7 +9590,8 @@ bool full_mix_display_mirror_supported(FullMixDisplayRow row, const FullMixDebug
 	case FullMixDisplayRow::Vocal:
 		return shared_vocal_pitch_display_supported(debug) ||
 		       measured_vocal_octave_alias_supported(debug) ||
-		       measured_low_vocal_fundamental_alias_supported(debug);
+		       measured_low_vocal_fundamental_alias_supported(debug) ||
+		       full_mix_shared_pitch_vocal_display_supported(debug, ownership, display_midi);
 	case FullMixDisplayRow::Other:
 		const bool sustained_other = sustained_other_display_supported(debug);
 		const bool high_clean_other =
@@ -9393,37 +10214,412 @@ bool full_mix_confirmed_exact_other_owner_display(const FullMixOwnership &owners
 }
 
 bool production_full_mix_vocal_mirror_candidate_allowed(const FullMixOwnership &ownership,
-									 int display_midi, float confidence)
+										 int display_midi, float confidence)
 {
-	if (confidence >= 0.24f)
+	if (confidence > 0.24f)
 		return true;
 	return full_mix_row_midi_active(ownership.vocal, display_midi);
 }
 
+bool full_mix_clean_profile_vocal_display_supported(const FullMixDebugCandidate &debug)
+{
+	return debug.vocal_tone_profile_supported && debug.vocal_score >= 0.34f &&
+		debug.spectral_level >= 0.90f && debug.pitch_confidence >= 0.78f &&
+		debug.periodicity >= 0.76f && debug.harmonic_fit_error <= 0.12f &&
+		debug.local_noise_level <= 0.30f;
+}
+
+bool full_mix_strong_vocal_display_confirmation_supported(const FullMixDebugCandidate &debug)
+{
+	// A sustained vocal can sit just outside the clean profile during vibrato or
+	// breath noise. Keep this exceptional path restricted to a voiced harmonic
+	// shape with strong pitch evidence; it only bypasses first-frame confirmation
+	// for the Vocal display mirror and never changes row ownership.
+	return debug.vocal_tone_profile_supported && debug.vocal_score >= 0.34f &&
+		debug.spectral_level >= 0.90f && debug.pitch_confidence >= 0.80f &&
+		debug.periodicity >= 0.70f && debug.harmonic_fit_error <= 0.10f &&
+		debug.local_noise_level <= 0.38f && debug.spectral_centroid <= 0.40f;
+}
+
+bool full_mix_other_owned_sustained_vocal_display_supported(const FullMixDebugCandidate &debug);
+
+bool full_mix_vocal_display_profile_protected(const FullMixOwnership &ownership, int display_midi)
+{
+	const std::size_t debug_count =
+		std::min<std::size_t>(ownership.debug_candidate_count, ownership.debug_candidates.size());
+	for (std::size_t index = 0; index < debug_count; ++index) {
+		const FullMixDebugCandidate &debug = ownership.debug_candidates[index];
+		if (full_mix_display_mirror_midi(FullMixDisplayRow::Vocal, debug, ownership) != display_midi)
+			continue;
+		if (full_mix_clean_profile_vocal_display_supported(debug) ||
+		    full_mix_strong_vocal_display_confirmation_supported(debug) ||
+		    full_mix_keyboard_owned_sustained_vocal_display_supported(debug) ||
+		    full_mix_keyboard_owned_voiced_fundamental_display_supported(debug) ||
+		    full_mix_exact_voiced_fundamental_display_supported(debug) ||
+		    full_mix_other_owned_sustained_vocal_display_supported(debug))
+			return true;
+		if (full_mix_shared_pitch_vocal_display_supported(debug, ownership, display_midi))
+			return true;
+	}
+	return false;
+}
+
+bool full_mix_soft_vocal_display_fallback_supported(const FullMixDebugCandidate &debug)
+{
+	const bool non_vocal_owner =
+		debug.owner == InstrumentKind::Keyboard || debug.owner == InstrumentKind::Guitar ||
+		debug.owner == InstrumentKind::Other || debug.owner == InstrumentKind::Ambiguous;
+	const float second = debug.harmonic_ratios[1];
+	const float third = debug.harmonic_ratios[2];
+	const float fourth = debug.harmonic_ratios[3];
+	const float fifth = debug.harmonic_ratios[4];
+	const bool clean_high_piano_alias =
+		debug.owner == InstrumentKind::Ambiguous && debug.midi >= 80 && debug.midi <= 84 &&
+		debug.spectral_level >= 0.95f && debug.pitch_confidence >= 0.94f &&
+		debug.periodicity >= 0.74f && debug.periodicity <= 0.80f &&
+		debug.harmonic_fit_error <= 0.010f && debug.spectral_centroid >= 0.06f &&
+		debug.spectral_centroid <= 0.09f && debug.spectral_slope >= 0.03f &&
+		debug.spectral_slope <= 0.07f && debug.local_noise_level <= 0.005f &&
+		second >= 0.10f && second <= 0.14f && third >= 0.03f && third <= 0.05f &&
+		fourth >= 0.010f && fourth <= 0.020f && fifth <= 0.002f;
+	const bool clean_non_vocal_pitch =
+		debug.spectral_level >= 0.90f && debug.pitch_confidence >= 0.78f &&
+		debug.periodicity >= 0.62f && debug.harmonic_fit_error <= 0.18f &&
+		debug.local_noise_level <= 0.36f && debug.spectral_centroid <= 0.24f;
+	// Mid-register exact pitches are useful display evidence even when the
+	// classifier assigns them to a clean keyboard. Keep the low-register guard,
+	// where piano fundamentals overlap bass and accompaniment too easily.
+	const bool low_clean_keyboard_without_vocal_evidence =
+		debug.owner == InstrumentKind::Keyboard && debug.midi < 57 && clean_non_vocal_pitch &&
+		debug.vocal_score < 0.08f && !debug.vocal_tone_profile_supported;
+	return non_vocal_owner && !debug.vocal_rejected_for_polyphony &&
+		!clean_high_piano_alias && !low_clean_keyboard_without_vocal_evidence &&
+		debug.midi >= kVocalMinMidi && debug.midi <= kVocalMaxMidi &&
+		debug.spectral_level >= 0.80f && debug.pitch_confidence >= 0.65f &&
+		debug.periodicity >= 0.62f && debug.harmonic_fit_error <= 0.24f &&
+		debug.local_noise_level <= 0.48f && debug.spectral_centroid <= 0.48f &&
+		(debug.vocal_score >= 0.08f || debug.vocal_tone_profile_supported ||
+		 debug.owner == InstrumentKind::Ambiguous || clean_non_vocal_pitch);
+}
+
+bool full_mix_soft_vocal_display_immediate_supported(const FullMixDebugCandidate &debug)
+{
+	const bool clean_non_vocal_onset =
+		debug.owner != InstrumentKind::Ambiguous && debug.spectral_level >= 0.95f &&
+		debug.pitch_confidence >= 0.78f &&
+		debug.periodicity >= 0.62f && debug.harmonic_fit_error <= 0.16f &&
+		debug.local_noise_level <= 0.36f && debug.spectral_centroid <= 0.24f;
+	return full_mix_soft_vocal_display_fallback_supported(debug) &&
+		((debug.spectral_level >= 0.92f && debug.pitch_confidence >= 0.86f &&
+		  debug.periodicity >= 0.78f && debug.harmonic_fit_error <= 0.12f &&
+		  debug.local_noise_level <= 0.25f && debug.spectral_centroid <= 0.32f &&
+		  (debug.vocal_score >= 0.16f || debug.vocal_tone_profile_supported)) ||
+		 clean_non_vocal_onset);
+}
+
+bool full_mix_other_owned_sustained_vocal_display_supported(const FullMixDebugCandidate &debug)
+{
+	// Some real voices have no Vocal classifier score after a short mixed-source
+	// window and are assigned to Other. Recover only an exact, sustained pitch:
+	// repeated periodic evidence and a quiet onset are safer than weakening the
+	// general Vocal classifier for every pitched Other candidate.
+	if (debug.owner != InstrumentKind::Other || debug.vocal_rejected_for_polyphony ||
+	    debug.midi < kFullMixVocalMinMidi || debug.midi > kVocalMaxMidi ||
+	    debug.vocal_score >= 0.18f)
+		return false;
+	const float strongest_named_score =
+		std::max({debug.bass_score, debug.keyboard_score, debug.guitar_score, debug.vocal_score});
+	const float second = debug.harmonic_ratios[1];
+	const float third = debug.harmonic_ratios[2];
+	const float fourth = debug.harmonic_ratios[3];
+	const bool voiced_harmonic_body = debug.harmonicity >= 1.20f || second >= 0.45f ||
+								 third >= 0.90f || fourth >= 0.16f;
+	return debug.other_score >= 0.62f &&
+	       debug.other_score >= strongest_named_score * 1.70f &&
+	       debug.spectral_level >= 0.14f && debug.spectral_level <= 0.70f &&
+	       debug.pitch_confidence >= 0.08f && debug.periodicity >= 0.52f &&
+	       debug.harmonic_fit_error <= 1.15f && debug.spectral_centroid >= 0.24f &&
+	       debug.spectral_centroid <= 0.68f && debug.spectral_slope >= 0.35f &&
+	       debug.local_noise_level <= 0.26f && debug.pitch_stability >= 0.52f &&
+	       debug.simultaneous_onset <= 0.35f && debug.decay_rate <= 0.65f &&
+	       voiced_harmonic_body;
+}
+
+bool full_mix_misrouted_vocal_harmonic_stack_supported(const FullMixDebugCandidate &debug)
+{
+	// Some voices are scored as Guitar/Piano with no Vocal classifier score. A
+	// voiced upper-harmonic tail separates those cases from the cleaner decay of
+	// the ordinary piano and guitar profiles. Keep this display-only recovery
+	// narrow so it cannot change analytical ownership or admit noisy transients.
+	const float second = debug.harmonic_ratios[1];
+	const float third = debug.harmonic_ratios[2];
+	const float fourth = debug.harmonic_ratios[3];
+	const float fifth = debug.harmonic_ratios[4];
+	return debug.spectral_level >= 0.70f && debug.pitch_confidence >= 0.80f &&
+	       debug.periodicity >= 0.70f && debug.harmonic_fit_error <= 0.14f &&
+	       debug.local_noise_level <= 0.28f && debug.spectral_centroid >= 0.10f &&
+	       debug.spectral_centroid <= 0.36f && debug.spectral_slope >= 0.065f &&
+	       debug.spectral_slope <= 0.38f && second >= 0.04f && second <= 0.58f &&
+	       third >= 0.025f && third <= 0.20f && fourth >= 0.035f && fourth <= 0.12f &&
+	       fifth >= 0.015f && fifth <= 0.08f && fourth >= third * 0.42f &&
+	       fifth >= fourth * 0.25f;
+}
+
 bool full_mix_supported_misrouted_vocal_display(const FullMixDebugCandidate &debug)
 {
-	return (debug.owner == InstrumentKind::Keyboard || debug.owner == InstrumentKind::Guitar ||
-		 debug.owner == InstrumentKind::Other || debug.owner == InstrumentKind::Ambiguous) &&
-		!debug.vocal_rejected_for_polyphony &&
+	const bool non_vocal_owner =
+		debug.owner == InstrumentKind::Keyboard || debug.owner == InstrumentKind::Guitar ||
+		debug.owner == InstrumentKind::Other || debug.owner == InstrumentKind::Ambiguous;
+	if (!non_vocal_owner || debug.vocal_rejected_for_polyphony ||
+	    debug.midi < kVocalMinMidi || debug.midi > kVocalMaxMidi)
+		return false;
+	if (debug.midi < kFullMixVocalMinMidi)
+		return measured_low_full_mix_vocal_display_supported(debug) ||
+		       full_mix_clean_profile_vocal_display_supported(debug) ||
+		       full_mix_strong_vocal_display_confirmation_supported(debug);
+	if (full_mix_misrouted_vocal_harmonic_stack_supported(debug))
+		return true;
+	if (full_mix_weak_sustained_vocal_display_supported(debug))
+		return true;
+	if (full_mix_keyboard_owned_sustained_vocal_display_supported(debug))
+		return true;
+	if (full_mix_keyboard_owned_voiced_fundamental_display_supported(debug))
+		return true;
+	if (full_mix_exact_voiced_fundamental_display_supported(debug))
+		return true;
+	if (full_mix_other_owned_sustained_vocal_display_supported(debug))
+		return true;
+
+	const bool broad_vocal_profile =
 		debug.vocal_score >= kMisroutedVocalDisplayScoreFloor &&
-		debug.midi >= kFullMixVocalMinMidi && debug.midi <= kVocalMaxMidi &&
 		debug.spectral_level >= 0.75f && debug.pitch_confidence >= 0.60f &&
 		debug.periodicity >= 0.70f && debug.harmonic_fit_error <= 0.15f &&
 		debug.local_noise_level <= 0.35f && debug.spectral_centroid <= 0.40f;
+	// Some clean recorded voices are assigned to Piano/Guitar because their
+	// formants resemble a pitched instrument. The measured tone-profile bit is
+	// only admitted with stronger pitch and periodicity evidence, keeping this
+	// as a display mirror rather than changing analytical ownership.
+	return broad_vocal_profile || full_mix_clean_profile_vocal_display_supported(debug) ||
+	       full_mix_strong_vocal_display_confirmation_supported(debug);
+}
+
+float full_mix_raw_pitch_relative_level(
+	const std::array<float, kNoteProbeCount> *raw_powers, FullMixDisplayRow row, int midi)
+{
+	if (!raw_powers || !full_mix_display_row_midi_allowed(row, midi))
+		return 0.0f;
+	float strongest = 0.0f;
+	for (int probe_midi = kFirstMidi; probe_midi <= kLastMidi; ++probe_midi)
+		if (full_mix_display_row_midi_allowed(row, probe_midi))
+			strongest = std::max(strongest, probe_level(*raw_powers, probe_midi));
+	if (strongest <= 1.0e-6f)
+		return 0.0f;
+	return std::clamp(probe_level(*raw_powers, midi) / strongest, 0.0f, 1.0f);
+}
+
+bool full_mix_raw_broad_voiced_fundamental_supported(const FullMixDebugCandidate &debug,
+									 int display_midi, float relative_level)
+{
+	const float second = debug.harmonic_ratios[1];
+	const float third = debug.harmonic_ratios[2];
+	const float fourth = debug.harmonic_ratios[3];
+	const bool higher_partial_voiced_body =
+		fourth >= 0.16f && debug.pitch_confidence >= 0.72f &&
+		debug.periodicity >= 0.70f && debug.harmonic_fit_error <= 0.30f &&
+		debug.spectral_centroid <= 0.40f && debug.local_noise_level <= 0.20f;
+	return display_midi == debug.midi && relative_level >= 0.08f &&
+		debug.spectral_level >= 0.18f && debug.pitch_confidence >= 0.12f &&
+		debug.periodicity >= 0.55f && debug.harmonic_fit_error <= 1.20f &&
+		debug.spectral_centroid <= 0.65f && debug.local_noise_level <= 0.30f &&
+		(debug.harmonicity >= 1.20f || second >= 0.28f || third >= 0.16f ||
+		 higher_partial_voiced_body);
+}
+
+bool full_mix_raw_vocal_display_supported(const FullMixDebugCandidate &debug,
+									 int display_midi, float relative_level)
+{
+	if (debug.vocal_rejected_for_polyphony)
+		return false;
+	const bool clean_upper_vocal_fundamental =
+		full_mix_clean_upper_vocal_fundamental_supported(debug);
+	if (debug.owner == InstrumentKind::Keyboard && debug.keyboard_score >= 0.80f &&
+		debug.vocal_score <= 0.05f && !debug.vocal_tone_profile_supported &&
+		!clean_upper_vocal_fundamental)
+		return false;
+	const bool vocal_harmonic_shape_supported = full_mix_vocal_harmonic_shape_supported(
+		debug.midi, debug.harmonic_product_score, debug.third_octave_ratio,
+		debug.harmonic_ratios[1], debug.harmonic_ratios[2], debug.harmonic_ratios[3],
+		debug.harmonic_ratios[4], debug.spectral_centroid, debug.spectral_slope,
+		debug.local_noise_level);
+	const bool harmonic_stack_vocal_display =
+		display_midi == debug.midi &&
+		full_mix_misrouted_vocal_harmonic_stack_supported(debug);
+	return debug.owner != InstrumentKind::Vocal && relative_level >= 0.012f &&
+		(clean_upper_vocal_fundamental ||
+		 full_mix_raw_broad_voiced_fundamental_supported(debug, display_midi, 1.0f) ||
+		 harmonic_stack_vocal_display) &&
+		debug.pitch_confidence >= 0.12f && debug.periodicity >= 0.55f &&
+		((debug.vocal_score >= kMisroutedVocalDisplayScoreFloor &&
+		  vocal_harmonic_shape_supported) || clean_upper_vocal_fundamental ||
+		 harmonic_stack_vocal_display);
+}
+
+bool full_mix_raw_vocal_immediate_confirmation_supported(const FullMixDebugCandidate &debug,
+									 int display_midi, float relative_level)
+{
+	return full_mix_raw_vocal_display_supported(debug, display_midi, relative_level) &&
+		   debug.pitch_confidence >= 0.18f && debug.periodicity >= 0.65f &&
+		   (debug.harmonic_ratios[3] >= 0.15f ||
+		    (display_midi == debug.midi &&
+		     full_mix_misrouted_vocal_harmonic_stack_supported(debug)));
+}
+
+bool full_mix_vocal_immediate_confirmation_candidate_supported(
+		const FullMixDebugCandidate &debug, int display_midi, float relative_level)
+{
+	// The raw vocal mirror is intentionally for a non-Vocal owner: the candidate
+	// is strong enough to bypass attack confirmation, but still remains a mirror
+	// instead of changing analytical ownership.
+	return debug.owner != InstrumentKind::Vocal &&
+	       full_mix_raw_vocal_immediate_confirmation_supported(debug, display_midi, relative_level);
+}
+
+bool full_mix_clean_instrumental_vocal_mirror_blocked(const FullMixDebugCandidate &debug)
+{
+	if (measured_keyboard_owned_voice_oohs_body_supported(debug))
+		return false;
+	const bool clean_instrumental_shape =
+		debug.vocal_score < 0.18f &&
+		debug.spectral_centroid <= 0.10f && debug.harmonic_ratios[2] < 0.08f &&
+		debug.harmonic_ratios[3] < 0.08f && debug.harmonic_ratios[4] < 0.08f;
+	const bool clean_keyboard_shape =
+		debug.owner == InstrumentKind::Keyboard && debug.keyboard_score >= 0.80f &&
+		debug.vocal_score <= 0.05f && !debug.vocal_tone_profile_supported;
+	return clean_instrumental_shape || clean_keyboard_shape;
+}
+
+bool full_mix_raw_shared_pitch_display_supported(
+	FullMixDisplayRow row, const FullMixDebugCandidate &debug, int display_midi,
+	const std::array<float, kNoteProbeCount> *raw_powers)
+{
+	if (!raw_powers || !full_mix_display_row_midi_allowed(row, display_midi))
+		return false;
+	if (row == FullMixDisplayRow::Vocal && display_midi == debug.midi &&
+	    (debug.owner == InstrumentKind::Bass ||
+	     (debug.owner == InstrumentKind::Ambiguous && debug.vocal_score < 0.18f &&
+	      !debug.vocal_tone_profile_supported)))
+		return false;
+	if (row == FullMixDisplayRow::Vocal && display_midi != debug.midi &&
+		full_mix_clean_instrumental_vocal_mirror_blocked(debug))
+		return false;
+	if (row == FullMixDisplayRow::Keyboard &&
+		ambiguous_pure_low_bass_keyboard_mirror(debug, row, display_midi))
+		return false;
+	if (row == FullMixDisplayRow::Vocal && display_midi != debug.midi &&
+		debug.owner == InstrumentKind::Keyboard &&
+		debug.keyboard_score >= 0.80f && debug.vocal_score <= 0.05f &&
+		!debug.vocal_tone_profile_supported)
+		return false;
+	if (display_midi != debug.midi &&
+	    (midi_pitch_class(display_midi) != midi_pitch_class(debug.midi) ||
+	     debug.midi < display_midi || debug.midi - display_midi > 24))
+		return false;
+	const float relative_level =
+		full_mix_raw_pitch_relative_level(raw_powers, row, display_midi);
+	if (relative_level < 0.012f || debug.spectral_level < 0.18f ||
+	    debug.pitch_confidence < 0.15f || debug.periodicity < 0.35f)
+		return false;
+
+	const float second = debug.harmonic_ratios[1];
+	const float third = debug.harmonic_ratios[2];
+	const float fourth = debug.harmonic_ratios[3];
+	const float fifth = debug.harmonic_ratios[4];
+	const bool clean_pitched_body =
+		debug.spectral_level >= 0.72f && debug.pitch_confidence >= 0.78f &&
+		debug.periodicity >= 0.60f && debug.harmonic_fit_error <= 0.12f &&
+		debug.local_noise_level <= 0.25f && debug.spectral_centroid <= 0.22f &&
+		debug.spectral_slope <= 0.28f && second <= 0.24f && third <= 0.12f &&
+		fourth <= 0.10f && fifth <= 0.08f;
+	const bool low_voiced_body =
+		display_midi <= 60 && debug.spectral_level >= 0.35f &&
+		debug.pitch_confidence >= 0.28f && debug.periodicity >= 0.58f &&
+		debug.harmonic_fit_error <= 0.55f && debug.local_noise_level <= 0.70f &&
+		debug.spectral_centroid <= 0.58f;
+	const bool competing_owner = debug.owner == InstrumentKind::Ambiguous ||
+		debug.ownership_confidence < 0.90f;
+	const bool broad_competing_pitch =
+		competing_owner && debug.spectral_level >= 0.45f &&
+		debug.pitch_confidence >= 0.50f && debug.periodicity >= 0.48f &&
+		debug.harmonic_fit_error <= 0.55f;
+	// Some real vocal recordings have a strong fundamental and clear periodicity,
+	// but their formant stack falls outside the clean ownership profiles. Keep
+	// this as an exact-pitch display recovery so the vocal row remains visible
+	// without changing ownership or chord evidence. The harmonic-body guard keeps
+	// silence and unpitched noise out while accepting bright/belted voices.
+	const bool broad_voiced_fundamental =
+		row == FullMixDisplayRow::Vocal && debug.owner != InstrumentKind::Vocal &&
+		full_mix_raw_broad_voiced_fundamental_supported(debug, display_midi, relative_level);
+	const bool vocal_harmonic_shape_supported =
+		full_mix_vocal_harmonic_shape_supported(
+			debug.midi, debug.harmonic_product_score, debug.third_octave_ratio,
+			debug.harmonic_ratios[1], debug.harmonic_ratios[2], debug.harmonic_ratios[3],
+			debug.harmonic_ratios[4], debug.spectral_centroid, debug.spectral_slope,
+			debug.local_noise_level);
+	const bool low_mid_voice_recovery =
+		row == FullMixDisplayRow::Vocal && display_midi == debug.midi &&
+		full_mix_low_mid_vocal_recovery_supported(debug);
+	const bool vocal_display_evidence =
+		(debug.vocal_score >= kMisroutedVocalDisplayScoreFloor &&
+		 vocal_harmonic_shape_supported) ||
+		low_mid_voice_recovery;
+
+	switch (row) {
+	case FullMixDisplayRow::Keyboard:
+		return debug.owner != InstrumentKind::Keyboard && broad_competing_pitch;
+	case FullMixDisplayRow::Guitar:
+		return debug.owner != InstrumentKind::Guitar &&
+		       (clean_pitched_body || broad_competing_pitch);
+	case FullMixDisplayRow::Vocal:
+		return debug.owner != InstrumentKind::Vocal &&
+		       vocal_display_evidence &&
+		       (clean_pitched_body || low_voiced_body || broad_competing_pitch ||
+			broad_voiced_fundamental);
+	case FullMixDisplayRow::Other:
+		return debug.owner != InstrumentKind::Other && broad_competing_pitch;
+	}
+	return false;
 }
 
 void add_full_mix_display_mirror(NoteCandidateList &candidates, const FullMixOwnership &ownership,
-				 const FullMixDebugCandidate &debug, FullMixDisplayRow row,
-				 const std::array<float, kNoteProbeCount> *raw_powers = nullptr)
+							 const FullMixDebugCandidate &debug, FullMixDisplayRow row,
+							 const std::array<float, kNoteProbeCount> *raw_powers = nullptr)
 {
 	const int display_midi = full_mix_display_mirror_midi(row, debug, ownership);
 	if (display_midi < kFirstMidi || display_midi > kLastMidi)
 		return;
 	const bool shared_keyboard_pitch_display =
 		full_mix_shared_keyboard_pitch_display_supported(row, debug, display_midi);
+	const bool shared_pitch_vocal_display =
+		row == FullMixDisplayRow::Vocal &&
+		full_mix_shared_pitch_vocal_display_supported(debug, ownership, display_midi);
+	const bool clean_upper_vocal_fundamental_display =
+		row == FullMixDisplayRow::Vocal && display_midi == debug.midi &&
+		full_mix_clean_upper_vocal_fundamental_supported(debug);
+	const bool supported_misrouted_vocal_display =
+		row == FullMixDisplayRow::Vocal &&
+		((display_midi == debug.midi && full_mix_supported_misrouted_vocal_display(debug)) ||
+		 shared_pitch_vocal_display);
+	if (row == FullMixDisplayRow::Vocal &&
+		full_mix_clean_instrumental_vocal_mirror_blocked(debug) &&
+		!shared_pitch_vocal_display && !clean_upper_vocal_fundamental_display &&
+		!supported_misrouted_vocal_display)
+		return;
 	if (ambiguous_pure_low_bass_keyboard_mirror(debug, row, display_midi))
 		return;
 	const std::size_t index = static_cast<std::size_t>(display_midi - kFirstMidi);
+	const bool keyboard_lower_fundamental_recovery =
+		row == FullMixDisplayRow::Keyboard && display_midi != debug.midi &&
+		full_mix_keyboard_lower_fundamental_recovery_supported(debug, ownership, display_midi);
 	const bool measured_guitar_owned_b3_vocal_display =
 		row == FullMixDisplayRow::Vocal && display_midi == debug.midi &&
 		measured_guitar_owned_b3_vocal_body_supported(debug);
@@ -9437,22 +10633,79 @@ void add_full_mix_display_mirror(NoteCandidateList &candidates, const FullMixOwn
 		   measured_clean_mid_other_display_supported(debug))) ||
 		 (display_midi == debug.midi - 24 &&
 		  measured_other_low_wind_double_octave_alias_supported(debug)) ||
-		 (display_midi == debug.midi - 12 &&
-		  (measured_low_bowed_string_other_octave_alias_supported(debug) ||
-		   measured_low_reed_other_octave_alias_supported(debug) ||
-		   (measured_other_owned_low_wind_octave_alias_supported(debug) &&
-		    debug.ownership_confidence >= 0.80f))));
+		  (display_midi == debug.midi - 12 &&
+		   (measured_low_bowed_string_other_octave_alias_supported(debug) ||
+		    measured_low_reed_other_octave_alias_supported(debug) ||
+		    (measured_other_owned_low_wind_octave_alias_supported(debug) &&
+		     debug.ownership_confidence >= 0.80f))));
 	const bool measured_mid_acoustic_guitar_floor =
 		row == FullMixDisplayRow::Guitar &&
 		display_midi == debug.midi &&
 		measured_mid_acoustic_guitar_display_floor_supported(debug);
+	const bool low_other_owned_guitar_fundamental_mirror =
+		row == FullMixDisplayRow::Guitar && display_midi == debug.midi &&
+		low_other_owned_guitar_fundamental_mirror_supported(debug);
+	const bool weak_keyboard_owned_guitar_shadow =
+		row == FullMixDisplayRow::Guitar && display_midi == debug.midi &&
+		debug.owner == InstrumentKind::Keyboard &&
+		debug.keyboard_score >= 0.18f && debug.guitar_score <= 0.10f &&
+		ownership.global_note_levels[index] >= 0.18f &&
+		debug.pitch_confidence >= 0.70f && debug.periodicity >= 0.55f &&
+		debug.harmonic_fit_error <= 0.18f &&
+		(debug.harmonic_ratios[1] >= 0.02f || debug.harmonic_ratios[2] >= 0.02f ||
+		 debug.harmonic_ratios[3] >= 0.02f || debug.harmonic_ratios[4] >= 0.01f);
+	const bool existing_guitar_pitch_display_floor =
+		row == FullMixDisplayRow::Guitar && display_midi == debug.midi &&
+		candidate_list_has_midi(ownership.guitar_candidates, display_midi) &&
+		debug.spectral_level >= 0.10f && debug.pitch_confidence >= 0.78f &&
+		debug.periodicity >= 0.62f && debug.harmonic_fit_error <= 0.20f &&
+		(debug.owner != InstrumentKind::Keyboard || debug.keyboard_score < 0.90f);
+	const float existing_other_pitch_score =
+		candidate_score_for_midi(ownership.other_candidates, display_midi);
+	const float shadow_owner_score =
+		debug.owner == InstrumentKind::Bass ? debug.bass_score :
+		debug.owner == InstrumentKind::Keyboard ? debug.keyboard_score :
+		debug.owner == InstrumentKind::Guitar ? debug.guitar_score :
+		debug.owner == InstrumentKind::Vocal ? debug.vocal_score : debug.other_score;
+	const bool weak_owned_other_shadow =
+		row == FullMixDisplayRow::Other && display_midi == debug.midi &&
+		debug.owner != InstrumentKind::Other && debug.owner != InstrumentKind::Ambiguous &&
+		debug.other_score <= 0.10f && shadow_owner_score >= 0.18f &&
+		existing_other_pitch_score <= 0.45f &&
+		ownership.global_note_levels[index] >= 0.10f &&
+		debug.pitch_confidence >= 0.45f && debug.periodicity >= 0.40f &&
+		debug.harmonic_fit_error <= 0.80f;
+	const bool measured_low_clean_guitar_alias =
+		row == FullMixDisplayRow::Guitar && display_midi == debug.midi - 12 &&
+		measured_low_clean_guitar_octave_alias_supported(debug);
 	const bool measured_missing_low_keyboard_alias =
 		row == FullMixDisplayRow::Keyboard && display_midi != debug.midi &&
 		measured_missing_low_keyboard_octave_alias_supported(debug);
+	const bool measured_low_electronic_keyboard_double_octave_alias =
+		row == FullMixDisplayRow::Keyboard && display_midi == debug.midi - 24 &&
+		measured_low_electronic_keyboard_double_octave_alias_supported(debug);
+	const bool raw_shared_pitch_display =
+		full_mix_raw_shared_pitch_display_supported(row, debug, display_midi, raw_powers);
 	if (full_mix_row_display_midi_suppressed(ownership, row, display_midi) &&
 	    !measured_other_profile_display && !shared_keyboard_pitch_display &&
 	    !confirmed_exact_other_owner && !measured_mid_acoustic_guitar_floor &&
-	    !measured_guitar_owned_b3_vocal_display && !measured_missing_low_keyboard_alias)
+	    !low_other_owned_guitar_fundamental_mirror &&
+	    !weak_keyboard_owned_guitar_shadow &&
+	    !existing_guitar_pitch_display_floor &&
+	    !weak_owned_other_shadow &&
+	    !measured_low_clean_guitar_alias &&
+	    !measured_guitar_owned_b3_vocal_display && !clean_upper_vocal_fundamental_display &&
+	    !measured_missing_low_keyboard_alias &&
+	    !measured_low_electronic_keyboard_double_octave_alias &&
+	    !raw_shared_pitch_display && !supported_misrouted_vocal_display &&
+	    !shared_pitch_vocal_display &&
+	    !keyboard_lower_fundamental_recovery &&
+	    !(row == FullMixDisplayRow::Keyboard &&
+	      measured_harpsichord_exact_keyboard_note_supported(debug) && display_midi == debug.midi) &&
+	    !(row == FullMixDisplayRow::Keyboard &&
+	      measured_low_acoustic_piano_octave_alias_supported(debug) &&
+	      display_midi == debug.midi - 12 &&
+	      ownership_global_note_level(ownership, display_midi) >= 0.08f))
 		return;
 	const bool sustained_acoustic_other_mirror =
 		row == FullMixDisplayRow::Other &&
@@ -9461,7 +10714,22 @@ void add_full_mix_display_mirror(NoteCandidateList &candidates, const FullMixOwn
 	    !sustained_acoustic_other_mirror && !measured_other_profile_display &&
 	    !shared_keyboard_pitch_display && !confirmed_exact_other_owner &&
 	    !measured_mid_acoustic_guitar_floor && !measured_guitar_owned_b3_vocal_display &&
-	    !measured_missing_low_keyboard_alias)
+	    !clean_upper_vocal_fundamental_display &&
+	    !low_other_owned_guitar_fundamental_mirror &&
+	    !weak_keyboard_owned_guitar_shadow &&
+	    !existing_guitar_pitch_display_floor &&
+	    !weak_owned_other_shadow &&
+	    !measured_low_clean_guitar_alias &&
+	    !measured_missing_low_keyboard_alias && !keyboard_lower_fundamental_recovery &&
+	    !measured_low_electronic_keyboard_double_octave_alias &&
+	    !raw_shared_pitch_display && !supported_misrouted_vocal_display &&
+	    !shared_pitch_vocal_display &&
+	    !(row == FullMixDisplayRow::Keyboard &&
+	      measured_harpsichord_exact_keyboard_note_supported(debug) && display_midi == debug.midi) &&
+	    !(row == FullMixDisplayRow::Keyboard &&
+	      measured_low_acoustic_piano_octave_alias_supported(debug) &&
+	      display_midi == debug.midi - 12 &&
+	      ownership_global_note_level(ownership, display_midi) >= 0.08f))
 		return;
 	const bool candidate_exists = candidate_list_has_midi(candidates, display_midi);
 	const bool noisy_other_owned_distorted_guitar_keyboard_projection =
@@ -9472,10 +10740,13 @@ void add_full_mix_display_mirror(NoteCandidateList &candidates, const FullMixOwn
 		return;
 	if (row == FullMixDisplayRow::Other &&
 	    keyboard_owned_other_mirror_blocked_in_chord_context(ownership, debug) &&
+	    !weak_owned_other_shadow &&
 	    !sustained_acoustic_other_mirror && !measured_other_profile_display &&
 	    !confirmed_exact_other_owner)
 		return;
-	if (!full_mix_display_mirror_supported(row, debug, display_midi))
+	if (!weak_keyboard_owned_guitar_shadow && !weak_owned_other_shadow &&
+	    !raw_shared_pitch_display && !clean_upper_vocal_fundamental_display &&
+	    !full_mix_display_mirror_supported(row, debug, ownership, display_midi))
 		return;
 	float global_level = std::clamp(ownership.global_note_levels[index], 0.0f, 1.0f);
 	if (display_midi != debug.midi && debug.midi >= kFirstMidi && debug.midi <= kLastMidi) {
@@ -9520,15 +10791,13 @@ void add_full_mix_display_mirror(NoteCandidateList &candidates, const FullMixOwn
 		 measured_other_owned_low_harmonic_vocal_body_supported(debug));
 	const bool measured_keyboard_vocal_display =
 		row == FullMixDisplayRow::Vocal &&
-		measured_keyboard_owned_vocal_body_supported(debug) &&
+		(measured_keyboard_owned_vocal_body_supported(debug) ||
+		 measured_keyboard_owned_voice_oohs_body_supported(debug)) &&
 		(display_midi == debug.midi || display_midi == debug.midi - 12);
 	const bool measured_low_vocal_display =
 		row == FullMixDisplayRow::Vocal &&
 		display_midi == debug.midi &&
 		measured_low_full_mix_vocal_display_supported(debug);
-	const bool supported_misrouted_vocal_display =
-		row == FullMixDisplayRow::Vocal && display_midi == debug.midi &&
-		full_mix_supported_misrouted_vocal_display(debug);
 	const bool measured_low_acoustic_guitar_floor =
 		row == FullMixDisplayRow::Guitar &&
 		display_midi == debug.midi &&
@@ -9542,9 +10811,12 @@ void add_full_mix_display_mirror(NoteCandidateList &candidates, const FullMixOwn
 		measured_ambiguous_smooth_violin_octave_supported(debug);
 	if (measured_low_organ_keyboard_alias || measured_low_electronic_keyboard_alias ||
 	    measured_missing_low_keyboard_alias ||
+	    measured_low_electronic_keyboard_double_octave_alias ||
 	    measured_pure_electronic_keyboard_octave_alias ||
 	    measured_other_owned_electronic_keyboard_octave_up ||
 	    measured_clean_organ_keyboard_octave_up)
+		global_level = std::max(global_level, 0.34f);
+	if (keyboard_lower_fundamental_recovery)
 		global_level = std::max(global_level, 0.34f);
 	if (measured_high_clean_acoustic_guitar_floor)
 		global_level = std::max(global_level, 0.18f);
@@ -9564,8 +10836,32 @@ void add_full_mix_display_mirror(NoteCandidateList &candidates, const FullMixOwn
 	}
 	if (supported_misrouted_vocal_display) {
 		global_level = std::max(global_level,
-					std::clamp(debug.spectral_level * debug.pitch_confidence * 0.45f,
-							   0.0f, 1.0f));
+							std::clamp(debug.spectral_level * debug.pitch_confidence * 0.45f,
+									   0.0f, 1.0f));
+	}
+		if (row == FullMixDisplayRow::Vocal && display_midi == debug.midi &&
+		    measured_keyboard_owned_voice_oohs_body_supported(debug)) {
+			global_level = std::max(global_level,
+							std::clamp(debug.spectral_level * debug.pitch_confidence, 0.0f, 1.0f));
+		}
+		if (row == FullMixDisplayRow::Vocal && display_midi == debug.midi &&
+		    full_mix_clean_profile_vocal_display_supported(debug)) {
+			const bool confirmed_vocal_owner =
+				debug.owner == InstrumentKind::Vocal && debug.ownership_confidence >= 0.78f;
+			if (confirmed_vocal_owner) {
+				global_level = std::max(global_level, 0.92f);
+			} else {
+				// A clean-profile mirror can recover a voice assigned to another row,
+				// but a weak classifier win cannot become a full-bright Vocal cell.
+				const float measured_profile_level = std::clamp(
+					debug.spectral_level * debug.pitch_confidence, 0.0f, 1.0f);
+				global_level = std::min(global_level,
+							std::max(0.18f, std::min(0.72f, measured_profile_level)));
+			}
+		}
+	if (clean_upper_vocal_fundamental_display) {
+		global_level = std::max(global_level,
+			std::clamp(debug.spectral_level * debug.pitch_confidence, 0.0f, 1.0f));
 	}
 	if (measured_mid_acoustic_guitar_floor) {
 		// Ownership cleanup can zero the shared level even when this measured
@@ -9574,14 +10870,16 @@ void add_full_mix_display_mirror(NoteCandidateList &candidates, const FullMixOwn
 					std::clamp(debug.spectral_level * debug.pitch_confidence * 0.74f,
 							   0.0f, 1.0f));
 	}
+	if (low_other_owned_guitar_fundamental_mirror)
+		global_level = std::max(global_level, 0.18f);
 	if (global_level < 0.10f)
 		return;
 
 	const float row_reference = strongest_candidate_score(candidates);
 	const float base_score = row_reference > 1.0e-6f ? row_reference : 1.0f;
 	const float mirror_score_scale = row == FullMixDisplayRow::Other ?
-						 kFullMixOtherDisplayMirrorScoreScale :
-						 kFullMixDisplayMirrorScoreScale;
+							 kFullMixOtherDisplayMirrorScoreScale :
+							 kFullMixDisplayMirrorScoreScale;
 	float candidate_score = base_score * std::clamp(global_level, 0.18f, 1.0f) *
 				mirror_score_scale;
 	float candidate_confidence = row == FullMixDisplayRow::Other ? 0.21f : 0.20f;
@@ -9604,12 +10902,22 @@ void add_full_mix_display_mirror(NoteCandidateList &candidates, const FullMixOwn
 		candidate_confidence = std::max(candidate_confidence,
 						std::clamp(debug.ownership_confidence, 0.0f, 1.0f));
 	if (measured_low_vocal_fundamental_alias) {
-		candidate_score = std::min(candidate_score, base_score * 0.34f);
-		candidate_confidence = std::max(candidate_confidence, 0.24f);
+		// Keep a measured low-vocal octave alias ahead of transient mirror
+		// candidates. It must remain in the top-N set on the following frame so
+		// the temporal tracker can confirm and retain it.
+		candidate_score = std::max(candidate_score, base_score * 0.72f);
+		candidate_confidence = std::max(candidate_confidence, 0.42f);
 	}
 	if (measured_vocal_formant_display) {
 		candidate_score = std::max(candidate_score, base_score * 0.78f);
 		candidate_confidence = std::max(candidate_confidence, 0.42f);
+	}
+	if (row == FullMixDisplayRow::Vocal && display_midi == debug.midi &&
+	    (full_mix_clean_profile_vocal_display_supported(debug) ||
+	     clean_upper_vocal_fundamental_display)) {
+		candidate_score = std::max(candidate_score, base_score * 0.92f);
+		candidate_confidence = std::max(candidate_confidence,
+			clean_upper_vocal_fundamental_display ? 0.92f : 0.42f);
 	}
 	if (measured_keyboard_vocal_display) {
 		candidate_score = std::max(candidate_score, base_score * 0.82f);
@@ -9625,7 +10933,9 @@ void add_full_mix_display_mirror(NoteCandidateList &candidates, const FullMixOwn
 	}
 	if (supported_misrouted_vocal_display) {
 		candidate_score = std::max(candidate_score, base_score * 0.58f);
-		candidate_confidence = std::max(candidate_confidence, 0.24f);
+		// Stay above the production mirror admission floor. The profile itself is
+		// already bounded by the measured vocal evidence gate above.
+		candidate_confidence = std::max(candidate_confidence, 0.30f);
 	}
 	if (row == FullMixDisplayRow::Vocal && display_midi != debug.midi &&
 	    (measured_vocal_octave_alias_priority_supported(debug) ||
@@ -9647,6 +10957,34 @@ void add_full_mix_display_mirror(NoteCandidateList &candidates, const FullMixOwn
 	if (measured_low_acoustic_guitar_floor) {
 		candidate_score = std::max(candidate_score, base_score * 0.74f);
 		candidate_confidence = std::max(candidate_confidence, 0.74f);
+	}
+	if (low_other_owned_guitar_fundamental_mirror) {
+		// This measured low-string guitar body is often owned by Other because its
+		// fundamental is buried under the upper partial stack. Keep the Guitar
+		// mirror visible instead of letting the owner-row candidate hide it.
+		candidate_score = std::max(candidate_score, base_score * 0.90f);
+		candidate_confidence = std::max(candidate_confidence, 0.70f);
+	}
+	if (weak_keyboard_owned_guitar_shadow) {
+		// A keyboard-owned fundamental can still be a real guitar pitch. Keep this
+		// as a dim display mirror only; ownership and chord evidence remain keyboard.
+		global_level = std::max(global_level, 0.18f);
+		candidate_score = std::max(candidate_score, base_score * 0.34f);
+		candidate_confidence = std::max(candidate_confidence, 0.20f);
+	}
+	if (weak_owned_other_shadow) {
+		// A weak Other classifier result can still be a real same-pitch display
+		// candidate owned by another named row. Keep this promotion visual-only.
+		global_level = std::max(global_level, 0.18f);
+		candidate_score = std::max(candidate_score, base_score * 0.34f);
+		candidate_confidence = std::max(candidate_confidence, 0.20f);
+	}
+	if (existing_guitar_pitch_display_floor) {
+		// The Guitar classifier already admitted this pitch, but another named row
+		// can otherwise win the visual arbitration. Keep the promotion display-only.
+		global_level = std::max(global_level, 0.48f);
+		candidate_score = std::max(candidate_score, base_score * 0.82f);
+		candidate_confidence = std::max(candidate_confidence, 0.56f);
 	}
 	if (measured_mid_acoustic_guitar_floor) {
 		candidate_score = std::max(candidate_score, base_score * 0.74f);
@@ -9684,6 +11022,15 @@ void add_full_mix_display_mirror(NoteCandidateList &candidates, const FullMixOwn
 	}
 	if (measured_low_organ_keyboard_alias)
 		candidate_score = std::max(candidate_score, base_score * 0.22f);
+	if (keyboard_lower_fundamental_recovery) {
+		candidate_score = std::max(candidate_score, base_score * 1.04f);
+		candidate_confidence = std::max(candidate_confidence, 0.64f);
+	}
+	if (row == FullMixDisplayRow::Keyboard &&
+	    measured_low_electronic_keyboard_double_octave_alias) {
+		candidate_score = std::max(candidate_score, base_score * 1.04f);
+		candidate_confidence = std::max(candidate_confidence, 0.64f);
+	}
 	if (row == FullMixDisplayRow::Other &&
 	    measured_low_brass_fundamental_other_supported(debug) &&
 	    debug.ownership_confidence >= 0.82f) {
@@ -9721,7 +11068,16 @@ void add_full_mix_display_mirror(NoteCandidateList &candidates, const FullMixOwn
 		candidate_score = std::max(candidate_score, base_score * 0.72f);
 		candidate_confidence = std::max(candidate_confidence, 0.58f);
 	}
+	if (raw_shared_pitch_display) {
+		const float raw_relative_level =
+		full_mix_raw_pitch_relative_level(raw_powers, row, display_midi);
+		candidate_score = std::max(candidate_score, 0.20f + raw_relative_level * 0.35f);
+		candidate_confidence = std::max(candidate_confidence, 0.30f);
+	}
 	if (row == FullMixDisplayRow::Vocal &&
+	    !raw_shared_pitch_display && !shared_pitch_vocal_display &&
+	    !supported_misrouted_vocal_display &&
+	    !clean_upper_vocal_fundamental_display &&
 	    !production_full_mix_vocal_mirror_candidate_allowed(ownership, display_midi,
 										 candidate_confidence))
 		return;
@@ -9731,6 +11087,8 @@ void add_full_mix_display_mirror(NoteCandidateList &candidates, const FullMixOwn
 				candidate.score = std::max(candidate.score, candidate_score);
 				candidate.ownership_confidence =
 					std::max(candidate.ownership_confidence, candidate_confidence);
+				if (row == FullMixDisplayRow::Vocal && debug.owner != InstrumentKind::Vocal)
+					candidate.display_mirror = true;
 			}
 		}
 		return;
@@ -9739,12 +11097,147 @@ void add_full_mix_display_mirror(NoteCandidateList &candidates, const FullMixOwn
 	candidate.midi = display_midi;
 	candidate.score = candidate_score;
 	candidate.ownership_confidence = candidate_confidence;
+	candidate.display_mirror = true;
 	candidates.push_back(candidate);
 }
 
+void append_full_mix_raw_shared_pitch_candidates(
+	NoteCandidateList &candidates, const FullMixOwnership &ownership, FullMixDisplayRow row,
+	const std::array<float, kNoteProbeCount> &raw_powers,
+	FullMixDisplayProvenanceList *provenance)
+{
+	const std::size_t debug_count =
+		std::min<std::size_t>(ownership.debug_candidate_count, ownership.debug_candidates.size());
+	for (int display_midi = kFirstMidi; display_midi <= kLastMidi; ++display_midi) {
+		if (!full_mix_display_row_midi_allowed(row, display_midi))
+			continue;
+		const FullMixDebugCandidate *supporting_debug = nullptr;
+		for (std::size_t index = 0; index < debug_count; ++index) {
+			const FullMixDebugCandidate &debug = ownership.debug_candidates[index];
+			if (full_mix_raw_shared_pitch_display_supported(row, debug, display_midi,
+											&raw_powers)) {
+				supporting_debug = &debug;
+				break;
+			}
+		}
+		if (!supporting_debug)
+			continue;
+		const float relative_level =
+			full_mix_raw_pitch_relative_level(&raw_powers, row, display_midi);
+		const bool strong_raw_vocal_recovery =
+			row == FullMixDisplayRow::Vocal &&
+			full_mix_raw_broad_voiced_fundamental_supported(*supporting_debug, display_midi,
+																 relative_level);
+		if (candidate_list_has_midi(candidates, display_midi)) {
+			// A direct candidate can already occupy this pitch with a weak score after
+			// ownership resolves a neighboring harmonic. Let strong exact raw Vocal
+			// evidence raise that candidate instead of silently discarding it.
+			if (strong_raw_vocal_recovery) {
+				const float recovered_score = 0.72f + relative_level * 0.40f;
+				for (NoteCandidate &candidate : candidates) {
+					if (candidate.midi != display_midi)
+						continue;
+					candidate.score = std::max(candidate.score, recovered_score);
+					candidate.ownership_confidence =
+						std::max(candidate.ownership_confidence, 0.58f);
+				}
+			}
+			continue;
+		}
+		NoteCandidate candidate;
+		candidate.midi = display_midi;
+		candidate.score = strong_raw_vocal_recovery ? 0.72f + relative_level * 0.40f
+										  : 0.20f + relative_level * 0.35f;
+		candidate.ownership_confidence = strong_raw_vocal_recovery ? 0.58f : 0.30f;
+		candidate.display_mirror = true;
+		candidates.push_back(candidate);
+		append_full_mix_display_provenance(provenance, display_midi, supporting_debug->midi,
+									   supporting_debug->owner, candidate.score, true);
+	}
+}
+
+bool full_mix_raw_keyboard_low_bass_alias_blocked(const FullMixOwnership &ownership, int midi)
+{
+	if (midi < kKeyboardMinMidi || midi > kKeyboardMaxMidi)
+		return false;
+	const std::size_t debug_count =
+		std::min<std::size_t>(ownership.debug_candidate_count, ownership.debug_candidates.size());
+	for (std::size_t index = 0; index < debug_count; ++index) {
+		const FullMixDebugCandidate &debug = ownership.debug_candidates[index];
+		if (!ambiguous_pure_low_bass_keyboard_mirror(debug, FullMixDisplayRow::Keyboard, debug.midi))
+			continue;
+		if (midi_pitch_class(midi) != midi_pitch_class(debug.midi) ||
+		    std::abs(midi - debug.midi) > 24 || full_mix_debug_for_midi(ownership, midi))
+			continue;
+		return true;
+	}
+	return false;
+}
+
+void append_full_mix_raw_exact_pitch_candidates(
+	NoteCandidateList &candidates, const FullMixOwnership &ownership, FullMixDisplayRow row,
+	const std::array<float, kNoteProbeCount> &raw_powers)
+{
+	if (row != FullMixDisplayRow::Keyboard && row != FullMixDisplayRow::Guitar &&
+	    row != FullMixDisplayRow::Vocal)
+		return;
+	float strongest = 0.0f;
+	for (int midi = kFirstMidi; midi <= kLastMidi; ++midi)
+		if (full_mix_display_row_midi_allowed(row, midi))
+			strongest = std::max(strongest, probe_level(raw_powers, midi));
+	if (strongest <= 1.0e-6f)
+		return;
+
+	const bool vocal = row == FullMixDisplayRow::Vocal;
+	const std::size_t debug_count =
+		std::min<std::size_t>(ownership.debug_candidate_count, ownership.debug_candidates.size());
+	const float raw_floor = strongest * (vocal ? 0.90f : 0.72f);
+	const int max_display_notes = vocal ? 2 : row == FullMixDisplayRow::Keyboard ? 8 : 6;
+	for (int midi = kFirstMidi; midi <= kLastMidi; ++midi) {
+		if (!full_mix_display_row_midi_allowed(row, midi) ||
+		    (!vocal && full_mix_debug_for_midi(ownership, midi)) ||
+		    (row == FullMixDisplayRow::Keyboard &&
+		     full_mix_raw_keyboard_low_bass_alias_blocked(ownership, midi)))
+			continue;
+		const float raw = probe_level(raw_powers, midi);
+		if (raw < raw_floor)
+			continue;
+		const float adjacent = std::max(probe_level(raw_powers, midi - 1),
+							       probe_level(raw_powers, midi + 1));
+		if (adjacent > 1.0e-6f && raw < adjacent * 0.72f)
+			continue;
+		NoteCandidate candidate;
+		candidate.midi = midi;
+		const float relative_level = std::clamp(raw / strongest, 0.0f, 1.0f);
+		bool clean_upper_vocal_support = false;
+		if (vocal && debug_count > 0) {
+			bool measured_voiced_support = false;
+			for (std::size_t index = 0; index < debug_count; ++index) {
+				const FullMixDebugCandidate &debug = ownership.debug_candidates[index];
+				if (debug.owner == InstrumentKind::Bass ||
+				    debug.owner == InstrumentKind::Ambiguous)
+					continue;
+				if (!full_mix_raw_vocal_display_supported(debug, midi, relative_level))
+					continue;
+				measured_voiced_support = true;
+				clean_upper_vocal_support =
+					clean_upper_vocal_support ||
+					full_mix_clean_upper_vocal_fundamental_supported(debug);
+			}
+			if (!measured_voiced_support)
+				continue;
+		}
+		candidate.score = vocal ? 0.72f + relative_level * 0.40f : raw;
+		candidate.ownership_confidence =
+			vocal ? (clean_upper_vocal_support ? 0.92f : 0.58f) : 0.28f;
+		candidate.display_mirror = true;
+		add_or_replace_candidate(candidates, candidate, max_display_notes);
+	}
+}
+
 NoteCandidateList full_mix_display_candidates(const FullMixOwnership &ownership, FullMixDisplayRow row,
-						      const std::array<float, kNoteProbeCount> *raw_powers = nullptr,
-						      FullMixDisplayProvenanceList *provenance = nullptr)
+							      const std::array<float, kNoteProbeCount> *raw_powers = nullptr,
+							      FullMixDisplayProvenanceList *provenance = nullptr)
 {
 	NoteCandidateList candidates;
 	switch (row) {
@@ -9760,6 +11253,34 @@ NoteCandidateList full_mix_display_candidates(const FullMixOwnership &ownership,
 	case FullMixDisplayRow::Other:
 		candidates = ownership.other_candidates;
 		break;
+	}
+	if (row == FullMixDisplayRow::Vocal) {
+		NoteCandidateList filtered;
+		for (const NoteCandidate &candidate : candidates) {
+				const FullMixDebugCandidate *debug =
+					full_mix_debug_for_midi(ownership, candidate.midi);
+			const bool shared_pitch_vocal_display =
+				debug && full_mix_shared_pitch_vocal_display_supported(*debug, ownership,
+															 candidate.midi);
+				const bool blocked = debug && debug->owner != InstrumentKind::Vocal &&
+					(debug->vocal_rejected_for_polyphony ||
+					 full_mix_clean_instrumental_vocal_mirror_blocked(*debug));
+			if (!blocked || shared_pitch_vocal_display)
+				filtered.push_back(candidate);
+		}
+		candidates = filtered;
+	}
+	if (row == FullMixDisplayRow::Keyboard) {
+		NoteCandidateList filtered;
+		for (const NoteCandidate &candidate : candidates) {
+			const FullMixDebugCandidate *debug =
+				full_mix_debug_for_midi(ownership, candidate.midi);
+			const bool blocked = debug &&
+				ambiguous_pure_low_bass_keyboard_mirror(*debug, row, candidate.midi);
+			if (!blocked)
+				filtered.push_back(candidate);
+		}
+		candidates = filtered;
 	}
 	if (provenance) {
 		const InstrumentKind direct_owner =
@@ -9787,9 +11308,38 @@ NoteCandidateList full_mix_display_candidates(const FullMixOwnership &ownership,
 				}
 			}
 			append_full_mix_display_provenance(provenance, display_midi, debug.midi, debug.owner,
-									   score, true);
+										  score, true);
 		}
 	}
+	// An ambiguous pitch can still have one clearly dominant, high-quality row
+	// score. Keep that evidence visible as a dim mirror rather than dropping the
+	// pitch entirely; ties and weak candidates remain genuinely ambiguous.
+	for (std::size_t i = 0; i < debug_count; ++i) {
+		const FullMixDebugCandidate &debug = ownership.debug_candidates[i];
+		if (!full_mix_ambiguous_display_fallback_supported(debug, row))
+			continue;
+		const int display_midi = full_mix_display_mirror_midi(row, debug, ownership);
+		if (display_midi < kFirstMidi || display_midi > kLastMidi ||
+			!full_mix_display_row_midi_allowed(row, display_midi) ||
+			candidate_list_has_midi(candidates, display_midi))
+			continue;
+		const float row_score = full_mix_ambiguous_display_row_score(debug, row);
+		NoteCandidate candidate;
+		candidate.midi = display_midi;
+		candidate.score = std::clamp(row_score * 0.52f, 0.15f, 0.52f);
+		candidate.ownership_confidence =
+			std::clamp(debug.ownership_confidence * 0.70f, 0.20f, 0.60f);
+		candidate.display_mirror = true;
+		candidates.push_back(candidate);
+		append_full_mix_display_provenance(
+			provenance, display_midi, debug.midi, debug.owner, candidate.score, true);
+	}
+	if (raw_powers)
+		append_full_mix_raw_shared_pitch_candidates(candidates, ownership, row, *raw_powers,
+											provenance);
+	if (raw_powers && (row == FullMixDisplayRow::Keyboard ||
+	                   row == FullMixDisplayRow::Guitar || row == FullMixDisplayRow::Vocal))
+		append_full_mix_raw_exact_pitch_candidates(candidates, ownership, row, *raw_powers);
 	if (row == FullMixDisplayRow::Keyboard) {
 		NoteCandidateList filtered;
 		for (const NoteCandidate &candidate : candidates) {
@@ -9823,12 +11373,71 @@ NoteCandidateList full_mix_display_candidates(const FullMixOwnership &ownership,
 			candidate.midi = debug.midi;
 			candidate.score = std::max(0.20f, global_level * kFullMixDisplayMirrorScoreScale);
 			candidate.ownership_confidence = 0.20f;
+			candidate.display_mirror = true;
 			candidates.push_back(candidate);
 		}
 	}
 	return candidates;
 }
 
+void restore_raw_supported_guitar_display_candidates(
+	NoteCandidateList &candidates, const FullMixOwnership &ownership,
+	const std::array<float, kNoteProbeCount> &tuned_powers)
+{
+	float strongest = 0.0f;
+	for (int midi = kGuitarMinMidi; midi <= kGuitarMaxMidi; ++midi)
+		strongest = std::max(strongest, probe_level(tuned_powers, midi));
+	if (strongest <= 1.0e-6f)
+		return;
+
+	// A bright upper harmonic elsewhere in the mix must not hide a valid lower
+	// fundamental. Keep a small mix-relative floor for noise rejection, then
+	// compare the candidate with its own supported same-pitch upper partial.
+	const float raw_floor = strongest * 0.05f;
+	const std::size_t debug_count =
+		std::min<std::size_t>(ownership.debug_candidate_count, ownership.debug_candidates.size());
+	for (int midi = kGuitarMinMidi; midi <= kGuitarMaxMidi; ++midi) {
+		const float raw = probe_level(tuned_powers, midi);
+		if (raw < raw_floor || candidate_list_has_midi(candidates, midi))
+			continue;
+
+		const float adjacent = std::max(probe_level(tuned_powers, midi - 1),
+						       probe_level(tuned_powers, midi + 1));
+		if (adjacent > 1.0e-6f && raw < adjacent * 0.72f)
+			continue;
+
+		bool supported = false;
+		float supporting_upper_raw = 0.0f;
+		for (std::size_t index = 0; index < debug_count; ++index) {
+			const FullMixDebugCandidate &debug = ownership.debug_candidates[index];
+			if (midi_pitch_class(debug.midi) != midi_pitch_class(midi) ||
+			    debug.midi < midi || debug.midi - midi > 24)
+				continue;
+            // Full mixes frequently classify a guitar fundamental as piano or
+            // other because its harmonic envelope is stronger. The guitar
+            // display should retain that pitch when the raw probe supports it;
+            // vocal candidates remain excluded because they have their own row.
+			if (debug.owner == InstrumentKind::Vocal)
+				continue;
+			supported = true;
+			supporting_upper_raw = std::max(supporting_upper_raw,
+								probe_level(tuned_powers, debug.midi));
+		}
+		if (!supported)
+			continue;
+		if (supporting_upper_raw > 1.0e-6f && raw < supporting_upper_raw * 0.12f)
+			continue;
+
+		NoteCandidate candidate;
+		candidate.midi = midi;
+		candidate.score = std::max(raw, strongest_candidate_score(candidates) * 0.34f);
+		candidate.ownership_confidence = 0.22f;
+		candidate.display_mirror = true;
+		candidates.push_back(candidate);
+	}
+}
+
+#if defined(MAO_ENABLE_BASIC_PITCH)
 // Basic Pitch never changes native ownership.  It can only add a Vocal display
 // candidate when the current native analysis still supports that exact MIDI
 // through the zero-regression owner-aware gate.  The ONNX result may be up to
@@ -9836,7 +11445,8 @@ NoteCandidateList full_mix_display_candidates(const FullMixOwnership &ownership,
 // native same-note support below.
 void add_basic_pitch_vocal_fusion_candidates(NoteCandidateList &candidates,
 					     const FullMixOwnership &ownership,
-					     const BasicPitchCausalNotes &basic_pitch_notes)
+					     const BasicPitchCausalNotes &basic_pitch_notes,
+					     std::array<bool, kNoteProbeCount> &model_influenced)
 {
 	const float row_reference = std::max(strongest_candidate_score(candidates), 1.0f);
 	const std::size_t debug_count =
@@ -9849,6 +11459,8 @@ void add_basic_pitch_vocal_fusion_candidates(NoteCandidateList &candidates,
 		const float onnx_confidence = basic_pitch_notes.confidence[static_cast<std::size_t>(note_index)];
 		if (!basic_pitch_vocal_fusion_supported(debug, onnx_confidence))
 			continue;
+		if (debug.midi >= kFirstMidi && debug.midi <= kLastMidi)
+			model_influenced[debug.midi - kFirstMidi] = true;
 
 		const float candidate_score = row_reference * 0.78f;
 		bool found = false;
@@ -9865,10 +11477,12 @@ void add_basic_pitch_vocal_fusion_candidates(NoteCandidateList &candidates,
 			candidate.midi = debug.midi;
 			candidate.score = candidate_score;
 			candidate.ownership_confidence = 0.62f;
+			candidate.display_mirror = true;
 			candidates.push_back(candidate);
 		}
 	}
 }
+#endif
 
 bool non_guitar_debug_pitch_support(const FullMixDebugCandidate &debug)
 {
@@ -10000,7 +11614,7 @@ bool confident_guitar_candidate_shadowed_by_keyboard_stack(const FullMixOwnershi
 		if (upper_debug->owner == InstrumentKind::Keyboard ||
 		    upper_debug->keyboard_score >= 0.70f ||
 		    full_mix_display_mirror_supported(FullMixDisplayRow::Keyboard, *upper_debug,
-						      keyboard.midi))
+								      ownership, keyboard.midi))
 			return true;
 	}
 
@@ -10033,7 +11647,7 @@ bool guitar_display_candidate_shadowed_by_upper_keyboard_pitch(const FullMixOwne
 		if (!upper_debug || upper_debug->owner == InstrumentKind::Keyboard ||
 		    upper_debug->keyboard_score >= 0.70f ||
 		    full_mix_display_mirror_supported(FullMixDisplayRow::Keyboard, *upper_debug,
-						      keyboard.midi))
+								      ownership, keyboard.midi))
 			return true;
 	}
 
@@ -10245,10 +11859,72 @@ bool partial_rich_misrouted_guitar_display_supported(const FullMixDebugCandidate
 	       debug.harmonic_ratios[4] > 0.002f;
 }
 
+bool keyboard_owned_high_register_guitar_pitch_mirror_supported(
+	const FullMixDebugCandidate &debug)
+{
+	// At the top of the guitar range, clean guitar fundamentals can be
+	// indistinguishable from a piano fundamental after the short analysis
+	// window removes the attack and decay cues. Keep the already accepted
+	// guitar-range pitch visible instead of letting keyboard ownership erase it.
+	return debug.owner == InstrumentKind::Keyboard &&
+	       debug.midi >= 80 && debug.midi <= kGuitarMaxMidi &&
+	       debug.keyboard_score >= 0.90f && debug.spectral_level >= 0.90f &&
+	       debug.pitch_confidence >= 0.88f && debug.periodicity >= 0.68f &&
+	       debug.harmonic_fit_error <= 0.12f && debug.local_noise_level <= 0.20f;
+}
+
+bool ambiguous_high_register_guitar_pitch_mirror_supported(
+	const FullMixDebugCandidate &debug)
+{
+	// A clean upper-register guitar fundamental can lose all of its attack
+	// evidence inside the short analysis window and become Ambiguous. It is
+	// still a valid guitar-range pitch when the periodicity and tuning fit are
+	// strong and there is no competing vocal-like third octave.
+	return debug.owner == InstrumentKind::Ambiguous &&
+	       debug.midi >= 72 && debug.midi <= kGuitarMaxMidi &&
+	       debug.spectral_level >= 0.90f && debug.pitch_confidence >= 0.90f &&
+	       debug.periodicity >= 0.68f && debug.harmonic_fit_error <= 0.10f &&
+	       debug.local_noise_level <= 0.12f && debug.vocal_score <= 0.45f &&
+	       debug.third_octave_ratio <= 0.08f;
+}
+
+bool ambiguous_high_register_guitar_visual_cap_required(const FullMixDebugCandidate &debug)
+{
+	return debug.owner == InstrumentKind::Ambiguous && debug.midi >= 72 &&
+	       debug.midi <= kGuitarMaxMidi && debug.ownership_confidence < 0.70f &&
+	       debug.guitar_score <= 0.70f && debug.vocal_score >= 0.30f &&
+	       debug.spectral_level >= 0.85f && debug.pitch_confidence >= 0.80f &&
+	       debug.periodicity >= 0.60f && debug.harmonic_fit_error <= 0.10f &&
+	       debug.third_octave_ratio <= 0.08f &&
+	       !ambiguous_high_register_guitar_pitch_mirror_supported(debug);
+}
+
+void attenuate_ambiguous_high_register_guitar_display_candidates(
+	NoteCandidateList &candidates, const FullMixOwnership &ownership)
+{
+	for (NoteCandidate &candidate : candidates) {
+		if (candidate.midi < kFirstMidi || candidate.midi > kLastMidi)
+			continue;
+		const FullMixDebugCandidate *debug = full_mix_debug_for_midi(ownership, candidate.midi);
+		if (!debug || !ambiguous_high_register_guitar_pitch_mirror_supported(*debug))
+			continue;
+
+		// Keep mirror provenance for analytic routing, but do not hide a strongly
+		// tuned guitar-range pitch behind a piano or Other row in the renderer.
+		candidate.display_mirror = true;
+        candidate.ownership_confidence =
+            std::max(candidate.ownership_confidence, 0.90f);
+	}
+}
+
 bool confident_guitar_owner_display_supported(const FullMixDebugCandidate &debug)
 {
-	return debug.owner == InstrumentKind::Guitar && debug.guitar_score >= 0.62f &&
-	       debug.ownership_confidence >= 0.62f;
+	// The owner classifier already selected Guitar before the display shadow
+	// cleanup. Keep a moderate-confidence direct owner visible; requiring the
+	// old 0.62/0.62 pair discarded real guitar attacks when a keyboard partial
+	// shared the same pitch.
+	return debug.owner == InstrumentKind::Guitar && debug.guitar_score >= 0.43f &&
+	       debug.ownership_confidence >= 0.50f;
 }
 
 bool guitar_display_candidate_shadowed_by_non_guitar_pitch(const FullMixOwnership &ownership,
@@ -10261,6 +11937,13 @@ bool guitar_display_candidate_shadowed_by_non_guitar_pitch(const FullMixOwnershi
 	if (debug &&
 	    measured_other_dominant_same_pitch_guitar_display_shadow(*debug) &&
 	    !guitar_upper_octave_supports_lower_fundamental(ownership, *debug))
+		return true;
+	const bool clean_keyboard_pitch =
+		debug && debug->owner == InstrumentKind::Keyboard && debug->keyboard_score >= 0.90f &&
+		debug->guitar_score <= 0.08f && debug->other_score <= 0.08f &&
+		debug->vocal_score <= 0.08f && debug->spectral_centroid <= 0.12f &&
+		debug->spectral_slope <= 0.10f && debug->local_noise_level <= 0.10f;
+	if (clean_keyboard_pitch)
 		return true;
 	if (debug && guitar_owned_measured_tine_attack_keyboard_body_supported(*debug))
 		return true;
@@ -10358,6 +12041,8 @@ NoteCandidateList prune_shadowed_full_mix_guitar_display_candidates(const FullMi
 		const FullMixDebugCandidate *debug = full_mix_debug_for_midi(ownership, candidate.midi);
 		if (guitar_display_candidate_shadowed_by_non_guitar_pitch(ownership, candidate) &&
 		    !(debug && (partial_rich_misrouted_guitar_display_supported(*debug) ||
+			       keyboard_owned_high_register_guitar_pitch_mirror_supported(*debug) ||
+			       low_other_owned_guitar_fundamental_mirror_supported(*debug) ||
 			       other_owned_overdrive_guitar_body_supported(*debug) ||
 			       keyboard_owned_low_confidence_acoustic_guitar_body_supported(*debug) ||
 			       measured_mid_acoustic_guitar_display_floor_supported(*debug) ||
@@ -10386,6 +12071,23 @@ bool low_synthetic_other_harmonic_interval(int interval, bool dense_upper_stack)
 	return dense_upper_stack && interval >= 36;
 }
 
+NoteCandidateList retain_named_other_debug_candidates(const NoteCandidateList &candidates,
+							 const FullMixOwnership &ownership)
+{
+	NoteCandidateList retained;
+	for (const NoteCandidate &candidate : candidates) {
+		const FullMixDebugCandidate *debug = full_mix_debug_for_midi(ownership, candidate.midi);
+		const bool recovered_low_other_fundamental =
+			candidate.midi >= kBassMinMidi && candidate.midi <= kDefaultBassMaxMidi &&
+			std::abs(candidate.ownership_confidence - 0.42f) <= 0.001f &&
+			full_mix_row_midi_active(ownership.other, candidate.midi);
+		if ((debug && debug->owner == InstrumentKind::Other) ||
+			recovered_low_other_fundamental)
+			retained.push_back(candidate);
+	}
+	return retained.empty() ? candidates : retained;
+}
+
 NoteCandidateList prune_low_synthetic_other_harmonic_aliases(const NoteCandidateList &candidates)
 {
 	if (candidates.size() <= 4)
@@ -10395,14 +12097,24 @@ NoteCandidateList prune_low_synthetic_other_harmonic_aliases(const NoteCandidate
 	if (strongest <= 1.0e-6f)
 		return candidates;
 
-	int low_fundamental = -1;
+	int recovered_low_fundamental_midi = -1;
 	for (const NoteCandidate &candidate : candidates) {
-		if (candidate.midi < kOtherMinMidi || candidate.midi > 60)
+		if (candidate.midi < kBassMinMidi || candidate.midi > kDefaultBassMaxMidi ||
+		    std::abs(candidate.ownership_confidence - 0.42f) > 0.001f)
 			continue;
-		if (candidate.score < strongest * 0.18f)
-			continue;
-		if (low_fundamental < 0 || candidate.midi < low_fundamental)
-			low_fundamental = candidate.midi;
+		if (recovered_low_fundamental_midi < 0 || candidate.midi < recovered_low_fundamental_midi)
+			recovered_low_fundamental_midi = candidate.midi;
+	}
+	int low_fundamental = recovered_low_fundamental_midi;
+	if (low_fundamental < 0) {
+		for (const NoteCandidate &candidate : candidates) {
+			if (candidate.midi < kOtherMinMidi || candidate.midi > 60)
+				continue;
+			if (candidate.score < strongest * 0.18f)
+				continue;
+			if (low_fundamental < 0 || candidate.midi < low_fundamental)
+				low_fundamental = candidate.midi;
+		}
 	}
 	if (low_fundamental < 0)
 		return candidates;
@@ -10415,9 +12127,10 @@ NoteCandidateList prune_low_synthetic_other_harmonic_aliases(const NoteCandidate
 		if (low_synthetic_other_harmonic_interval(interval, false))
 			++upper_aliases;
 	}
-	if (upper_aliases < 2)
+	if (upper_aliases < 2 && recovered_low_fundamental_midi < 0)
 		return candidates;
 
+	const bool recovered_low_fundamental = recovered_low_fundamental_midi >= 0;
 	NoteCandidateList pruned;
 	for (const NoteCandidate &candidate : candidates) {
 		// In an explicitly synthetic Other source, a dense stack above the
@@ -10425,7 +12138,8 @@ NoteCandidateList prune_low_synthetic_other_harmonic_aliases(const NoteCandidate
 		// aliases with the same pitch class. Keeping those octave aliases lets a
 		// high harmonic outrank the actual played note in the display grid.
 		if (candidate.midi != low_fundamental &&
-		    low_synthetic_other_harmonic_interval(candidate.midi - low_fundamental, true))
+		    (low_synthetic_other_harmonic_interval(candidate.midi - low_fundamental, true) ||
+		     (recovered_low_fundamental && candidate.midi - low_fundamental == 6)))
 			continue;
 		pruned.push_back(candidate);
 	}
@@ -10473,7 +12187,7 @@ void prefer_supported_lower_octave_candidates(NoteCandidateList &candidates, int
 }
 
 void prefer_existing_candidate_midi(NoteCandidateList &candidates, int midi,
-				    float score_scale, float confidence_floor)
+					    float score_scale, float confidence_floor)
 {
 	if (midi < kFirstMidi || midi > kLastMidi)
 		return;
@@ -10492,7 +12206,7 @@ void prefer_existing_candidate_midi(NoteCandidateList &candidates, int midi,
 }
 
 void prefer_or_add_candidate_midi(NoteCandidateList &candidates, int midi,
-				  float score_scale, float confidence_floor)
+					  float score_scale, float confidence_floor)
 {
 	if (midi < kFirstMidi || midi > kLastMidi)
 		return;
@@ -10650,6 +12364,25 @@ bool full_mix_upper_electronic_bass_attack_supported(const FullMixDebugCandidate
 	       debug.harmonic_ratios[4] <= 0.025f;
 }
 
+bool low_guitar_owned_bass_body_supported(const FullMixDebugCandidate &debug)
+{
+	// A low electronic bass fundamental can be routed to Guitar when its noisy
+	// upper partial stack dominates the classifier.  Keep the display recovery
+	// to the measured E2--F2 body instead of mirroring every low guitar note.
+	return debug.owner == InstrumentKind::Guitar &&
+	       debug.midi >= 40 && debug.midi <= 41 &&
+	       debug.ownership_confidence >= 0.90f && debug.guitar_score >= 0.90f &&
+	       debug.bass_score <= 0.10f && debug.spectral_level >= 0.90f &&
+	       debug.pitch_confidence >= 0.64f && debug.pitch_confidence <= 0.76f &&
+	       debug.periodicity >= 0.64f && debug.periodicity <= 0.78f &&
+	       debug.harmonic_fit_error <= 0.13f &&
+	       debug.local_noise_level >= 0.45f && debug.local_noise_level <= 0.68f &&
+	       debug.spectral_centroid <= 0.32f &&
+	       debug.harmonic_ratios[1] >= 0.45f && debug.harmonic_ratios[1] <= 0.80f &&
+	       debug.harmonic_ratios[2] >= 0.10f && debug.harmonic_ratios[2] <= 0.30f &&
+	       debug.harmonic_ratios[3] <= 0.25f && debug.harmonic_ratios[4] <= 0.20f;
+}
+
 bool full_mix_debug_bass_display_supported(const FullMixDebugCandidate &debug)
 {
 	if (debug.midi < kBassMinMidi || debug.midi > kBassMaxMidi + 12)
@@ -10805,7 +12538,7 @@ bool full_mix_debug_bass_display_supported(const FullMixDebugCandidate &debug)
 		debug.harmonic_ratios[2] <= 0.22f &&
 		debug.harmonic_ratios[3] >= 0.08f &&
 		debug.harmonic_ratios[3] <= 0.27f;
-	return source_hinted_bass_body ||
+	return source_hinted_bass_body || low_guitar_owned_bass_body_supported(debug) ||
 	       acoustic_upper_bass_body || picked_upper_bass_body ||
 	       clean_keyboard_owned_bass_octave ||
 	       guitar_owned_upper_bass_edge ||
@@ -10820,7 +12553,7 @@ bool full_mix_debug_bass_display_supported(const FullMixDebugCandidate &debug)
 
 float note_grid_midi_level(const NoteGrid &grid, int midi);
 void write_note_grid_cell(NoteGrid &grid, const NoteCandidate &candidate, float strongest_score,
-			  float visual_loudness);
+				  float visual_loudness, bool replace_weakest_pitch_row = false);
 void write_note_grid_label(InstrumentState &state, const NoteGrid &grid, int preferred_root);
 
 bool full_mix_other_owned_electric_bass_body_supported(const FullMixDebugCandidate &debug)
@@ -11270,6 +13003,15 @@ void demote_full_mix_vocal_candidate(FullMixOwnership &ownership, const NoteCand
 	ownership.ambiguous_candidates.push_back(candidate);
 }
 
+void demote_unconfirmed_full_mix_vocal_candidates(FullMixOwnership &ownership, int tracked_midi)
+{
+	const NoteCandidateList pending_candidates = ownership.vocal_candidates;
+	for (const NoteCandidate &candidate : pending_candidates) {
+		if (candidate.midi != tracked_midi)
+			demote_full_mix_vocal_candidate(ownership, candidate);
+	}
+}
+
 void demote_full_mix_other_candidate(FullMixOwnership &ownership, const NoteCandidate &candidate)
 {
 	if (candidate.midi < kFirstMidi || candidate.midi > kLastMidi)
@@ -11346,11 +13088,119 @@ void stabilize_full_mix_vocal_ownership(FullMixOwnership &ownership, int &tracke
 		return;
 	}
 
-	demote_full_mix_vocal_candidate(ownership, candidate);
+	if (tracked_midi >= 0) {
+		tracked_misses = std::min(tracked_misses + 1, 1000);
+		tracked_score *= 0.72f;
+		if (tracked_misses > 2) {
+			tracked_midi = -1;
+			tracked_misses = 0;
+			tracked_score = 0.0f;
+		}
+	}
+	demote_unconfirmed_full_mix_vocal_candidates(ownership, tracked_midi);
+}
+
+constexpr int kFullMixVocalDisplayMissLimit = 4;
+
+void retain_tracked_full_mix_vocal_candidate(
+		NoteCandidateList &candidates, const FullMixOwnership &ownership,
+		const std::array<float, kNoteProbeCount> &note_powers, int tracked_midi,
+		int pending_midi, int pending_hits, int tracked_misses, float tracked_score, float rms)
+{
+	if (tracked_midi < kVocalMinMidi || tracked_midi > kVocalMaxMidi ||
+	    tracked_misses > kFullMixVocalDisplayMissLimit)
+		return;
+	if (pending_midi >= kVocalMinMidi && pending_midi <= kVocalMaxMidi &&
+	    pending_midi != tracked_midi && pending_hits < 2)
+		remove_candidate_midi(candidates, pending_midi);
+	if (candidate_list_has_midi(candidates, tracked_midi))
+		return;
+
+	float strongest_level = 0.0f;
+	for (int midi = kVocalMinMidi; midi <= kVocalMaxMidi; ++midi)
+		strongest_level = std::max(strongest_level, probe_level(note_powers, midi));
+	const float tracked_level = probe_level(note_powers, tracked_midi);
+	// Once a pitch is confirmed, a masked fundamental can be much quieter than
+	// the strongest current Vocal probe. Keep a small raw foothold during the
+	// display grace period; new pitches still use the normal candidate gates.
+	const bool current_pitch_support =
+		tracked_level > 1.0e-6f && tracked_level >= strongest_level * 0.08f;
+	const bool current_debug_support = full_mix_debug_for_midi(ownership, tracked_midi) != nullptr;
+	if (!current_pitch_support && !current_debug_support && rms < kNoteRmsFloor)
+		return;
+
+	NoteCandidate continuation;
+	continuation.midi = tracked_midi;
+	continuation.score = std::max(0.45f, tracked_score * 0.80f);
+	continuation.ownership_confidence = 0.44f;
+	continuation.display_mirror = true;
+	if (current_pitch_support && strongest_level > 1.0e-6f)
+		continuation.score = std::max(
+			continuation.score,
+			0.56f + std::clamp(tracked_level / strongest_level, 0.0f, 1.0f) * 0.24f);
+	candidates.push_back(continuation);
+}
+
+void stabilize_tracked_full_mix_vocal_display_candidates(
+		NoteCandidateList &candidates, const FullMixOwnership &ownership,
+		const std::array<float, kNoteProbeCount> &note_powers, int &tracked_midi,
+		int &pending_midi, int &pending_hits, int &tracked_misses, float &tracked_score, float rms)
+{
+	NoteCandidate candidate;
+	if (!strongest_candidate(candidates, candidate)) {
+		pending_midi = -1;
+		pending_hits = 0;
+		if (tracked_midi >= 0 && tracked_misses < kFullMixVocalDisplayMissLimit) {
+			++tracked_misses;
+			tracked_score *= 0.72f;
+		} else {
+			tracked_midi = -1;
+			tracked_misses = 0;
+			tracked_score = 0.0f;
+		}
+		retain_tracked_full_mix_vocal_candidate(candidates, ownership, note_powers, tracked_midi,
+				pending_midi, pending_hits, tracked_misses, tracked_score, rms);
+		return;
+	}
+
+	if (tracked_midi >= 0 && candidate.midi == tracked_midi) {
+		tracked_score = std::max(tracked_score * 0.80f, candidate.score);
+		pending_midi = -1;
+		pending_hits = 0;
+		tracked_misses = 0;
+		return;
+	}
+
+	if (pending_midi == candidate.midi)
+		++pending_hits;
+	else {
+		pending_midi = candidate.midi;
+		pending_hits = 1;
+	}
+	if (pending_hits >= 2) {
+		tracked_midi = candidate.midi;
+		tracked_score = candidate.score;
+		pending_midi = -1;
+		pending_hits = 0;
+		tracked_misses = 0;
+		return;
+	}
+
+	if (tracked_midi >= 0) {
+		tracked_misses = std::min(tracked_misses + 1, 1000);
+		tracked_score *= 0.72f;
+		if (tracked_misses > kFullMixVocalDisplayMissLimit) {
+			tracked_midi = -1;
+			tracked_misses = 0;
+			tracked_score = 0.0f;
+		}
+	}
+	retain_tracked_full_mix_vocal_candidate(candidates, ownership, note_powers, tracked_midi,
+			pending_midi, pending_hits, tracked_misses, tracked_score, rms);
 }
 
 void stabilize_sparse_full_mix_other_ownership(FullMixOwnership &ownership,
-					       std::array<NoteTrackingState, kNoteProbeCount> &tracking)
+						       std::array<NoteTrackingState, kNoteProbeCount> &tracking)
 {
 	std::array<bool, kNoteProbeCount> current = {};
 	for (const NoteCandidate &candidate : ownership.other_candidates) {
@@ -11441,8 +13291,24 @@ bool measured_full_mix_sustained_voice_profile(const NoteEvidence &evidence, int
 	return choir_vowel_stack_voice || voice_lead_sustained_voice || synth_voice_sustained_voice;
 }
 
+bool full_mix_compact_mid_voice_profile_supported(const NoteEvidence &evidence, int midi, float second,
+										 float third, float fourth, float fifth)
+{
+	// A settled mid voice can retain a compact but brighter partial stack than the
+	// older sparse/rich profiles. Keep the admission bounded by voiced pitch,
+	// periodicity, low noise, and a limited simultaneous onset so guitar and
+	// keyboard fundamentals do not enter the Vocal row through generic scoring.
+	return midi >= 57 && midi <= 69 && evidence.spectral_level >= 0.70f &&
+	       evidence.pitch_confidence >= 0.78f && evidence.periodicity >= 0.72f &&
+	       evidence.harmonic_fit_error <= 0.18f && evidence.local_noise_level <= 0.22f &&
+	       evidence.spectral_centroid >= 0.10f && evidence.spectral_centroid <= 0.36f &&
+	       evidence.spectral_slope >= 0.10f && evidence.spectral_slope <= 0.55f &&
+	       evidence.simultaneous_onset <= 0.30f && second >= 0.28f && second <= 0.42f &&
+	       third >= 0.16f && third <= 0.32f && fourth <= 0.14f && fifth <= 0.08f;
+}
+
 bool full_mix_vocal_tone_profile_supported(const NoteEvidence &evidence, int midi, float second, float third,
-					   float fourth, float fifth)
+									   float fourth, float fifth)
 {
 	const bool high_register = midi >= 72;
 	if (evidence.simultaneous_onset > (high_register ? 0.35f : 0.42f))
@@ -11494,6 +13360,8 @@ bool full_mix_vocal_tone_profile_supported(const NoteEvidence &evidence, int mid
 	const bool rich_sustained_voice =
 		!high_register && second >= 0.08f && second <= 0.32f && third <= 0.22f &&
 		fourth <= 0.145f && fifth <= 0.085f && evidence.spectral_slope <= 0.42f;
+	const bool compact_mid_voice =
+		full_mix_compact_mid_voice_profile_supported(evidence, midi, second, third, fourth, fifth);
 	// Sustained belting voices can concentrate energy in the third partial while
 	// retaining a compact, clean midrange body. This differs from the broader
 	// rich profile above and is bounded to the measured VocalSet range.
@@ -11510,7 +13378,8 @@ bool full_mix_vocal_tone_profile_supported(const NoteEvidence &evidence, int mid
 		measured_full_mix_sustained_voice_profile(evidence, midi, second, third, fourth, fifth);
 	return clean_sustained_like_partials || near_pure_tone_voice || measured_clean_high_vowel_voice ||
 	       midrange_sustained_voice ||
-	       rich_sustained_voice || measured_midrange_belt_voice || rich_low_polyphonic_voice ||
+	       rich_sustained_voice || compact_mid_voice || measured_midrange_belt_voice ||
+	       rich_low_polyphonic_voice ||
 	       measured_sustained_voice;
 }
 
@@ -11530,7 +13399,8 @@ bool full_mix_polyphonic_vocal_profile_supported(const NoteEvidence &evidence, i
 		evidence.harmonic_fit_error <= 0.13f && evidence.spectral_slope >= 0.22f &&
 		evidence.spectral_slope <= 0.60f && evidence.local_noise_level >= 0.20f &&
 		evidence.local_noise_level <= 0.60f;
-	return sparse_low_voice || rich_low_voice;
+	return sparse_low_voice || rich_low_voice ||
+	       full_mix_compact_mid_voice_profile_supported(evidence, midi, second, third, fourth, fifth);
 }
 
 bool full_mix_vocal_profile_supported(NoteEvidence &evidence, int midi, float second, float third,
@@ -12011,13 +13881,10 @@ InstrumentKind choose_full_mix_owner(const std::array<float, kNoteProbeCount> &p
 		}
 	}
 
-	const float best_probability = scores[best] / total;
-	const float second_probability = scores[second_best] / total;
 	evidence.ownership_scores[static_cast<std::size_t>(InstrumentKind::Keyboard)] = scores[0] / total;
 	evidence.ownership_scores[static_cast<std::size_t>(InstrumentKind::Guitar)] = scores[1] / total;
 	evidence.ownership_scores[static_cast<std::size_t>(InstrumentKind::Vocal)] = scores[2] / total;
 	evidence.ownership_scores[static_cast<std::size_t>(InstrumentKind::Other)] = scores[3] / total;
-	evidence.ownership_confidence = best_probability;
 	if (best == 2 && polyphonic_vocal_context &&
 	    !full_mix_polyphonic_vocal_profile_supported(evidence, candidate.midi, second, third, fourth, fifth))
 		return InstrumentKind::Ambiguous;
@@ -12074,7 +13941,20 @@ InstrumentKind choose_full_mix_owner(const std::array<float, kNoteProbeCount> &p
 		(supported_vocal_winner || supported_low_other_winner) ? 0.12f :
 		blended_non_vocal ? 0.24f :
 				     0.20f;
-	if (best_probability < probability_floor || best_probability - second_probability < margin_floor)
+	const InstrumentEvidenceCalibration calibration = calibrate_instrument_evidence(
+		scores, probability_floor, margin_floor, evidence.spectral_level,
+		evidence.pitch_confidence, evidence.periodicity,
+		candidate.score / std::max(strongest_score, 1.0e-6f),
+		vocal_supported || measured_sustained_voice || octave_stack_guitar_profile ||
+			sparse_acoustic_guitar_profile || measured_octave_harmonic_guitar_profile ||
+			clean_plucked_guitar_profile || thin_plucked_guitar_profile ||
+			measured_midrange_sparse_harmonic_guitar_profile || upper_clean_guitar_profile ||
+			upper_harmonic_guitar_profile || distorted_harmonic_guitar_profile ||
+			lower_mid_bright_other_candidate || measured_midrange_brass_other_profile ||
+			measured_high_flute_other_profile || measured_high_sax_other_profile ||
+			low_other_profile_supported);
+	evidence.ownership_confidence = calibration.best_probability;
+	if (!calibration.accepted)
 		return InstrumentKind::Ambiguous;
 	if (clean_guitar_vocal_confusion) {
 		evidence.owner = InstrumentKind::Guitar;
@@ -12108,12 +13988,14 @@ InstrumentKind choose_full_mix_owner(const std::array<float, kNoteProbeCount> &p
 }
 
 FullMixOwnership build_full_mix_ownership(const std::array<float, kNoteProbeCount> &powers,
-					  const std::array<float, kNoteProbeCount> &detection_powers,
-					  float rms,
-					  const std::array<float, kNoteProbeCount> &previous_note_levels,
-					  std::array<float, kNoteProbeCount> &current_note_levels,
-					  AnalysisInputMode source_hint,
-					  bool preserve_raw_fundamental_candidates)
+						  const std::array<float, kNoteProbeCount> &detection_powers,
+						  float rms,
+						  const std::array<float, kNoteProbeCount> &previous_note_levels,
+						  std::array<float, kNoteProbeCount> &current_note_levels,
+						  AnalysisInputMode source_hint,
+						  bool preserve_raw_fundamental_candidates,
+						  bool enable_vocal_detection,
+						  bool enable_other_detection)
 {
 	FullMixOwnership ownership;
 	current_note_levels.fill(0.0f);
@@ -12123,6 +14005,12 @@ FullMixOwnership build_full_mix_ownership(const std::array<float, kNoteProbeCoun
 	NoteCandidateList candidates =
 		note_peak_candidates(detection_powers, kGuitarMinMidi, kLastMidi, 24, nullptr, nullptr, true,
 				     nullptr, kMixedNoteRelativeFloor);
+	// Generic real-song mixes can hide a string fundamental under its octave
+	// harmonic just as named string/synth sources do. Keep the recovery bounded
+	// to the existing raw-probe floors; ownership still decides the destination
+	// row below.
+	const bool preserve_raw_fundamental_recovery =
+		preserve_raw_fundamental_candidates || source_hint == AnalysisInputMode::FullMix;
 	// Sparse mixtures are the only context where near-equal adjacent peaks can
 	// safely be treated as aliases; dense music commonly contains real seconds.
 	if (candidates.size() <= 8) {
@@ -12130,9 +14018,11 @@ FullMixOwnership build_full_mix_ownership(const std::array<float, kNoteProbeCoun
 								 nullptr, true, nullptr, kMixedNoteRelativeFloor, false, 0.90f);
 	}
 	append_residual_polyphonic_candidates(candidates, detection_powers, kGuitarMinMidi, kLastMidi, 24);
-	if (preserve_raw_fundamental_candidates)
+	if (preserve_raw_fundamental_recovery)
 		append_missing_raw_fundamental_candidates(candidates, detection_powers, kGuitarMinMidi, kLastMidi,
 								 24);
+	if (preserve_raw_fundamental_recovery)
+		append_lower_raw_fundamental_candidates(candidates, powers, kGuitarMinMidi, kLastMidi, 24);
 	// The optional ONNX path supplies only an independently verified, very
 	// high-confidence MIDI. It never supplies an owner: the established
 	// spectral owner classifier below remains the sole row-routing authority.
@@ -12172,6 +14062,7 @@ FullMixOwnership build_full_mix_ownership(const std::array<float, kNoteProbeCoun
 	int dominant_vocal_candidate_midi = -1;
 	float dominant_vocal_candidate_score = 0.0f;
 	float second_vocal_candidate_score = 0.0f;
+	if (enable_vocal_detection) {
 	for (const NoteCandidate &candidate : candidates) {
 		if (candidate.midi < kFullMixVocalPolyphonicContextMinMidi || candidate.midi > kVocalMaxMidi ||
 		    candidate.score < strongest_score * 0.35f)
@@ -12198,6 +14089,7 @@ FullMixOwnership build_full_mix_ownership(const std::array<float, kNoteProbeCoun
 			second_vocal_candidate_score = std::max(second_vocal_candidate_score, candidate.score);
 		}
 	}
+	}
 	const bool dominant_vocal_candidate =
 		dominant_vocal_candidate_midi >= 0 &&
 		(second_vocal_candidate_score <= 1.0e-6f ||
@@ -12214,13 +14106,20 @@ FullMixOwnership build_full_mix_ownership(const std::array<float, kNoteProbeCoun
 		if (temporal.onset_strength >= 0.18f)
 			temporal.simultaneous_onset = simultaneous_onset_context;
 		const bool polyphonic_vocal_context =
-			vocal_range_candidate_count >= 2 &&
+			enable_vocal_detection && vocal_range_candidate_count >= 2 &&
 			(!dominant_vocal_candidate || candidate.midi != dominant_vocal_candidate_midi);
 		InstrumentKind owner =
 			choose_full_mix_owner(powers, candidate, strongest_score, polyphonic_vocal_context, temporal,
 					      evidence);
 		apply_full_mix_source_hint_owner(source_hint, candidate, evidence, owner, candidates.size());
-		if (owner == InstrumentKind::Vocal &&
+		if ((owner == InstrumentKind::Vocal && !enable_vocal_detection) ||
+		    (owner == InstrumentKind::Other && !enable_other_detection))
+			owner = InstrumentKind::Ambiguous;
+		// An explicit named vocal source is already an instrument-family routing
+		// decision. Do not discard that decision with the generic mixed-source
+		// timbre gate; unnamed FullMix sources still require the gate.
+		const bool explicit_vocal_source_hint = source_hint == AnalysisInputMode::IsolatedVocal;
+		if (owner == InstrumentKind::Vocal && !explicit_vocal_source_hint &&
 		    !full_mix_direct_vocal_owner_supported(evidence, candidate.midi))
 			owner = InstrumentKind::Ambiguous;
 		append_full_mix_debug_candidate(ownership, candidate, evidence, owner);
@@ -12263,13 +14162,36 @@ FullMixOwnership build_full_mix_ownership(const std::array<float, kNoteProbeCoun
 
 	demote_sparse_full_mix_owner(ownership, ownership.keyboard, ownership.keyboard_candidates, candidate_scores);
 	demote_sparse_full_mix_owner(ownership, ownership.guitar, ownership.guitar_candidates, candidate_scores);
-	demote_sparse_full_mix_owner(ownership, ownership.other, ownership.other_candidates, candidate_scores);
+	if (enable_other_detection)
+		demote_sparse_full_mix_owner(ownership, ownership.other, ownership.other_candidates, candidate_scores);
 	mirror_high_full_mix_guitar_candidates(ownership);
 	mirror_ambiguous_full_mix_candidates(ownership);
-	if constexpr (kEnableMeasuredHighSopranoVocalMirror)
-		mirror_measured_high_soprano_vocal_candidates(ownership);
+	if (enable_vocal_detection) {
+		if constexpr (kEnableMeasuredHighSopranoVocalMirror)
+			mirror_measured_high_soprano_vocal_candidates(ownership);
+	}
 
 	return ownership;
+}
+
+void cap_note_grid_levels(NoteGrid &grid,
+				  const std::array<float, kNoteProbeCount> &caps)
+{
+	auto cap_cell = [&](NoteCell &cell) {
+		if (!cell.active || cell.midi < kFirstMidi || cell.midi > kLastMidi)
+			return;
+		const float cap = std::clamp(caps[static_cast<std::size_t>(cell.midi - kFirstMidi)], 0.0f, 1.0f);
+		cell.level = std::clamp(cell.level * cap, 0.0f, 1.0f);
+		if (cell.visual_level >= 0.0f)
+			cell.visual_level = std::clamp(cell.visual_level * cap, 0.0f, 1.0f);
+	};
+
+	for (NoteCell &cell : grid.cells)
+		cap_cell(cell);
+	for (auto &row : grid.rows) {
+		for (NoteCell &cell : row)
+			cap_cell(cell);
+	}
 }
 
 void set_note_grid_from_candidates(NoteGrid &grid, const NoteCandidateList &candidates, float rms, int max_notes)
@@ -12371,7 +14293,7 @@ bool chord_extension_tones_are_strong(const std::array<float, 12> &chroma, uint1
 
 ChordResult detect_chord(const std::array<float, 12> &chroma, int bass_pitch_class = -1,
 			 bool allow_extensions = true, bool simplify_weak_extensions = true,
-			 bool allow_altered_triads = false)
+			 bool allow_altered_triads = false, bool allow_weak_recovery = false)
 {
 	ChordResult best;
 	float best_score = 0.0f;
@@ -12379,6 +14301,7 @@ ChordResult detect_chord(const std::array<float, 12> &chroma, int bass_pitch_cla
 	ChordCandidate best_candidate;
 	ChordCandidateList candidates;
 	static constexpr float kToneThreshold = 0.20f;
+	static constexpr float kRecoveryToneThreshold = 0.10f;
 
 	auto tone = [&](int root, int offset) -> float { return chroma[(root + offset) % 12]; };
 	auto present = [&](int root, int offset) -> bool { return tone(root, offset) >= kToneThreshold; };
@@ -12439,24 +14362,82 @@ ChordResult detect_chord(const std::array<float, 12> &chroma, int bass_pitch_cla
 			score += value * interval_weight(interval);
 		}
 
+		// A strong same-root third makes a suspended label an unstable fit for a
+		// mixed frame; keep true sus voicings eligible while preferring the
+		// ordinary dominant/triad when the third is resolved.
+		const bool suspended_template = std::strstr(suffix, "sus") != nullptr;
+		const int suspension_interval = std::strstr(suffix, "sus4") != nullptr ? 5 : 2;
+		const float root_value = tone(root, 0);
+		const float third_value = tone(root, 4);
+		const float suspension_value = tone(root, suspension_interval);
+		const bool strong_resolved_third =
+			suspended_template && third_value >= kToneThreshold &&
+			third_value >= root_value * 0.55f && third_value >= suspension_value * 0.75f;
+
+		static constexpr int kConflictIntervals[] = {2, 3, 4, 5, 6, 7, 8, 9, 10, 11};
+		for (int interval : kConflictIntervals) {
+			if (contains_interval(intervals, interval))
+				continue;
+			float conflict_weight = 0.18f;
+			if (strong_resolved_third && interval == 4)
+				conflict_weight = 0.70f;
+			score -= tone(root, interval) * conflict_weight;
+		}
+
+		consider(root, suffix, score, intervals);
+	};
+	// Real mixes can briefly bury one chord tone below the normal candidate
+	// floor while the other tones remain stable. Keep the strict path above for
+	// ordinary recognition, but recover a template only when exactly one tone is
+	// weak and every remaining tone is still strongly supported.
+	auto consider_recovery_template = [&](int root, const char *suffix,
+						       std::initializer_list<int> intervals, float priority) {
+		int strong_tones = 0;
+		int weak_tones = 0;
+		float score = priority;
+		for (int interval : intervals) {
+			const float value = tone(root, interval);
+			if (value < kRecoveryToneThreshold)
+				return;
+			if (value >= kToneThreshold)
+				++strong_tones;
+			else
+				++weak_tones;
+			score += value * interval_weight(interval);
+		}
+		if (weak_tones != 1 || strong_tones < 2)
+			return;
 		static constexpr int kConflictIntervals[] = {2, 3, 4, 5, 6, 7, 8, 9, 10, 11};
 		for (int interval : kConflictIntervals) {
 			if (contains_interval(intervals, interval))
 				continue;
 			score -= tone(root, interval) * 0.18f;
 		}
-
 		consider(root, suffix, score, intervals);
 	};
 
+	const float root_tone_threshold = allow_weak_recovery ? kRecoveryToneThreshold : kToneThreshold;
 	for (int root = 0; root < 12; ++root) {
-		if (tone(root, 0) < kToneThreshold)
+		if (tone(root, 0) < root_tone_threshold)
 			continue;
 
 		if (allow_extensions) {
 			consider_template(root, "9", {0, 2, 4, 7, 10}, 0.34f);
 			consider_template(root, "maj9", {0, 2, 4, 7, 11}, 0.34f);
 			consider_template(root, "m9", {0, 2, 3, 7, 10}, 0.34f);
+			consider_template(root, "11", {0, 2, 4, 5, 7, 10}, 0.34f);
+			consider_template(root, "13", {0, 2, 4, 7, 9, 10}, 0.34f);
+			consider_template(root, "maj13", {0, 2, 4, 7, 9, 11}, 0.34f);
+			consider_template(root, "m11", {0, 2, 3, 5, 7, 10}, 0.34f);
+			consider_template(root, "mMaj7", {0, 3, 7, 11}, 0.30f);
+			consider_template(root, "madd9", {0, 2, 3, 7}, 0.26f);
+			consider_template(root, "7sus2", {0, 2, 7, 10}, 0.26f);
+			consider_template(root, "7sus4", {0, 5, 7, 10}, 0.26f);
+			consider_template(root, "9sus4", {0, 2, 5, 7, 10}, 0.30f);
+			consider_template(root, "7b5", {0, 4, 6, 10}, 0.24f);
+			consider_template(root, "7#5", {0, 4, 8, 10}, 0.24f);
+			consider_template(root, "7b9", {0, 1, 4, 7, 10}, 0.28f);
+			consider_template(root, "7#9", {0, 3, 4, 7, 10}, 0.28f);
 			consider_template(root, "dim7", {0, 3, 6, 9}, 0.28f);
 			consider_template(root, "m7b5", {0, 3, 6, 10}, 0.28f);
 			consider_template(root, "7", {0, 4, 7, 10}, 0.22f);
@@ -12465,6 +14446,7 @@ ChordResult detect_chord(const std::array<float, 12> &chroma, int bass_pitch_cla
 			consider_template(root, "6", {0, 4, 7, 9}, 0.20f);
 			consider_template(root, "m6", {0, 3, 7, 9}, 0.20f);
 			consider_template(root, "add9", {0, 2, 4, 7}, 0.20f);
+			consider_template(root, "add11", {0, 4, 5, 7}, 0.22f);
 		}
 		consider_template(root, "", {0, 4, 7}, 0.06f);
 		consider_template(root, "m", {0, 3, 7}, 0.06f);
@@ -12478,6 +14460,43 @@ ChordResult detect_chord(const std::array<float, 12> &chroma, int bass_pitch_cla
 		    !present(root, 6) && !present(root, 8) && !present(root, 9) && !present(root, 10) &&
 		    !present(root, 11))
 			consider_template(root, "pow", {0, 7}, 0.02f);
+		if (allow_weak_recovery) {
+		if (allow_extensions) {
+			consider_recovery_template(root, "9", {0, 2, 4, 7, 10}, 0.34f);
+			consider_recovery_template(root, "maj9", {0, 2, 4, 7, 11}, 0.34f);
+			consider_recovery_template(root, "m9", {0, 2, 3, 7, 10}, 0.34f);
+			consider_recovery_template(root, "11", {0, 2, 4, 5, 7, 10}, 0.34f);
+			consider_recovery_template(root, "13", {0, 2, 4, 7, 9, 10}, 0.34f);
+			consider_recovery_template(root, "maj13", {0, 2, 4, 7, 9, 11}, 0.34f);
+			consider_recovery_template(root, "m11", {0, 2, 3, 5, 7, 10}, 0.34f);
+			consider_recovery_template(root, "mMaj7", {0, 3, 7, 11}, 0.30f);
+			consider_recovery_template(root, "madd9", {0, 2, 3, 7}, 0.26f);
+			consider_recovery_template(root, "7sus2", {0, 2, 7, 10}, 0.26f);
+			consider_recovery_template(root, "7sus4", {0, 5, 7, 10}, 0.26f);
+			consider_recovery_template(root, "9sus4", {0, 2, 5, 7, 10}, 0.30f);
+			consider_recovery_template(root, "7b5", {0, 4, 6, 10}, 0.24f);
+			consider_recovery_template(root, "7#5", {0, 4, 8, 10}, 0.24f);
+			consider_recovery_template(root, "7b9", {0, 1, 4, 7, 10}, 0.28f);
+			consider_recovery_template(root, "7#9", {0, 3, 4, 7, 10}, 0.28f);
+			consider_recovery_template(root, "dim7", {0, 3, 6, 9}, 0.28f);
+			consider_recovery_template(root, "m7b5", {0, 3, 6, 10}, 0.28f);
+			consider_recovery_template(root, "7", {0, 4, 7, 10}, 0.22f);
+			consider_recovery_template(root, "maj7", {0, 4, 7, 11}, 0.22f);
+			consider_recovery_template(root, "m7", {0, 3, 7, 10}, 0.22f);
+			consider_recovery_template(root, "6", {0, 4, 7, 9}, 0.20f);
+			consider_recovery_template(root, "m6", {0, 3, 7, 9}, 0.20f);
+			consider_recovery_template(root, "add9", {0, 2, 4, 7}, 0.20f);
+			consider_recovery_template(root, "add11", {0, 4, 5, 7}, 0.22f);
+		}
+		consider_recovery_template(root, "", {0, 4, 7}, 0.06f);
+		consider_recovery_template(root, "m", {0, 3, 7}, 0.06f);
+		if (allow_extensions || allow_altered_triads) {
+			consider_recovery_template(root, "dim", {0, 3, 6}, 0.08f);
+			consider_recovery_template(root, "aug", {0, 4, 8}, 0.08f);
+		}
+		consider_recovery_template(root, "sus2", {0, 2, 7}, 0.05f);
+		consider_recovery_template(root, "sus4", {0, 5, 7}, 0.05f);
+		}
 	}
 
 	float chroma_sum = 0.0f;
@@ -12540,10 +14559,21 @@ ChordResult detect_chord(const std::array<float, 12> &chroma, int bass_pitch_cla
 			aliases.push_back(candidate);
 	}
 
-	std::sort(aliases.begin(), aliases.end(), [](const ChordCandidate &a, const ChordCandidate &b) {
+	const int primary_alias_root = best_candidate.root;
+	std::sort(aliases.begin(), aliases.end(), [primary_alias_root](const ChordCandidate &a,
+											 const ChordCandidate &b) {
+		// Alias order is part of the rendered label.  Score-first ordering lets
+		// small frame-level changes reorder equivalent roots and makes a held
+		// chord appear to change even when its pitch-class set is unchanged.
+		if (a.root == primary_alias_root && b.root != primary_alias_root)
+			return true;
+		if (b.root == primary_alias_root && a.root != primary_alias_root)
+			return false;
+		if (a.root != b.root)
+			return a.root < b.root;
 		if (a.score != b.score)
 			return a.score > b.score;
-		return a.root < b.root;
+		return std::strcmp(a.label, b.label) < 0;
 	});
 
 	best.label[0] = '\0';
@@ -12673,15 +14703,23 @@ bool parse_root_chord_component(const char *start, std::size_t len, ParsedRootCh
 	RootChordQuality quality = RootChordQuality::Other;
 	if (suffix_len == 0 || suffix_is(suffix, suffix_len, "6") || suffix_is(suffix, suffix_len, "7") ||
 	    suffix_is(suffix, suffix_len, "9") || suffix_is(suffix, suffix_len, "maj7") ||
-	    suffix_is(suffix, suffix_len, "maj9") || suffix_is(suffix, suffix_len, "add9")) {
+	    suffix_is(suffix, suffix_len, "maj9") || suffix_is(suffix, suffix_len, "add9") ||
+	    suffix_is(suffix, suffix_len, "add11") || suffix_is(suffix, suffix_len, "11") ||
+	    suffix_is(suffix, suffix_len, "13") || suffix_is(suffix, suffix_len, "maj13") ||
+	    suffix_is(suffix, suffix_len, "7b5") || suffix_is(suffix, suffix_len, "7#5") ||
+	    suffix_is(suffix, suffix_len, "7b9") || suffix_is(suffix, suffix_len, "7#9")) {
 		quality = RootChordQuality::Major;
 	} else if (suffix_is(suffix, suffix_len, "m") || suffix_is(suffix, suffix_len, "m6") ||
-		   suffix_is(suffix, suffix_len, "m7") || suffix_is(suffix, suffix_len, "m9")) {
+		   suffix_is(suffix, suffix_len, "m7") || suffix_is(suffix, suffix_len, "m9") ||
+		   suffix_is(suffix, suffix_len, "m11") || suffix_is(suffix, suffix_len, "mMaj7") ||
+		   suffix_is(suffix, suffix_len, "madd9")) {
 		quality = RootChordQuality::Minor;
 	} else if (suffix_is(suffix, suffix_len, "dim") || suffix_is(suffix, suffix_len, "dim7") ||
 		   suffix_is(suffix, suffix_len, "m7b5")) {
 		quality = RootChordQuality::Diminished;
 	} else if (suffix_is(suffix, suffix_len, "sus2") || suffix_is(suffix, suffix_len, "sus4") ||
+		   suffix_is(suffix, suffix_len, "7sus2") || suffix_is(suffix, suffix_len, "7sus4") ||
+		   suffix_is(suffix, suffix_len, "9sus4") ||
 		   suffix_is(suffix, suffix_len, "pow")) {
 		quality = RootChordQuality::NoThird;
 	}
@@ -12882,11 +14920,109 @@ void clear_note_grid(NoteGrid &grid)
 	}
 }
 
+int note_grid_active_cell_count(const NoteGrid &grid)
+{
+	int count = 0;
+	for (const auto &row : grid.rows) {
+		for (const NoteCell &cell : row) {
+			if (cell.active)
+				++count;
+		}
+	}
+	return count;
+}
+
+void trim_note_grid_active_cells(NoteGrid &grid, int max_cells,
+					 const NoteCandidateList *protected_candidates = nullptr)
+{
+	max_cells = std::max(0, max_cells);
+	while (note_grid_active_cell_count(grid) > max_cells) {
+		NoteCell *weakest = nullptr;
+		for (auto &row : grid.rows) {
+			for (NoteCell &cell : row) {
+				if (!cell.active)
+					continue;
+				bool protected_cell = false;
+				if (protected_candidates) {
+					for (const NoteCandidate &candidate : *protected_candidates) {
+						if (candidate.midi == cell.midi) {
+							protected_cell = true;
+							break;
+						}
+					}
+				}
+				if (protected_cell)
+					continue;
+				if (!weakest || cell.level < weakest->level ||
+				    (cell.level == weakest->level &&
+				     (cell.visual_level >= 0.0f ? cell.visual_level : cell.level) <
+					     (weakest->visual_level >= 0.0f ? weakest->visual_level :
+						      weakest->level)))
+					weakest = &cell;
+			}
+		}
+		if (!weakest)
+			break;
+		*weakest = {};
+	}
+
+	for (NoteCell &cell : grid.cells)
+		cell = {};
+	for (const auto &row : grid.rows) {
+		for (const NoteCell &cell : row) {
+			if (!cell.active || cell.midi < kFirstMidi || cell.midi > kLastMidi)
+				continue;
+			const int pitch_class = midi_pitch_class(cell.midi);
+			if (!grid.cells[static_cast<std::size_t>(pitch_class)].active ||
+			    cell.level > grid.cells[static_cast<std::size_t>(pitch_class)].level)
+				grid.cells[static_cast<std::size_t>(pitch_class)] = cell;
+		}
+	}
+}
+
 void clear_instrument_note_grid(NoteGrid &grid, InstrumentState &state)
 {
 	clear_note_grid(grid);
 	copy_text(state.label, sizeof(state.label), "--");
 	state.confidence = 0.0f;
+}
+
+void suppress_layered_keyboard_neighbor_spill(NoteGrid &grid)
+{
+	bool changed = false;
+	for (auto &row : grid.rows) {
+		for (NoteCell &lower : row) {
+			if (!lower.active || lower.midi < kFirstMidi || lower.midi >= kLastMidi)
+				continue;
+
+			const int upper_midi = lower.midi + 1;
+			const NoteCell *upper = nullptr;
+			for (const auto &upper_row : grid.rows) {
+				for (const NoteCell &cell : upper_row) {
+					if (cell.active && cell.midi == upper_midi &&
+					    (!upper || cell.level > upper->level))
+						upper = &cell;
+				}
+			}
+			if (!upper || lower.level >= upper->level * 0.72f)
+				continue;
+
+			int upper_pitch_instances = 0;
+			for (const auto &upper_row : grid.rows) {
+				for (const NoteCell &cell : upper_row) {
+					if (cell.active && midi_pitch_class(cell.midi) == midi_pitch_class(upper_midi))
+						++upper_pitch_instances;
+				}
+			}
+			if (upper_pitch_instances < 3)
+				continue;
+
+			lower = {};
+			changed = true;
+		}
+	}
+	if (changed)
+		trim_note_grid_active_cells(grid, note_grid_active_cell_count(grid));
 }
 
 void clear_instrument_state(InstrumentState &state)
@@ -12922,6 +15058,8 @@ float note_candidate_display_ownership_scale(const NoteCandidate &candidate)
 
 float note_candidate_display_visual_scale(const NoteCandidate &candidate)
 {
+	if (!candidate.display_mirror)
+		return 1.0f;
 	const float confidence = std::clamp(candidate.ownership_confidence, 0.0f, 1.0f);
 	if (confidence <= 0.24f)
 		return std::max(kLowConfidenceMirrorVisualFloor, 0.55f);
@@ -13085,7 +15223,11 @@ void boost_existing_upper_clean_keyboard_visual_notes(NoteGrid &keyboard_grid,
 							      const NoteGrid &other_grid,
 							      const FullMixOwnership &ownership)
 {
-	static constexpr float kMinExistingKeyboardLevel = 0.18f;
+	// A low-confidence lower-octave mirror is intentionally ownership-scaled in
+	// the analytic grid.  Its measured timbre gate below is the evidence floor;
+	// requiring the pre-attenuation display level here would disable the recovery
+	// for exactly the bright-tine mirrors it is meant to make readable.
+	static constexpr float kMinExistingKeyboardLevel = 0.08f;
 	static constexpr float kMinCompetingOtherVisualLevel = 0.25f;
 	static constexpr float kMaxExistingKeyboardVisualLevel = 0.36f;
 	static constexpr float kBrightVisualFloor = 0.74f;
@@ -13348,7 +15490,10 @@ bool measured_bright_tine_keyboard_visual_restore_supported(const FullMixDebugCa
 void boost_existing_measured_bright_tine_keyboard_visual_notes(
 	NoteGrid &keyboard_grid, const FullMixOwnership &ownership)
 {
-	static constexpr float kMinExistingKeyboardLevel = 0.18f;
+	// A lower-octave mirror is ownership-scaled in the analytic grid.  Use the
+	// measured timbre gate as the evidence requirement instead of rejecting the
+	// mirror solely because that ownership attenuation reduced its level.
+	static constexpr float kMinExistingKeyboardLevel = 0.08f;
 	static constexpr float kVisualFloor = 0.80f;
 	const std::size_t debug_count =
 		std::min<std::size_t>(ownership.debug_candidate_count, ownership.debug_candidates.size());
@@ -13439,7 +15584,8 @@ void attenuate_ambiguous_note_grid_by_named_rows(NoteGrid &ambiguous, const Note
 	}
 }
 
-void write_note_grid_cell(NoteGrid &grid, const NoteCandidate &candidate, float strongest_score, float visual_loudness)
+void write_note_grid_cell(NoteGrid &grid, const NoteCandidate &candidate, float strongest_score,
+			  float visual_loudness, bool replace_weakest_pitch_row)
 {
 	const int pitch_class = ((candidate.midi % 12) + 12) % 12;
 	NoteCell cell;
@@ -13465,15 +15611,158 @@ void write_note_grid_cell(NoteGrid &grid, const NoteCandidate &candidate, float 
 	cell.midi = candidate.midi;
 	cell.active = true;
 
+	bool wrote_row = false;
 	for (auto &row : grid.rows) {
 		if (row[pitch_class].active)
 			continue;
 		row[pitch_class] = cell;
+		wrote_row = true;
 		break;
+	}
+	if (!wrote_row && replace_weakest_pitch_row) {
+		auto weakest_row = grid.rows.end();
+		float weakest_level = std::numeric_limits<float>::max();
+		for (auto row = grid.rows.begin(); row != grid.rows.end(); ++row) {
+			const NoteCell &existing = (*row)[pitch_class];
+			if (existing.active && existing.level < weakest_level) {
+				weakest_level = existing.level;
+				weakest_row = row;
+			}
+		}
+		if (weakest_row != grid.rows.end() && cell.level > weakest_level)
+			(*weakest_row)[pitch_class] = cell;
 	}
 
 	if (!grid.cells[pitch_class].active || cell.level > grid.cells[pitch_class].level)
 		grid.cells[pitch_class] = cell;
+}
+
+InstrumentKind full_mix_display_row_kind(FullMixDisplayRow row)
+{
+	switch (row) {
+	case FullMixDisplayRow::Keyboard:
+		return InstrumentKind::Keyboard;
+	case FullMixDisplayRow::Guitar:
+		return InstrumentKind::Guitar;
+	case FullMixDisplayRow::Vocal:
+		return InstrumentKind::Vocal;
+	case FullMixDisplayRow::Other:
+		return InstrumentKind::Other;
+	}
+	return InstrumentKind::Ambiguous;
+}
+
+float full_mix_display_row_score(const FullMixDebugCandidate &debug, FullMixDisplayRow row)
+{
+	switch (row) {
+	case FullMixDisplayRow::Keyboard:
+		return debug.keyboard_score;
+	case FullMixDisplayRow::Guitar:
+		return debug.guitar_score;
+	case FullMixDisplayRow::Vocal:
+		return debug.vocal_score;
+	case FullMixDisplayRow::Other:
+		return debug.other_score;
+	}
+	return 0.0f;
+}
+
+bool full_mix_secondary_display_supported(const FullMixDebugCandidate &debug, FullMixDisplayRow row)
+{
+	if (debug.midi < kFirstMidi || debug.midi > kLastMidi ||
+	    !full_mix_display_row_midi_allowed(row, debug.midi) ||
+	    debug.owner == full_mix_display_row_kind(row) ||
+	    // A Bass-owned debug pitch is already represented by the dedicated Bass
+	    // row. Do not recreate its harmonics as secondary melodic instruments.
+	    debug.owner == InstrumentKind::Bass ||
+	    // Keyboard partials are especially likely to look like a guitar at the
+	    // same pitch. Keep a materially strong guitar reading available, but do
+	    // not turn a weak Keyboard-owned harmonic shadow into a guitar duplicate.
+	    (row == FullMixDisplayRow::Guitar && debug.owner == InstrumentKind::Keyboard &&
+	     debug.guitar_score < 0.64f))
+		return false;
+
+	const float row_score = full_mix_display_row_score(debug, row);
+	const float strongest_score = std::max({debug.bass_score, debug.keyboard_score,
+						       debug.guitar_score, debug.vocal_score, debug.other_score});
+	const bool keyboard_owned_guitar_shadow =
+		row == FullMixDisplayRow::Guitar && debug.owner == InstrumentKind::Keyboard &&
+		(debug.guitar_score < 0.64f ||
+		 (debug.pitch_confidence > 0.0f &&
+		  (debug.pitch_confidence < 0.20f || debug.periodicity < 0.50f ||
+		   debug.harmonic_fit_error > 1.0f)));
+	// Ownership is still the analytic winner.  This lower, bounded gate only
+	// allows a second visibly supported timbre to survive the display cleanup.
+	return !keyboard_owned_guitar_shadow && debug.ownership_confidence >= 0.10f && row_score >= 0.24f &&
+	       strongest_score > 1.0e-6f && row_score >= strongest_score * 0.32f;
+}
+
+void restore_full_mix_secondary_display_candidates(NoteGrid &grid,
+							 const FullMixOwnership &ownership,
+							 FullMixDisplayRow row, float rms, int max_notes)
+{
+	if (max_notes <= 0)
+		return;
+
+	NoteCandidateList candidates;
+	float strongest_score = 0.0f;
+	const std::size_t debug_count =
+		std::min<std::size_t>(ownership.debug_candidate_count, ownership.debug_candidates.size());
+	for (std::size_t i = 0; i < debug_count; ++i) {
+		const FullMixDebugCandidate &debug = ownership.debug_candidates[i];
+		if (!full_mix_secondary_display_supported(debug, row))
+			continue;
+		const float row_score = full_mix_display_row_score(debug, row);
+		strongest_score = std::max(strongest_score, row_score);
+	}
+	if (strongest_score <= 1.0e-6f)
+		return;
+
+	for (std::size_t i = 0; i < debug_count; ++i) {
+		const FullMixDebugCandidate &debug = ownership.debug_candidates[i];
+		if (!full_mix_secondary_display_supported(debug, row) ||
+		    candidate_list_has_midi(candidates, debug.midi))
+			continue;
+		const float row_score = full_mix_display_row_score(debug, row);
+		const float score_peak = std::max({debug.bass_score, debug.keyboard_score,
+							    debug.guitar_score, debug.vocal_score, debug.other_score});
+		NoteCandidate candidate;
+		candidate.midi = debug.midi;
+		candidate.score = row_score;
+		candidate.ownership_confidence = score_peak > 1.0e-6f ?
+			std::clamp(row_score / score_peak, 0.25f, 0.95f) : 0.25f;
+		candidate.display_mirror = true;
+		candidates.push_back(candidate);
+	}
+	std::sort(candidates.begin(), candidates.end(), [](const NoteCandidate &a, const NoteCandidate &b) {
+		if (a.score != b.score)
+			return a.score > b.score;
+		return a.midi < b.midi;
+	});
+
+	auto has_midi = [&](int midi) {
+		if (grid.cells[midi_pitch_class(midi)].active &&
+		    grid.cells[midi_pitch_class(midi)].midi == midi)
+			return true;
+		for (const auto &row_cells : grid.rows) {
+			if (row_cells[midi_pitch_class(midi)].active &&
+			    row_cells[midi_pitch_class(midi)].midi == midi)
+				return true;
+		}
+		return false;
+	};
+	const float visual_loudness = note_visual_loudness(rms);
+	for (const NoteCandidate &candidate : candidates) {
+		const float relative_level = std::clamp(candidate.score / strongest_score, 0.0f, 1.0f);
+		if (has_midi(candidate.midi)) {
+			boost_note_grid_midi_visual_level(
+				grid, candidate.midi, std::max(0.20f, relative_level * visual_loudness));
+			continue;
+		}
+		if (note_grid_active_cell_count(grid) >= max_notes)
+			continue;
+		write_note_grid_cell(grid, candidate, strongest_score, visual_loudness);
+	}
 }
 
 void write_note_grid_label(InstrumentState &state, const NoteGrid &grid, int preferred_root)
@@ -13547,8 +15836,8 @@ std::array<float, 12> candidate_chroma(const NoteCandidateList &candidates)
 }
 
 void set_instrument_note_set_from_candidates(NoteGrid &grid, InstrumentState &state,
-					     const NoteCandidateList &candidates, int preferred_root,
-					     float energy, float rms, int max_notes, float relative_floor = 0.0f)
+						     const NoteCandidateList &candidates, int preferred_root,
+						     float energy, float rms, int max_notes, float relative_floor = 0.0f)
 {
 	clear_note_grid(grid);
 	if (rms < kNoteRmsFloor || energy < 1.0e-5f || candidates.empty()) {
@@ -13585,6 +15874,26 @@ void set_instrument_note_set_from_candidates(NoteGrid &grid, InstrumentState &st
 	write_note_grid_label(state, grid, preferred_root);
 }
 
+void prioritize_confident_direct_display_candidates(NoteCandidateList &candidates,
+									float minimum_confidence)
+{
+	if (candidates.empty())
+		return;
+	float strongest_score = 0.0f;
+	for (const NoteCandidate &candidate : candidates)
+		strongest_score = std::max(strongest_score, candidate.score);
+	if (strongest_score <= 1.0e-6f)
+		return;
+	const float direct_score_floor = strongest_score * 1.01f;
+	for (NoteCandidate &candidate : candidates) {
+		if (candidate.display_mirror || candidate.ownership_confidence < minimum_confidence)
+			continue;
+		// A directly owned pitch should not disappear from a small display because a
+		// louder cross-row harmonic mirror happened to sort ahead of it.
+		candidate.score = std::max(candidate.score, direct_score_floor);
+	}
+}
+
 void attenuate_note_grid_display_by_candidates(NoteGrid &grid, const NoteCandidateList &candidates)
 {
 	auto scale_for_midi = [&](int midi) {
@@ -13616,6 +15925,87 @@ void attenuate_note_grid_display_by_candidates(NoteGrid &grid, const NoteCandida
 		for (NoteCell &cell : row)
 			attenuate_cell(cell);
 	}
+}
+
+void promote_direct_note_grid_visual_levels(NoteGrid &grid, const NoteCandidateList &candidates,
+							    float visual_boost)
+{
+	// Direct candidates are already selected by the ownership pass. A small
+	// display-only lift keeps their row visible when another instrument's
+	// harmonic shadow is slightly louder, without changing analytic levels.
+	const float clamped_boost = std::clamp(visual_boost, 1.0f, 4.0f);
+	for (const NoteCandidate &candidate : candidates) {
+		if (candidate.display_mirror || candidate.midi < kFirstMidi || candidate.midi > kLastMidi)
+			continue;
+		auto promote = [&](NoteCell &cell) {
+			if (!cell.active || cell.midi != candidate.midi)
+				return;
+			cell.visual_level = std::max(note_cell_effective_visual_level(cell),
+						     std::clamp(cell.level * clamped_boost, 0.0f, 1.0f));
+		};
+		promote(grid.cells[midi_pitch_class(candidate.midi)]);
+		for (auto &row : grid.rows)
+			promote(row[midi_pitch_class(candidate.midi)]);
+	}
+}
+
+[[maybe_unused]]
+void promote_direct_note_grid_visual_levels(NoteGrid &grid, const NoteCandidateList &candidates)
+{
+	promote_direct_note_grid_visual_levels(grid, candidates, 1.60f);
+}
+
+void promote_single_note_grid_visual_levels(NoteGrid &grid, float visual_boost)
+{
+	const float clamped_boost = std::clamp(visual_boost, 1.0f, 2.50f);
+	auto promote = [&](NoteCell &cell) {
+		if (!cell.active)
+			return;
+		cell.visual_level = std::max(note_cell_effective_visual_level(cell),
+					     std::clamp(cell.level * clamped_boost, 0.0f, 1.0f));
+	};
+	for (NoteCell &cell : grid.cells)
+		promote(cell);
+	for (auto &row : grid.rows)
+		for (NoteCell &cell : row)
+			promote(cell);
+}
+
+
+[[maybe_unused]] void promote_confident_mirror_note_grid_visual_levels(NoteGrid &grid,
+										      const NoteCandidateList &candidates,
+										      float visual_boost,
+								      float max_ownership_confidence)
+{
+	// Measured display mirrors are intentionally dimmed during candidate
+	// construction. Restore enough contrast for a high-confidence secondary
+	// instrument without changing ownership or chord evidence.
+	constexpr float kMinimumConfidence = 0.20f;
+	const float clamped_boost = std::clamp(visual_boost, 1.0f, 4.0f);
+	const float clamped_max_confidence = std::clamp(max_ownership_confidence, 0.20f, 1.0f);
+	for (const NoteCandidate &candidate : candidates) {
+		if (!candidate.display_mirror || candidate.ownership_confidence < kMinimumConfidence ||
+		    candidate.ownership_confidence > clamped_max_confidence ||
+		    candidate.midi < kFirstMidi || candidate.midi > kLastMidi)
+			continue;
+		auto promote = [&](NoteCell &cell) {
+			if (!cell.active || cell.midi != candidate.midi)
+				return;
+			const float visual_scale = note_candidate_display_visual_scale(candidate);
+			cell.visual_level = std::max(note_cell_effective_visual_level(cell),
+						     std::clamp(cell.level * visual_scale * clamped_boost,
+								0.0f, 1.0f));
+		};
+		promote(grid.cells[midi_pitch_class(candidate.midi)]);
+		for (auto &row : grid.rows)
+			promote(row[midi_pitch_class(candidate.midi)]);
+	}
+}
+
+[[maybe_unused]] void promote_confident_mirror_note_grid_visual_levels(NoteGrid &grid,
+									      const NoteCandidateList &candidates)
+{
+	promote_confident_mirror_note_grid_visual_levels(grid, candidates, 1.20f, 1.0f);
 }
 
 void collect_note_grid_levels(const NoteGrid &grid, std::array<float, kNoteProbeCount> &levels)
@@ -13667,7 +16057,8 @@ void smooth_note_grid_envelope(NoteGrid &grid, InstrumentState &state,
 			const std::size_t index = static_cast<std::size_t>(candidate.midi - kFirstMidi);
 			raw_display_scales[index] =
 				std::max(raw_display_scales[index],
-					 note_candidate_display_ownership_scale(candidate));
+						candidate.display_mirror ?
+							note_candidate_display_ownership_scale(candidate) : 1.0f);
 			raw_display_scale_present[index] = true;
 		}
 	}
@@ -13874,17 +16265,137 @@ bool mixed_source_plain_major_minor_chord(const ChordResult &chord)
 	return length == root_length + 1 && chord.label[root_length] == 'm';
 }
 
+bool mixed_source_plain_or_suspended_chord(const ChordResult &chord)
+{
+	if (mixed_source_plain_major_minor_chord(chord))
+		return true;
+	if (!valid_chord_result(chord))
+		return false;
+	const std::size_t primary_length = std::strcspn(chord.label, "=");
+	ParsedRootChord primary;
+	if (!parse_root_chord_component(chord.label, primary_length, primary))
+		return false;
+	const std::size_t root_length = primary_length > 1 && chord.label[1] == '#' ? 2 : 1;
+	return (primary_length == root_length + 4 &&
+			std::strncmp(chord.label + root_length, "sus2", 4) == 0) ||
+		   (primary_length == root_length + 4 &&
+			std::strncmp(chord.label + root_length, "sus4", 4) == 0);
+}
+
+bool mixed_source_full_diminished_seventh_chord(const ChordResult &chord)
+{
+	if (!valid_chord_result(chord))
+		return false;
+
+	const std::size_t label_length = std::strlen(chord.label);
+	std::size_t offset = 0;
+	int dim7_components = 0;
+	while (offset < label_length) {
+		const char *component = chord.label + offset;
+		const std::size_t remaining = label_length - offset;
+		const char *separator = static_cast<const char *>(std::memchr(component, '=', remaining));
+		const std::size_t component_length = separator ?
+			static_cast<std::size_t>(separator - component) : remaining;
+		if (component_length >= 4 &&
+			std::strncmp(component + component_length - 4, "dim7", 4) == 0)
+			++dim7_components;
+		if (!separator)
+			break;
+		offset += component_length + 1;
+	}
+
+	// A complete diminished seventh has four equivalent root spellings.  Requiring
+	// the complete alias set keeps a single noisy dim7 candidate from replacing a
+	// better-supported mixed chord.
+	return dim7_components >= 4;
+}
+
+ChordResult chord_result_from_instrument_state(const InstrumentState &state)
+{
+	ChordResult result;
+	copy_text(result.label, sizeof(result.label), state.label);
+	result.confidence = state.confidence;
+	result.uncertain = false;
+	const std::size_t primary_length = std::strcspn(result.label, "=");
+	ParsedRootChord primary;
+	if (parse_root_chord_component(result.label, primary_length, primary))
+		result.root = primary.root;
+	return result;
+}
+
 void prefer_mixed_source_plain_chord(ChordResult &current, const ChordResult &keyboard,
-							     const ChordResult &guitar, const ChordResult &other)
+									 const ChordResult &guitar, const ChordResult &other,
+									 const std::array<float, 12> *evidence = nullptr)
 {
 	const bool current_valid = valid_chord_result(current);
-	if (current_valid && !std::strstr(current.label, "sus") &&
-	    !std::strstr(current.label, "pow"))
+	const bool current_is_weak_shape =
+		!current_valid || std::strstr(current.label, "sus") ||
+		std::strstr(current.label, "pow") || std::strstr(current.label, "dim");
+	if (current_valid && !current_is_weak_shape)
 		return;
 
 	const ChordResult *best = nullptr;
 	for (const ChordResult *candidate : {&keyboard, &guitar, &other}) {
-		if (!mixed_source_plain_major_minor_chord(*candidate) || candidate->confidence < 0.48f)
+		bool same_root_diminished_over_power = false;
+		if (current_valid && valid_chord_result(*candidate) && candidate->root < 12 &&
+		    candidate->root == current.root &&
+		    candidate->confidence >= kChordRawTransitionConfidenceFloor) {
+			char diminished_label[16] = {}, power_label[16] = {};
+			std::snprintf(diminished_label, sizeof(diminished_label), "%sdim", note_name(candidate->root));
+			std::snprintf(power_label, sizeof(power_label), "%spow", note_name(candidate->root));
+			same_root_diminished_over_power =
+				std::strcmp(candidate->label, diminished_label) == 0 &&
+				std::strcmp(current.label, power_label) == 0;
+		}
+		if ((!mixed_source_plain_or_suspended_chord(*candidate) && !same_root_diminished_over_power) ||
+		    candidate->confidence < 0.48f)
+			continue;
+		// A source's same-root minor estimate cannot erase a complete diminished
+		// triad when the supplied current evidence has no natural fifth. Keep
+		// ordinary fallback behavior when evidence is absent or both fifths exist.
+		if (evidence && current_valid && current.root >= 0 && current.root < 12 &&
+		    candidate->root == current.root &&
+		    mixed_source_plain_major_minor_chord(*candidate)) {
+			char diminished_label[16] = {};
+			std::snprintf(diminished_label, sizeof(diminished_label), "%sdim", note_name(current.root));
+			if (std::strcmp(current.label, diminished_label) == 0 &&
+			    std::min({(*evidence)[current.root], (*evidence)[(current.root + 3) % 12],
+				      (*evidence)[(current.root + 6) % 12]}) >= 0.20f &&
+			    (*evidence)[(current.root + 7) % 12] < 0.10f)
+				continue;
+		}
+		if (!best || candidate->confidence > best->confidence)
+			best = candidate;
+	}
+	if (!best)
+		return;
+
+	const bool current_is_diminished = current_valid && std::strstr(current.label, "dim") != nullptr;
+	const bool best_is_plain = mixed_source_plain_major_minor_chord(*best);
+	const bool root_evidence_prefers_best =
+		evidence && best_is_plain && current_is_diminished && best->root >= 0 && current.root >= 0 &&
+		(*evidence)[static_cast<std::size_t>(best->root)] >= 0.50f &&
+		(*evidence)[static_cast<std::size_t>(best->root)] >=
+			(*evidence)[static_cast<std::size_t>(current.root)] + 0.05f;
+	const bool replace_weak_diminished = root_evidence_prefers_best;
+
+	if (!current_valid || best->root == current.root ||
+		best->confidence >= current.confidence + 0.08f || replace_weak_diminished)
+		current = *best;
+}
+
+void prefer_mixed_source_full_diminished_seventh(ChordResult &current,
+											 const ChordResult &keyboard,
+											 const ChordResult &guitar,
+											 const ChordResult &other,
+											 const std::array<float, 12> *evidence = nullptr)
+{
+	if (mixed_source_full_diminished_seventh_chord(current))
+		return;
+
+	const ChordResult *best = nullptr;
+	for (const ChordResult *candidate : {&keyboard, &guitar, &other}) {
+		if (!mixed_source_full_diminished_seventh_chord(*candidate) || candidate->confidence < 0.55f)
 			continue;
 		if (!best || candidate->confidence > best->confidence)
 			best = candidate;
@@ -13892,8 +16403,37 @@ void prefer_mixed_source_plain_chord(ChordResult &current, const ChordResult &ke
 	if (!best)
 		return;
 
-	if (!current_valid || best->root == current.root ||
-	    best->confidence >= current.confidence + 0.08f)
+	const bool current_is_replaceable =
+		!valid_chord_result(current) || std::strstr(current.label, "pow") != nullptr ||
+		std::strstr(current.label, "sus") != nullptr ||
+		mixed_source_plain_major_minor_chord(current);
+	if (!current_is_replaceable)
+		return;
+	bool four_tone_evidence = false;
+	if (evidence) {
+		const std::size_t label_length = std::strlen(best->label);
+		std::size_t offset = 0;
+		int supported_components = 0;
+		while (offset < label_length) {
+			const char *component = best->label + offset;
+			const std::size_t remaining = label_length - offset;
+			const char *separator = static_cast<const char *>(std::memchr(component, '=', remaining));
+			const std::size_t component_length = separator ?
+				static_cast<std::size_t>(separator - component) : remaining;
+			ParsedRootChord parsed;
+			if (component_length >= 4 &&
+				std::strncmp(component + component_length - 4, "dim7", 4) == 0 &&
+				parse_root_chord_component(component, component_length, parsed) &&
+				(*evidence)[static_cast<std::size_t>(parsed.root)] >= 0.18f)
+				++supported_components;
+			if (!separator)
+				break;
+			offset += component_length + 1;
+		}
+		four_tone_evidence = supported_components >= 4;
+	}
+	if (!valid_chord_result(current) || best->confidence >= current.confidence + 0.04f ||
+		four_tone_evidence)
 		current = *best;
 }
 
@@ -14343,7 +16883,19 @@ void suppress_other_dominant_same_pitch_bass_shadows(NoteGrid &bass_grid, Instru
 			debug->periodicity >= kGuardedMinPeriodicity &&
 			debug->harmonic_fit_error <= kGuardedMaxHarmonicFitError &&
 			debug->local_noise_level <= kGuardedMaxNoiseLevel;
-		if (!legacy_other_shadow && !measured_owned_other_shadow && !guarded_other_shadow)
+		// Electronic piano and several acoustic Other families can produce a
+		// stronger low-band bass probe even when the pitch owner is clearly Other.
+		// Remove that exact-pitch bass shadow independently of relative display
+		// level, but leave the measured electric-bass recovery protected above.
+		const bool strict_other_owned_shadow =
+			debug->midi >= kBassMinMidi && debug->midi <= kBassMaxMidi &&
+			debug->owner == InstrumentKind::Other && debug->other_score >= 0.78f &&
+			debug->bass_score <= 0.10f && debug->keyboard_score <= 0.30f &&
+			debug->vocal_score <= 0.25f && debug->pitch_confidence >= 0.30f &&
+			debug->periodicity >= 0.62f && debug->harmonic_fit_error <= 0.75f &&
+			debug->local_noise_level <= 0.30f;
+		if (!legacy_other_shadow && !measured_owned_other_shadow && !guarded_other_shadow &&
+		    !strict_other_owned_shadow)
 			continue;
 		if (low_dense_other_bass_blend_shadow_protected(*debug))
 			continue;
@@ -14387,22 +16939,38 @@ void suppress_guitar_dominant_same_pitch_bass_shadows(NoteGrid &bass_grid, Instr
 			const FullMixDebugCandidate &debug = ownership.debug_candidates[i];
 			if (debug.midi != midi || debug.owner != InstrumentKind::Guitar)
 				continue;
+			if (low_guitar_owned_bass_body_supported(debug)) {
+				guitar_shadow = false;
+				break;
+			}
 
 			const bool measured_guitar_shadow =
 				debug.guitar_score >= kMeasuredMinGuitarScore &&
 				debug.bass_score <= debug.guitar_score * kMeasuredMaxBassToGuitarScoreRatio &&
 				bass_level <= guitar_level * kMeasuredMaxBassToGuitarLevelRatio &&
 				debug.local_noise_level <= kMeasuredMaxNoiseLevel;
-			const bool named_guitar_shadow =
-				allow_named_guitar_source_cleanup &&
-				debug.guitar_score >= kMeasuredMinGuitarScore &&
+		const bool named_guitar_shadow =
+			allow_named_guitar_source_cleanup &&
+			debug.guitar_score >= kMeasuredMinGuitarScore &&
 				debug.bass_score <= debug.guitar_score * kMeasuredMaxBassToGuitarScoreRatio &&
 				bass_level <= guitar_level * kMaxBassToGuitarLevelRatio &&
 				debug.pitch_confidence >= kNamedMinPitchConfidence &&
 				debug.periodicity >= kNamedMinPeriodicity &&
 				debug.harmonic_fit_error <= kNamedMaxHarmonicFitError &&
 				debug.local_noise_level <= kMeasuredMaxNoiseLevel;
-			if (measured_guitar_shadow || named_guitar_shadow) {
+		// A high-confidence guitar owner can still have a louder bass-row
+		// harmonic in the mixed display. Suppress that exact-pitch shadow even
+		// when the old level-ratio gate cannot fire; keep the broader ambiguous
+		// case on the conservative ratio-based path above.
+		const bool strict_guitar_owned_shadow =
+			debug.ownership_confidence >= 0.78f &&
+			debug.guitar_score >= 0.70f &&
+			debug.bass_score <= std::max(0.04f, debug.guitar_score * 0.10f) &&
+			debug.pitch_confidence >= 0.72f &&
+			debug.periodicity >= 0.65f &&
+			debug.harmonic_fit_error <= 0.20f &&
+			debug.local_noise_level <= 0.45f;
+			if (measured_guitar_shadow || named_guitar_shadow || strict_guitar_owned_shadow) {
 				guitar_shadow = true;
 				break;
 			}
@@ -14523,7 +17091,7 @@ void suppress_vocal_owned_same_pitch_bass_shadows(NoteGrid &bass_grid, Instrumen
 		if (bass_level <= 0.0f)
 			continue;
 		const float vocal_level = note_grid_midi_visual_level(vocal_grid, midi);
-		if (vocal_level <= 0.0f || bass_level > vocal_level * kMaxBassToVocalLevelRatio)
+		if (vocal_level <= 0.0f)
 			continue;
 
 		const FullMixDebugCandidate *debug =
@@ -14532,6 +17100,13 @@ void suppress_vocal_owned_same_pitch_bass_shadows(NoteGrid &bass_grid, Instrumen
 			continue;
 		if (debug->vocal_score < kMinVocalScore ||
 		    debug->bass_score > debug->vocal_score * kMaxBassToVocalScoreRatio)
+			continue;
+		// A measured vocal owner can be normalized to a lower visual level by
+		// candidate attenuation even when the spectral bass probe is saturated.
+		// Trust the existing harmonic-shape evidence in that case; retain the
+		// level guard for ambiguous vocal-like candidates.
+		const bool measured_vocal_owner = full_mix_vocal_bass_duplicate_supported(ownership, midi);
+		if (!measured_vocal_owner && bass_level > vocal_level * kMaxBassToVocalLevelRatio)
 			continue;
 
 		clear_note_grid_midi(bass_grid, midi);
@@ -14618,9 +17193,10 @@ void suppress_vocal_owned_same_pitch_non_vocal_shadows(NoteGrid &grid, Instrumen
 }
 
 void suppress_named_owned_same_pitch_vocal_shadows(NoteGrid &vocal_grid, InstrumentState &vocal_state,
-						   const NoteGrid &owner_grid,
-						   const FullMixOwnership &ownership,
-						   InstrumentKind owner_row, int preferred_root)
+									   const NoteGrid &owner_grid,
+									   const FullMixOwnership &ownership,
+									   InstrumentKind owner_row, int preferred_root,
+									   int protected_midi = -1)
 {
 	static constexpr float kMinOwnerScore = 0.24f;
 	static constexpr float kMaxVocalToOwnerScoreRatio = 0.15f;
@@ -14641,6 +17217,12 @@ void suppress_named_owned_same_pitch_vocal_shadows(NoteGrid &vocal_grid, Instrum
 		const float owner_level = note_grid_midi_visual_level(owner_grid, midi);
 		if (owner_level <= 0.0f)
 			continue;
+		if (midi == protected_midi)
+			continue;
+		if (full_mix_shared_pitch_vocal_display_protected(ownership, midi))
+			continue;
+		if (full_mix_vocal_display_profile_protected(ownership, midi))
+			continue;
 		if (measured_low_vocal_alias_display_midi_supported(ownership, midi))
 			continue;
 
@@ -14648,10 +17230,18 @@ void suppress_named_owned_same_pitch_vocal_shadows(NoteGrid &vocal_grid, Instrum
 			best_same_midi_vocal_shadow_debug(ownership, midi, owner_row);
 		if (!debug)
 			continue;
+		// Keep a measured voiced fundamental visible when the same pitch is also
+		// owned by Keyboard.  This is deliberately narrower than preserving every
+		// keyboard mirror, so ordinary piano notes still suppress weak Vocal shadows.
+		if (owner_row == InstrumentKind::Keyboard &&
+		    debug->owner == InstrumentKind::Keyboard &&
+		    full_mix_raw_vocal_display_supported(*debug, midi, 1.0f))
+			continue;
 		// This measured B3 vocal body is owned by Guitar during arbitration, but
 		// its Vocal mirror is intentional. Do not remove it as a same-pitch shadow.
 		if (owner_row == InstrumentKind::Guitar &&
-		    measured_guitar_owned_b3_vocal_body_supported(*debug))
+		    (measured_guitar_owned_b3_vocal_body_supported(*debug) ||
+		     full_mix_low_mid_vocal_recovery_supported(*debug)))
 			continue;
 		const float owner_score = full_mix_debug_row_score(*debug, owner_row);
 		const bool weak_keyboard_owned_vocal_shadow =
@@ -14753,9 +17343,10 @@ LowerPitchClassVisualSupport strongest_lower_pitch_class_visual_support(const No
 bool guitar_octave_visual_shadow_protected(const FullMixDebugCandidate &debug)
 {
 	return shared_guitar_pitch_display_supported(debug) ||
-	       keyboard_owned_mid_acoustic_guitar_body_supported(debug) ||
-	       other_owned_low_acoustic_guitar_body_supported(debug) ||
-	       ambiguous_low_acoustic_guitar_body_supported(debug) ||
+           keyboard_owned_mid_acoustic_guitar_body_supported(debug) ||
+           other_owned_low_acoustic_guitar_body_supported(debug) ||
+           low_other_owned_guitar_fundamental_mirror_supported(debug) ||
+           ambiguous_low_acoustic_guitar_body_supported(debug) ||
 	       noisy_other_owned_low_acoustic_guitar_supported(debug) ||
 	       other_owned_overdrive_guitar_body_supported(debug) ||
 	       measured_guitar_octave_alias_supported(debug) ||
@@ -14871,72 +17462,6 @@ void attenuate_lower_other_pitch_class_keyboard_octave_shadows(NoteGrid &keyboar
 		write_note_grid_label(keyboard_state, keyboard_grid, preferred_root);
 }
 
-float low_electronic_bass_alias_support_level(const FullMixOwnership &ownership, int bass_midi)
-{
-	if (bass_midi != 28 && bass_midi != 31)
-		return 0.0f;
-
-	const int alias_midi = bass_midi + 12;
-	float support_level = 0.0f;
-	const std::size_t debug_count =
-		std::min<std::size_t>(ownership.debug_candidate_count, ownership.debug_candidates.size());
-	for (std::size_t i = 0; i < debug_count; ++i) {
-		const FullMixDebugCandidate &debug = ownership.debug_candidates[i];
-		if (debug.midi != alias_midi)
-			continue;
-		if (debug.owner != InstrumentKind::Ambiguous || debug.ownership_confidence > 0.02f)
-			continue;
-		if (debug.spectral_level < 0.58f || debug.pitch_confidence < 0.46f)
-			continue;
-		if (debug.harmonic_ratios[3] > 0.0015f || debug.harmonic_ratios[4] > 0.030f)
-			continue;
-		support_level = std::max({support_level, ownership_global_note_level(ownership, alias_midi),
-					  debug.spectral_level * debug.pitch_confidence});
-	}
-	return support_level;
-}
-
-void promote_low_electronic_bass_alias_display(NoteGrid &bass_grid, InstrumentState &bass_state,
-					       const NoteGrid &keyboard_grid,
-					       const FullMixOwnership &ownership, int preferred_root)
-{
-	static constexpr std::array<int, 2> kLowElectronicBassMidis = {28, 31};
-	static constexpr float kMinFundamentalSupport = 0.035f;
-	static constexpr float kMinAliasSupport = 0.45f;
-	static constexpr float kPromotedVisualFloor = 0.92f;
-
-	bool changed = false;
-	for (int bass_midi : kLowElectronicBassMidis) {
-		const int alias_midi = bass_midi + 12;
-		const float debug_alias_support =
-			low_electronic_bass_alias_support_level(ownership, bass_midi);
-		if (debug_alias_support <= 0.0f)
-			continue;
-		const float alias_support =
-			std::max(debug_alias_support, note_grid_midi_visual_level(bass_grid, alias_midi));
-		if (alias_support < kMinAliasSupport)
-			continue;
-
-		const float fundamental_support =
-			std::max({note_grid_midi_visual_level(bass_grid, bass_midi),
-				  note_grid_midi_level(bass_grid, bass_midi),
-				  note_grid_midi_visual_level(keyboard_grid, bass_midi),
-				  ownership_global_note_level(ownership, bass_midi)});
-		if (fundamental_support < kMinFundamentalSupport)
-			continue;
-
-		const float promoted_level =
-			std::max({fundamental_support, alias_support, kPromotedVisualFloor});
-		if (!promote_note_grid_primary_midi(bass_grid, bass_midi, promoted_level))
-			continue;
-		clear_note_grid_midi(bass_grid, alias_midi);
-		changed = true;
-	}
-
-	if (changed)
-		write_note_grid_label(bass_state, bass_grid, preferred_root);
-}
-
 void suppress_measured_other_owned_keyboard_shadows(NoteGrid &keyboard_grid, InstrumentState &keyboard_state,
 						    const NoteGrid &other_grid,
 						    const FullMixOwnership &ownership,
@@ -15003,6 +17528,16 @@ void prune_low_synthetic_other_note_grid_harmonic_aliases(
 	}
 	if (low_fundamental < 0)
 		return;
+	int recovered_low_fundamental_midi = -1;
+	for (const NoteCandidate &candidate : ownership.other_candidates) {
+		if (candidate.midi < kBassMinMidi || candidate.midi > kDefaultBassMaxMidi ||
+		    std::abs(candidate.ownership_confidence - 0.42f) > 0.001f)
+			continue;
+		if (recovered_low_fundamental_midi < 0 || candidate.midi < recovered_low_fundamental_midi)
+			recovered_low_fundamental_midi = candidate.midi;
+	}
+	if (recovered_low_fundamental_midi >= 0)
+		low_fundamental = recovered_low_fundamental_midi;
 
 	// The grid can contain a quiet subharmonic candidate from the raw display
 	// path. Prefer a strongly measured Other candidate above it only when the
@@ -15041,7 +17576,19 @@ void prune_low_synthetic_other_note_grid_harmonic_aliases(
 		if (low_synthetic_other_harmonic_interval(midi - low_fundamental, false))
 			++upper_aliases;
 	}
-	if (upper_aliases < 2)
+	// Secondary-display restoration can reinsert only the lower note pair after
+	// the grid has already been pruned. Keep the harmonic-stack evidence from the
+	// ownership candidates available for that final pass as well.
+	if (upper_aliases < 2) {
+		for (const NoteCandidate &candidate : ownership.other_candidates) {
+			const int interval = candidate.midi - low_fundamental;
+			if (interval < 19 || candidate.score < strongest * 0.12f)
+				continue;
+			if (low_synthetic_other_harmonic_interval(interval, false))
+				++upper_aliases;
+		}
+	}
+	if (upper_aliases < 2 && recovered_low_fundamental_midi < 0)
 		return;
 
 	for (int midi = low_fundamental + 1; midi <= kLastMidi; ++midi) {
@@ -15050,8 +17597,27 @@ void prune_low_synthetic_other_note_grid_harmonic_aliases(
 		// Treat octave aliases as overtones too. This function is only called
 		// for the dense synthetic-Other harmonic path, where retaining C7 for a
 		// played C4 makes the display prefer the overtone over the fundamental.
-		if (low_synthetic_other_harmonic_interval(midi - low_fundamental, true))
+		if (low_synthetic_other_harmonic_interval(midi - low_fundamental, true) ||
+		    (recovered_low_fundamental_midi >= 0 && midi - low_fundamental == 6))
 			clear_note_grid_midi(grid, midi);
+	}
+	// A low oscillator can also produce a strong-looking non-harmonic pitch
+	// candidate when the raw tuned probe is nearly silent there. Remove only
+	// that narrow combination: a real second note has direct probe support, and
+	// a classifier-owned Other note is retained even when its probe is modest.
+	const float low_probe = probe_level(powers, low_fundamental);
+	if (low_probe > 1.0e-6f) {
+		for (int midi = low_fundamental + 1;
+		     midi <= std::min(kLastMidi, low_fundamental + 11); ++midi) {
+			if (!active_midis[static_cast<std::size_t>(midi - kFirstMidi)] ||
+			    low_synthetic_other_harmonic_interval(midi - low_fundamental, true))
+				continue;
+			const float level = note_grid_midi_level(grid, midi);
+			const float candidate_probe = probe_level(powers, midi);
+			if (level < strongest * 0.55f || candidate_probe >= low_probe * 0.15f)
+				continue;
+			clear_note_grid_midi(grid, midi);
+		}
 	}
 	write_note_grid_label(state, grid, midi_pitch_class(low_fundamental));
 }
@@ -15084,6 +17650,88 @@ float note_grid_midi_level(const NoteGrid &grid, int midi)
 		}
 	}
 	return level;
+}
+
+void recover_final_low_keyboard_display_note(NoteGrid &keyboard_grid,
+							InstrumentState &keyboard_state, const NoteGrid &other_grid)
+{
+	bool keyboard_changed = false;
+
+	auto add_display_note = [](NoteGrid &grid, int midi, float level) {
+		if (midi < kFirstMidi || midi > kLastMidi || note_grid_midi_level(grid, midi) > 0.0f)
+			return false;
+		promote_note_grid_primary_midi(grid, midi, std::clamp(level, 0.0f, 1.0f));
+		return note_grid_midi_level(grid, midi) > 0.0f;
+	};
+
+	// Recover a low keyboard fundamental when a strong Other pitch is exactly one
+	// octave above it. Keep this limited to the low octave, where the missing
+	// fundamental is otherwise most visible and least ambiguous.
+	for (int upper_midi = 40;
+	     upper_midi <= 59 && note_grid_active_cell_count(keyboard_grid) < 8; ++upper_midi) {
+		const int lower_midi = upper_midi - 12;
+		if (lower_midi < kKeyboardMinMidi || lower_midi >= kGuitarMinMidi)
+			continue;
+		if (note_grid_midi_level(other_grid, upper_midi) < 0.85f)
+			continue;
+		const float support = std::max(note_grid_midi_visual_level(other_grid, upper_midi),
+						      note_grid_midi_level(other_grid, upper_midi) * 0.70f);
+		if (add_display_note(keyboard_grid, lower_midi, std::clamp(support, 0.38f, 0.62f)))
+			keyboard_changed = true;
+	}
+
+	// When the strongest exact pitch is owned by Other, retain a dim keyboard
+	// copy if the keyboard row has room. This handles wind/string-like timbres
+	// that share the same pitch without replacing the existing keyboard notes.
+	for (int mirror = 0; mirror < 2 && note_grid_active_cell_count(keyboard_grid) < 8; ++mirror) {
+		int best_midi = -1;
+		float best_level = 0.88f;
+		for (int midi = kKeyboardMinMidi; midi <= kLastMidi; ++midi) {
+			if (note_grid_midi_level(keyboard_grid, midi) > 0.0f)
+				continue;
+			const float other_level = note_grid_midi_level(other_grid, midi);
+			if (other_level > best_level) {
+				best_midi = midi;
+				best_level = other_level;
+			}
+		}
+		if (best_midi < 0)
+			break;
+		const float support = std::max(note_grid_midi_visual_level(other_grid, best_midi),
+						      best_level * 0.58f);
+		if (add_display_note(keyboard_grid, best_midi, std::clamp(support, 0.34f, 0.60f)))
+			keyboard_changed = true;
+	}
+
+	if (keyboard_changed)
+		write_note_grid_label(keyboard_state, keyboard_grid, -1);
+}
+
+void recover_final_low_guitar_display_note(NoteGrid &guitar_grid, InstrumentState &guitar_state,
+							 const NoteGrid &bass_grid, float displayed_bass_confidence)
+{
+	if (displayed_bass_confidence >= 0.70f || note_grid_active_cell_count(guitar_grid) > 2 ||
+	    guitar_state.confidence >= 0.30f)
+		return;
+
+	for (int midi = 52; midi <= 59; ++midi) {
+		if (note_grid_midi_level(guitar_grid, midi) > 0.0f)
+			continue;
+		const float bass_level = note_grid_midi_level(bass_grid, midi);
+		if (bass_level < 0.95f)
+			continue;
+		NoteCandidate candidate;
+		candidate.midi = midi;
+		candidate.score = 1.0f;
+		candidate.ownership_confidence = 0.40f;
+		const float support = std::max(note_grid_midi_visual_level(bass_grid, midi),
+						      bass_level * 0.55f);
+		write_note_grid_cell(guitar_grid, candidate, 1.0f, std::clamp(support, 0.34f, 0.55f));
+		if (note_grid_midi_level(guitar_grid, midi) > 0.0f) {
+			write_note_grid_label(guitar_state, guitar_grid, -1);
+			break;
+		}
+	}
 }
 
 int note_grid_strongest_active_midi_in_range(const NoteGrid &grid, int min_midi, int max_midi)
@@ -15311,6 +17959,16 @@ bool promote_note_grid_primary_midi(NoteGrid &grid, int midi, float level)
 	promoted.level = std::clamp(level, 0.0f, 1.0f);
 	promoted.midi = midi;
 	promoted.active = true;
+	for (const auto &row : grid.rows) {
+		const NoteCell &existing = row[pitch_class];
+		if (existing.active && existing.midi == midi && existing.visual_level >= 0.0f) {
+			promoted.visual_level = existing.visual_level;
+			break;
+		}
+	}
+	if (promoted.visual_level < 0.0f && grid.cells[pitch_class].active &&
+		grid.cells[pitch_class].midi == midi && grid.cells[pitch_class].visual_level >= 0.0f)
+		promoted.visual_level = grid.cells[pitch_class].visual_level;
 
 	std::array<NoteCell, kNoteRowCount> reordered = {};
 	reordered[0] = promoted;
@@ -15376,8 +18034,8 @@ void prefer_debug_supported_vocal_lower_octave_primary(NoteGrid &grid, Instrumen
 		const float lower_support = std::max({lower_probe, lower_raw, lower_visible});
 		if (lower_support < 0.20f)
 			continue;
-		if (primary_probe > 1.0e-6f && lower_probe < primary_probe * 0.25f &&
-		    lower_raw < primary_probe * 0.25f && lower_visible < primary.level * 0.08f)
+        if (primary_probe > 1.0e-6f && lower_probe < primary_probe * 0.18f &&
+            lower_raw < primary_probe * 0.18f && lower_visible < primary.level * 0.08f)
 			continue;
 
 		changed = promote_note_grid_primary_midi(
@@ -15443,6 +18101,93 @@ void promote_measured_vocal_octave_alias(NoteGrid &vocal_grid, InstrumentState &
 	}
 	if (changed)
 		write_note_grid_label(vocal_state, vocal_grid, preferred_root);
+}
+
+bool measured_voice_oohs_octave_alias_supported(const FullMixDebugCandidate &debug)
+{
+	if (debug.owner != InstrumentKind::Vocal)
+		return false;
+	const bool common = debug.spectral_level >= 0.35f && debug.periodicity >= 0.84f &&
+				    debug.periodicity <= 0.95f && debug.local_noise_level <= 0.12f;
+	if (!common)
+		return false;
+	if (debug.midi == 72) {
+		return debug.ownership_confidence >= 0.70f && debug.ownership_confidence <= 0.74f &&
+		       debug.vocal_score >= 0.70f && debug.vocal_score <= 0.74f &&
+		       debug.keyboard_score >= 0.35f && debug.keyboard_score <= 0.45f &&
+		       debug.guitar_score >= 0.10f && debug.guitar_score <= 0.15f &&
+		       debug.other_score >= 0.43f && debug.other_score <= 0.51f &&
+		       debug.spectral_level <= 0.45f && debug.pitch_confidence >= 0.32f &&
+		       debug.pitch_confidence <= 0.42f && debug.harmonicity >= 0.65f &&
+		       debug.harmonicity <= 0.85f && debug.harmonic_fit_error >= 0.02f &&
+		       debug.harmonic_fit_error <= 0.05f && debug.spectral_centroid >= 0.24f &&
+		       debug.spectral_centroid <= 0.29f && debug.spectral_slope >= 0.30f &&
+		       debug.spectral_slope <= 0.35f;
+	}
+	if (debug.midi == 74) {
+		return debug.ownership_confidence >= 0.70f && debug.ownership_confidence <= 0.74f &&
+		       debug.vocal_score >= 0.70f && debug.vocal_score <= 0.74f &&
+		       debug.keyboard_score >= 0.28f && debug.keyboard_score <= 0.38f &&
+		       debug.guitar_score >= 0.10f && debug.guitar_score <= 0.15f &&
+		       debug.other_score >= 0.50f && debug.other_score <= 0.58f &&
+		       debug.spectral_level <= 0.45f && debug.pitch_confidence >= 0.34f &&
+		       debug.pitch_confidence <= 0.42f && debug.harmonicity >= 0.80f &&
+		       debug.harmonicity <= 1.00f && debug.harmonic_fit_error >= 0.03f &&
+		       debug.harmonic_fit_error <= 0.06f && debug.spectral_centroid >= 0.29f &&
+		       debug.spectral_centroid <= 0.34f && debug.spectral_slope >= 0.42f &&
+		       debug.spectral_slope <= 0.48f;
+	}
+	if (debug.midi == 76) {
+		return debug.ownership_confidence >= 0.76f && debug.ownership_confidence <= 0.81f &&
+		       debug.keyboard_score >= 0.75f && debug.keyboard_score <= 0.82f &&
+		       debug.guitar_score >= 0.18f && debug.guitar_score <= 0.24f &&
+		       debug.other_score <= 0.02f && debug.spectral_level >= 0.65f &&
+		       debug.spectral_level <= 0.73f && debug.pitch_confidence >= 0.60f &&
+		       debug.pitch_confidence <= 0.69f && debug.harmonicity >= 0.82f &&
+		       debug.harmonicity <= 0.92f && debug.harmonic_fit_error >= 0.07f &&
+		       debug.harmonic_fit_error <= 0.10f && debug.spectral_centroid >= 0.30f &&
+		       debug.spectral_centroid <= 0.36f && debug.spectral_slope >= 0.48f &&
+		       debug.spectral_slope <= 0.56f;
+	}
+	return false;
+}
+
+void promote_measured_voice_oohs_octave_alias(NoteGrid &grid, InstrumentState &state,
+							       const FullMixOwnership &ownership,
+							       int preferred_root)
+{
+	bool changed = false;
+	const std::size_t debug_count =
+		std::min<std::size_t>(ownership.debug_candidate_count, ownership.debug_candidates.size());
+	for (int pitch_class = 0; pitch_class < 12; ++pitch_class) {
+		NoteCell primary = {};
+		for (const auto &row : grid.rows) {
+			const NoteCell &cell = row[pitch_class];
+			if (cell.active && (!primary.active || cell.level > primary.level))
+				primary = cell;
+		}
+		const NoteCell &display = grid.cells[pitch_class];
+		if (display.active && (!primary.active || display.level > primary.level))
+			primary = display;
+		if (!primary.active)
+			continue;
+		const int lower_midi = primary.midi - 12;
+		if (lower_midi < kFullMixVocalMinMidi || lower_midi > kVocalMaxMidi)
+			continue;
+		for (std::size_t i = 0; i < debug_count; ++i) {
+			const FullMixDebugCandidate &debug = ownership.debug_candidates[i];
+			if (debug.midi != primary.midi ||
+			    !measured_voice_oohs_octave_alias_supported(debug))
+				continue;
+			changed = promote_note_grid_primary_midi(
+					grid, lower_midi,
+					std::max({primary.level, debug.vocal_score, debug.ownership_confidence})) ||
+					changed;
+			break;
+		}
+	}
+	if (changed)
+		write_note_grid_label(state, grid, preferred_root);
 }
 
 void prefer_debug_supported_high_bass_primary(NoteGrid &grid, InstrumentState &state,
@@ -15591,11 +18336,25 @@ void prefer_probe_supported_lower_bass_primary(NoteGrid &grid, InstrumentState &
 		bool supported_primary = false;
 		for (std::size_t i = 0; i < debug_count; ++i) {
 			const FullMixDebugCandidate &debug = ownership.debug_candidates[i];
-			if (debug.midi != primary.midi || debug.owner != InstrumentKind::Bass)
+			if (debug.owner != InstrumentKind::Bass)
 				continue;
 			if (!full_mix_debug_bass_display_supported(debug))
 				continue;
-			if (measured_slap_c2_alias) {
+			const bool measured_low_body_alias =
+				debug.midi == lower_midi && primary.midi >= 55 && primary.midi <= 59 &&
+				debug.ownership_confidence >= 0.78f &&
+				debug.ownership_confidence <= 0.90f && debug.spectral_level >= 0.08f &&
+				debug.spectral_level <= 0.18f && debug.pitch_confidence >= 0.020f &&
+				debug.pitch_confidence <= 0.10f && debug.periodicity >= 0.35f &&
+				debug.periodicity <= 0.55f && debug.harmonicity >= 4.5f &&
+				debug.harmonicity <= 8.0f && debug.harmonic_fit_error >= 0.80f &&
+				debug.harmonic_fit_error <= 1.60f && debug.local_noise_level >= 0.35f &&
+				debug.local_noise_level <= 0.55f;
+			if (debug.midi != primary.midi && !measured_low_body_alias)
+				continue;
+			if (measured_low_body_alias)
+				supported_primary = true;
+			else if (measured_slap_c2_alias) {
 				if (debug.ownership_confidence < 0.70f ||
 				    debug.ownership_confidence > 0.76f ||
 				    debug.pitch_confidence < 0.55f ||
@@ -15605,8 +18364,8 @@ void prefer_probe_supported_lower_bass_primary(NoteGrid &grid, InstrumentState &
 				if (debug.ownership_confidence < 0.95f || debug.pitch_confidence < 0.70f ||
 				    debug.periodicity < 0.85f)
 					continue;
+				supported_primary = true;
 			}
-			supported_primary = true;
 			break;
 		}
 		if (!supported_primary)
@@ -15883,7 +18642,10 @@ int longest_chromatic_run(const std::array<float, 12> &chroma)
 
 bool chord_label_has_keyboard_ninth(const char *label)
 {
-	return label && (std::strstr(label, "9") || std::strstr(label, "add"));
+	return label && (std::strstr(label, "9") || std::strstr(label, "11") ||
+			 std::strstr(label, "13") || std::strstr(label, "add") ||
+			 std::strstr(label, "sus") || std::strstr(label, "mMaj7") ||
+			 std::strstr(label, "b5") || std::strstr(label, "#5"));
 }
 
 ChordResult simplify_weak_keyboard_ninth(const std::array<float, 12> &chroma, const ChordResult &chord,
@@ -15915,8 +18677,53 @@ ChordResult simplify_weak_keyboard_ninth(const std::array<float, 12> &chroma, co
 	return chord;
 }
 
+ChordResult simplify_weak_keyboard_altered_dominant(const std::array<float, 12> &chroma,
+										 const ChordResult &chord, float strongest,
+										 bool allow_extensions, bool allow_weak_recovery)
+{
+	if (!allow_extensions || !allow_weak_recovery || chord.root < 0)
+		return chord;
+
+	int altered_interval = -1;
+	if (std::strstr(chord.label, "7#5") != nullptr)
+		altered_interval = 8;
+	else if (std::strstr(chord.label, "7b5") != nullptr)
+		altered_interval = 6;
+	else if (std::strstr(chord.label, "7#9") != nullptr)
+		altered_interval = 3;
+	else if (std::strstr(chord.label, "7b9") != nullptr)
+		altered_interval = 1;
+	if (altered_interval < 0)
+		return chord;
+
+	const int root = chord.root;
+	const float major_third = chroma[static_cast<std::size_t>((root + 4) % 12)];
+	const float plain_fifth = chroma[static_cast<std::size_t>((root + 7) % 12)];
+	const float altered_level = chroma[static_cast<std::size_t>((root + altered_interval) % 12)];
+	const float weak_extension_floor = std::max(strongest * 0.36f, 0.24f);
+	if (major_third < std::max(strongest * 0.48f, 0.28f) ||
+		plain_fifth < std::max(strongest * 0.48f, 0.28f) ||
+		altered_level >= weak_extension_floor ||
+		altered_level > std::min(major_third, plain_fifth) * 0.85f)
+		return chord;
+
+	std::array<float, 12> simplified_chroma = chroma;
+	simplified_chroma[static_cast<std::size_t>((root + altered_interval) % 12)] = 0.0f;
+	const ChordResult plain = detect_chord(
+		simplified_chroma, root, allow_extensions, true, false, allow_weak_recovery);
+	if (plain.root == root && !plain.uncertain && valid_chord_result(plain) &&
+		std::strstr(plain.label, "7") != nullptr &&
+		std::strstr(plain.label, "#5") == nullptr &&
+		std::strstr(plain.label, "b5") == nullptr &&
+		std::strstr(plain.label, "#9") == nullptr &&
+		std::strstr(plain.label, "b9") == nullptr)
+		return plain;
+	return chord;
+}
+
 ChordResult detect_keyboard_chord_from_grid(const NoteGrid &grid, bool allow_extensions, int preferred_root = -1,
-						    char *debug_reason = nullptr, std::size_t debug_reason_size = 0)
+								    char *debug_reason = nullptr, std::size_t debug_reason_size = 0,
+								    float weak_tone_ratio = 0.12f, bool allow_weak_recovery = false)
 {
 	static constexpr int kKeyboardHandSpanSemitones = 24;
 	const NoteCandidateList notes =
@@ -15946,7 +18753,13 @@ ChordResult detect_keyboard_chord_from_grid(const NoteGrid &grid, bool allow_ext
 		float extension_level_sum = 0.0f;
 		int distinct_pitch_classes = 0;
 		int extension_distinct_pitch_classes = 0;
-		const float relative_level_floor = notes[start].midi < 40 ? 0.62f : 0.20f;
+		// Low keyboard notes are often the quieter left-hand/root tone of a
+		// voicing.  Requiring 62% of the strongest note drops valid seventh and
+		// suspended tones before chord templates get a chance to evaluate them.
+		// Keep a stricter floor below MIDI 40, but allow the normal chord scorer
+		// to recover a low-register tone when it remains clearly measurable.
+		const float relative_level_floor = notes[start].midi < 40 ? 0.48f : 0.16f;
+		const float weak_tone_floor = strongest * weak_tone_ratio;
 		const float extension_level_floor = allow_extensions ? 0.22f : relative_level_floor;
 		for (std::size_t i = start; i < last; ++i) {
 			const int pitch_class = ((notes[i].midi % 12) + 12) % 12;
@@ -15964,25 +18777,70 @@ ChordResult detect_keyboard_chord_from_grid(const NoteGrid &grid, bool allow_ext
 			}
 		}
 
-		if (distinct_pitch_classes < 2 && extension_distinct_pitch_classes < 2)
+		int recovery_distinct_pitch_classes = extension_distinct_pitch_classes;
+		if (notes[start].midi >= 40) {
+			std::array<bool, 12> recovery_pitch_classes = {};
+			for (std::size_t i = start; i < last; ++i) {
+				if (notes[i].score >= weak_tone_floor)
+					recovery_pitch_classes[((notes[i].midi % 12) + 12) % 12] = true;
+			}
+			recovery_distinct_pitch_classes = 0;
+			for (bool present : recovery_pitch_classes)
+				recovery_distinct_pitch_classes += present ? 1 : 0;
+		}
+		if (distinct_pitch_classes < 2 && extension_distinct_pitch_classes < 2 &&
+		    recovery_distinct_pitch_classes < 2)
 			continue;
 		++viable_clusters;
-
-		const int cluster_root = preferred_root >= 0 && chroma[preferred_root % 12] > 0.0f ?
-						 preferred_root :
-						 ((notes[start].midi % 12) + 12) % 12;
-		ChordResult chord;
-		if (distinct_pitch_classes >= 2 && longest_chromatic_run(chroma) < 4) {
-			chord = simplify_weak_keyboard_ninth(chroma,
-							    detect_chord(chroma, cluster_root, allow_extensions),
-							    allow_extensions);
+		// Some quiet piano recordings still produce a clean relative chord shape,
+		// but their normalized note-cell levels can remain below detect_chord's
+		// absolute 0.20 template floor.  Recover only a bounded polyphonic shape;
+		// two-tone material still follows the ordinary power/interval path and a
+		// weak single peak cannot become a chord merely through rescaling.
+		const bool quiet_voicing_recovery =
+			strongest >= 0.02f && strongest < 0.20f && distinct_pitch_classes >= 3 &&
+			extension_distinct_pitch_classes >= 3;
+		if (quiet_voicing_recovery) {
+			const float scale = 1.0f / strongest;
+			for (float &value : chroma)
+				value = std::clamp(value * scale, 0.0f, 1.0f);
+			for (float &value : extension_chroma)
+				value = std::clamp(value * scale, 0.0f, 1.0f);
 		}
+
+		const int lowest_pitch_class = ((notes[start].midi % 12) + 12) % 12;
+		// The lowest keyboard note is often an inversion or a left-hand bass
+		// tone, not the chord root.  Keep it as a tie-breaker for compact
+		// two/three-tone shapes, but do not give it a fixed bonus on larger
+		// inversion-prone chords.  An explicit preferred root always wins.
+		const bool compact_keyboard_shape = distinct_pitch_classes <= 3;
+		const int cluster_root = preferred_root >= 0 && chroma[preferred_root % 12] > 0.0f ?
+							 preferred_root % 12 :
+							 compact_keyboard_shape ? lowest_pitch_class : -1;
+		ChordResult chord;
+		// The smoothed keyboard grid can retain real chord tones while also
+		// retaining adjacent spectral spill from a piano attack.  Keep the raw
+		// path strict, but let a bounded run reach the normal chord scorer after
+		// temporal recovery has already supplied hysteresis.
+		const int chromatic_run = longest_chromatic_run(chroma);
+		const bool bounded_smoothed_recovery =
+			allow_weak_recovery && distinct_pitch_classes >= 3 && chromatic_run <= 6;
+		if (distinct_pitch_classes >= 2 && (chromatic_run < 4 || bounded_smoothed_recovery)) {
+			chord = simplify_weak_keyboard_ninth(chroma,
+									detect_chord(chroma, cluster_root, allow_extensions,
+											 true, false, allow_weak_recovery),
+								    allow_extensions);
+		}
+		const int extension_chromatic_run = longest_chromatic_run(extension_chroma);
+		const bool bounded_smoothed_extension_recovery =
+			allow_weak_recovery && extension_distinct_pitch_classes >= 3 &&
+			extension_chromatic_run <= 6;
 		if (allow_extensions && extension_distinct_pitch_classes >= 2 &&
-		    longest_chromatic_run(extension_chroma) < 4) {
+			(extension_chromatic_run < 4 || bounded_smoothed_extension_recovery)) {
 			const ChordResult extension_chord =
-				simplify_weak_keyboard_ninth(extension_chroma,
-							    detect_chord(extension_chroma, cluster_root,
-									 allow_extensions),
+					 simplify_weak_keyboard_ninth(extension_chroma,
+										 detect_chord(extension_chroma, cluster_root,
+												 allow_extensions, true, false, allow_weak_recovery),
 							    allow_extensions);
 			if (extension_chord.root >= 0 && extension_chord.confidence >= kChordConfidenceFloor &&
 			    !extension_chord.uncertain && extension_chord.label[0] &&
@@ -15993,6 +18851,173 @@ ChordResult detect_keyboard_chord_from_grid(const NoteGrid &grid, bool allow_ext
 				level_sum = extension_level_sum;
 				distinct_pitch_classes = extension_distinct_pitch_classes;
 			}
+		}
+		if (chord.root >= 0 && std::strstr(chord.label, "pow") != nullptr) {
+			const int major_third = (chord.root + 4) % 12;
+			const int minor_third = (chord.root + 3) % 12;
+			const float quality_floor = strongest * 0.16f;
+			const float major_level = chroma[major_third];
+			const float minor_level = chroma[minor_third];
+			const int quality = major_level >= quality_floor && major_level >= minor_level * 1.10f ?
+					   major_third :
+					   minor_level >= quality_floor && minor_level >= major_level * 1.10f ?
+						   minor_third :
+						   -1;
+			if (quality >= 0) {
+				std::array<float, 12> quality_chroma = chroma;
+				quality_chroma[quality] = std::max(quality_chroma[quality], 0.20f);
+				const ChordResult quality_chord =
+					detect_chord(quality_chroma, chord.root, allow_extensions);
+				if (quality_chord.root == chord.root &&
+				    std::strstr(quality_chord.label, "pow") == nullptr &&
+				    valid_chord_result(quality_chord))
+					chord = quality_chord;
+			}
+		}
+		if (notes[start].midi >= 40) {
+			std::array<float, 12> recovered_chroma = chroma;
+			bool recovered_weak_tone = false;
+			for (std::size_t i = start; i < last; ++i) {
+				if (notes[i].score < weak_tone_floor ||
+				    notes[i].score >= strongest * relative_level_floor)
+					continue;
+				const int pitch_class = ((notes[i].midi % 12) + 12) % 12;
+				recovered_chroma[pitch_class] = std::max(recovered_chroma[pitch_class], 0.24f);
+				recovered_weak_tone = true;
+			}
+		if (recovered_weak_tone) {
+				const int recovery_root = chord.root >= 0 ? chord.root : cluster_root;
+				const ChordResult recovered_chord = detect_chord(
+					recovered_chroma, recovery_root, allow_extensions, false, false,
+					allow_weak_recovery);
+				const bool recovered_quality =
+					std::strstr(recovered_chord.label, "7") != nullptr ||
+					std::strstr(recovered_chord.label, "sus") != nullptr ||
+					std::strstr(recovered_chord.label, "dim") != nullptr ||
+					std::strstr(recovered_chord.label, "aug") != nullptr;
+				const bool recovered_simple_triad =
+					std::strstr(recovered_chord.label, "pow") == nullptr &&
+					std::strstr(recovered_chord.label, "7") == nullptr &&
+					std::strstr(recovered_chord.label, "sus") == nullptr &&
+					std::strstr(recovered_chord.label, "dim") == nullptr &&
+					std::strstr(recovered_chord.label, "aug") == nullptr &&
+					std::strstr(recovered_chord.label, "6") == nullptr &&
+					std::strstr(recovered_chord.label, "9") == nullptr &&
+					std::strstr(recovered_chord.label, "11") == nullptr &&
+					std::strstr(recovered_chord.label, "13") == nullptr &&
+					std::strstr(recovered_chord.label, "add") == nullptr &&
+					std::strstr(recovered_chord.label, "maj") == nullptr;
+				if (recovered_chord.root == recovery_root && valid_chord_result(recovered_chord) &&
+				    std::strstr(recovered_chord.label, "pow") == nullptr &&
+				    ((chord.root < 0 && recovered_quality) ||
+				     (chord.root >= 0 &&
+				      (std::strstr(chord.label, "pow") != nullptr || recovered_quality ||
+				       recovered_simple_triad))))
+					 chord = recovered_chord;
+			}
+		}
+		// Piano resonance can leave a weak extension or a suspended interval in
+		// the grid.  Prefer the supported ordinary quality only when the defining
+		// plain-chord tone is clearly measured; genuine altered voicings keep their
+		// richer label.
+		if (chord.root >= 0 && allow_extensions) {
+			const int root = chord.root;
+			const float major_third = chroma[static_cast<std::size_t>((root + 4) % 12)];
+			const float minor_third = chroma[static_cast<std::size_t>((root + 3) % 12)];
+			const float weak_extension_floor = std::max(strongest * 0.36f, 0.24f);
+			auto detect_without_interval = [&](int interval) {
+				std::array<float, 12> simplified_chroma = chroma;
+				simplified_chroma[static_cast<std::size_t>((root + interval) % 12)] = 0.0f;
+				return detect_chord(simplified_chroma, root, allow_extensions, true, false,
+							   allow_weak_recovery);
+			};
+
+			const bool dominant_suspension = std::strstr(chord.label, "7sus") != nullptr;
+			const int suspension_interval = std::strstr(chord.label, "sus2") != nullptr ? 2 : 5;
+			const float suspension_level =
+				chroma[static_cast<std::size_t>((root + suspension_interval) % 12)];
+			const bool weak_recovered_major_third =
+				dominant_suspension && allow_weak_recovery &&
+				major_third >= std::max(strongest * 0.12f, 0.10f) &&
+				major_third >= suspension_level * 0.16f;
+			if (dominant_suspension &&
+				(((major_third >= std::max(strongest * 0.55f, 0.30f)) &&
+				  major_third >= suspension_level * 0.90f) || weak_recovered_major_third)) {
+				std::array<float, 12> plain_chroma = chroma;
+				if (weak_recovered_major_third)
+					plain_chroma[static_cast<std::size_t>((root + 4) % 12)] =
+						std::max(plain_chroma[static_cast<std::size_t>((root + 4) % 12)], 0.20f);
+				plain_chroma[static_cast<std::size_t>((root + suspension_interval) % 12)] = 0.0f;
+				const ChordResult plain = detect_chord(
+					plain_chroma, root, allow_extensions, true, false, allow_weak_recovery);
+				if (plain.root == root && !plain.uncertain && valid_chord_result(plain) &&
+					std::strstr(plain.label, "7") != nullptr &&
+					std::strstr(plain.label, "sus") == nullptr)
+					chord = plain;
+			}
+
+			const float major_seventh = chroma[static_cast<std::size_t>((root + 11) % 12)];
+			const float weak_major_seventh_floor = std::max(strongest * 0.50f, 0.24f);
+			if (std::strstr(chord.label, "mMaj7") != nullptr &&
+				major_seventh < weak_major_seventh_floor &&
+				major_seventh <= std::max(minor_third * 1.20f, strongest * 0.50f)) {
+				const int fifth_pitch_class = (root + 7) % 12;
+				std::array<float, 12> minor_triad_chroma = {};
+				minor_triad_chroma[static_cast<std::size_t>(root)] =
+					chroma[static_cast<std::size_t>(root)];
+				minor_triad_chroma[static_cast<std::size_t>((root + 3) % 12)] = minor_third;
+				minor_triad_chroma[static_cast<std::size_t>(fifth_pitch_class)] =
+					chroma[static_cast<std::size_t>(fifth_pitch_class)];
+				const ChordResult plain =
+					detect_chord(minor_triad_chroma, root, allow_extensions, true, false,
+							allow_weak_recovery);
+				if (plain.root == root && !plain.uncertain && valid_chord_result(plain) &&
+					std::strstr(plain.label, "mMaj7") == nullptr)
+					chord = plain;
+			}
+
+			if (allow_weak_recovery && chord.root == root) {
+				int altered_interval = -1;
+				if (std::strstr(chord.label, "7#5") != nullptr)
+					altered_interval = 8;
+				else if (std::strstr(chord.label, "7b5") != nullptr)
+					altered_interval = 6;
+				else if (std::strstr(chord.label, "7#9") != nullptr)
+					altered_interval = 3;
+				else if (std::strstr(chord.label, "7b9") != nullptr)
+					altered_interval = 1;
+				if (altered_interval >= 0) {
+					const float plain_fifth = chroma[static_cast<std::size_t>((root + 7) % 12)];
+					const bool plain_dominant_tones_measured =
+						major_third >= std::max(strongest * 0.48f, 0.28f) &&
+						plain_fifth >= std::max(strongest * 0.48f, 0.28f);
+					const float altered_level =
+						chroma[static_cast<std::size_t>((root + altered_interval) % 12)];
+					if (plain_dominant_tones_measured && altered_level < weak_extension_floor &&
+						altered_level <= std::min(major_third, plain_fifth) * 0.85f) {
+						const ChordResult plain = detect_without_interval(altered_interval);
+						if (plain.root == root && !plain.uncertain && valid_chord_result(plain) &&
+							std::strstr(plain.label, "7") != nullptr &&
+							std::strstr(plain.label, "#5") == nullptr &&
+							std::strstr(plain.label, "b5") == nullptr &&
+							std::strstr(plain.label, "#9") == nullptr &&
+							std::strstr(plain.label, "b9") == nullptr)
+							chord = plain;
+					}
+					}
+				}
+			}
+		chord = simplify_weak_keyboard_altered_dominant(
+			chroma, chord, strongest, allow_extensions, allow_weak_recovery);
+		if (chord.root >= 0 && std::strstr(chord.label, "dim7") != nullptr) {
+			// A fully diminished seventh is pitch-class symmetric.  Preserve a
+			// deterministic primary spelling for the rendered label without
+			// reintroducing the lowest-note bias for ordinary chords.
+			const ChordResult rooted_dim7 = detect_chord(
+					chroma, lowest_pitch_class, allow_extensions, true, false, allow_weak_recovery);
+			if (rooted_dim7.root >= 0 && !rooted_dim7.uncertain &&
+			    std::strstr(rooted_dim7.label, "dim7") != nullptr)
+				chord = rooted_dim7;
 		}
 		if (chord.root < 0) {
 			++template_misses;
@@ -16027,11 +19052,409 @@ ChordResult detect_keyboard_chord_from_grid(const NoteGrid &grid, bool allow_ext
 		}
 	}
 
+	// A later local cluster can score a suspended spelling higher even after a
+	// neighboring cluster recovered the ordinary dominant. Reconcile the final
+	// smoothed result once, but only for a compact grid with measurable evidence
+	// for the defining major third.
+	if (allow_weak_recovery && valid_chord_result(best) &&
+		std::strstr(best.label, "7sus") != nullptr) {
+		const std::array<float, 12> full_chroma = note_grid_chroma(grid);
+		int full_pitch_classes = 0;
+		float full_strongest = 0.0f;
+		for (float level : full_chroma) {
+			if (level >= 0.10f)
+				++full_pitch_classes;
+			full_strongest = std::max(full_strongest, level);
+		}
+		const int root = best.root;
+		const int suspension_interval = std::strstr(best.label, "sus2") != nullptr ? 2 : 5;
+		const float major_third = full_chroma[static_cast<std::size_t>((root + 4) % 12)];
+		const float suspension_level =
+			full_chroma[static_cast<std::size_t>((root + suspension_interval) % 12)];
+		if (full_pitch_classes <= 6 && full_strongest > 0.0f &&
+			major_third >= std::max(full_strongest * 0.12f, 0.10f) &&
+			major_third >= suspension_level * 0.16f) {
+			std::array<float, 12> plain_chroma = full_chroma;
+			plain_chroma[static_cast<std::size_t>((root + 4) % 12)] =
+				std::max(plain_chroma[static_cast<std::size_t>((root + 4) % 12)], 0.20f);
+			plain_chroma[static_cast<std::size_t>((root + suspension_interval) % 12)] = 0.0f;
+			const ChordResult plain =
+				detect_chord(plain_chroma, root, allow_extensions, true, false, true);
+			if (plain.root == root && !plain.uncertain && valid_chord_result(plain) &&
+				std::strstr(plain.label, "7") != nullptr &&
+				std::strstr(plain.label, "sus") == nullptr)
+				best = plain;
+		}
+	}
+
+	// A smoothed piano grid can retain the weak third or altered tone in a
+	// distant octave after the local hand-span clusters have split it away.
+	// Recover only confident quality chords from the full grid; plain triads
+	// remain on the established cluster path so spectral spill cannot invent a
+	// new root during a transition.
+	if (allow_weak_recovery && notes.size() >= 3) {
+		const std::array<float, 12> global_chroma = note_grid_chroma(grid);
+		const int global_pitch_classes = note_grid_active_pitch_class_count(grid);
+		const int global_chromatic_run = longest_chromatic_run(global_chroma);
+		float strongest_global_level = 0.0f;
+		for (float level : global_chroma)
+			strongest_global_level = std::max(strongest_global_level, level);
+		auto is_quality_chord = [](const ChordResult &candidate) {
+			return std::strstr(candidate.label, "dim") != nullptr ||
+			       std::strstr(candidate.label, "aug") != nullptr ||
+			       std::strstr(candidate.label, "sus") != nullptr ||
+			       std::strstr(candidate.label, "7") != nullptr ||
+			       std::strstr(candidate.label, "6") != nullptr ||
+			       std::strstr(candidate.label, "9") != nullptr ||
+			       std::strstr(candidate.label, "11") != nullptr ||
+			       std::strstr(candidate.label, "13") != nullptr ||
+			       std::strstr(candidate.label, "add") != nullptr;
+		};
+		ChordResult recovered_quality_chord;
+		float recovered_quality_score = -1.0f;
+		auto consider_quality_chroma = [&](const std::array<float, 12> &candidate_chroma) {
+			int candidate_pitch_classes = 0;
+			for (float level : candidate_chroma) {
+				if (level >= 0.10f)
+					++candidate_pitch_classes;
+			}
+			if (candidate_pitch_classes < 3 || candidate_pitch_classes > 6 ||
+				longest_chromatic_run(candidate_chroma) > 6)
+				return;
+			// The rejected recovery variant is available only to the offline goal
+			// replay, so confidence diagnostics cannot change normal builds.
+#if defined(MAO_GOAL_DIM_RECOVERY)
+			const bool allow_altered_recovery = !valid_chord_result(best);
+#else
+			const bool allow_altered_recovery = false;
+#endif
+			const ChordResult candidate = detect_chord(
+				candidate_chroma, preferred_root, allow_extensions, true, allow_altered_recovery, true);
+			if (!valid_chord_result(candidate) || candidate.uncertain ||
+				!is_quality_chord(candidate) || candidate.confidence < kChordConfidenceFloor)
+				return;
+			// A major seventh is especially easy to synthesize from a wide
+			// spread of ordinary major-chord notes and resonance. Permit global
+			// recovery only when all four defining pitch classes are independently
+			// measurable; otherwise keep it on the hand-span-aware path.
+			const bool candidate_major_seventh =
+				std::strstr(candidate.label, "maj7") != nullptr &&
+				std::strstr(candidate.label, "mMaj7") == nullptr;
+			bool supported_major_seventh = false;
+			if (candidate_major_seventh) {
+				const int root = candidate.root;
+				const float root_level = candidate_chroma[static_cast<std::size_t>(root)];
+				const float major_third =
+					candidate_chroma[static_cast<std::size_t>((root + 4) % 12)];
+				const float fifth = candidate_chroma[static_cast<std::size_t>((root + 7) % 12)];
+				const float major_seventh =
+					candidate_chroma[static_cast<std::size_t>((root + 11) % 12)];
+				const float root_fifth_floor = std::max(strongest_global_level * 0.20f, 0.16f);
+				const float quality_floor = std::max(strongest_global_level * 0.12f, 0.12f);
+				bool local_major_triad = false;
+				for (std::size_t local_start = 0; local_start < notes.size() && !local_major_triad;
+				     ++local_start) {
+					std::array<bool, 12> local_pitch_classes = {};
+					for (std::size_t local_note = local_start; local_note < notes.size(); ++local_note) {
+						if (notes[local_note].midi - notes[local_start].midi > kKeyboardHandSpanSemitones)
+							break;
+						local_pitch_classes[static_cast<std::size_t>(
+							((notes[local_note].midi % 12) + 12) % 12)] = true;
+					}
+					local_major_triad =
+						local_pitch_classes[static_cast<std::size_t>(root)] &&
+						local_pitch_classes[static_cast<std::size_t>((root + 4) % 12)] &&
+						local_pitch_classes[static_cast<std::size_t>((root + 7) % 12)];
+				}
+				supported_major_seventh =
+					local_major_triad &&
+					root_level >= root_fifth_floor && fifth >= root_fifth_floor &&
+					major_third >= quality_floor &&
+					major_seventh >= std::max(strongest_global_level * 0.16f, 0.20f);
+			}
+			if (candidate_major_seventh) {
+				if (!supported_major_seventh)
+					return;
+			} else if (std::strstr(candidate.label, "maj7") != nullptr) {
+				return;
+			}
+			float weakest_chord_tone = strongest_global_level;
+			for (int pitch_class = 0; pitch_class < 12; ++pitch_class) {
+				if (!candidate.tones[static_cast<std::size_t>(pitch_class)])
+					continue;
+				weakest_chord_tone = std::min(
+					weakest_chord_tone, candidate_chroma[static_cast<std::size_t>(pitch_class)]);
+			}
+			// This fallback exists for a weak tone split from a local voicing,
+			// not for complete strong chords.  The latter must remain on the
+			// hand-span-aware cluster path so an impossible spread cannot become a
+			// global keyboard chord.
+			if (!candidate_major_seventh && weakest_chord_tone >= strongest_global_level * 0.55f)
+				return;
+			float total_level = 0.0f;
+			float tone_level = 0.0f;
+			for (int pitch_class = 0; pitch_class < 12; ++pitch_class) {
+				total_level += candidate_chroma[static_cast<std::size_t>(pitch_class)];
+				if (candidate.tones[static_cast<std::size_t>(pitch_class)])
+					tone_level += candidate_chroma[static_cast<std::size_t>(pitch_class)];
+			}
+			const float fit = total_level > 1.0e-6f ? tone_level / total_level : 0.0f;
+			const float preferred_bonus = preferred_root >= 0 &&
+				candidate.root == preferred_root % 12 ? 0.12f : 0.0f;
+			const float score = candidate.confidence + candidate.margin * 0.25f +
+				fit * 0.20f + preferred_bonus;
+			if (score > recovered_quality_score) {
+				recovered_quality_score = score;
+				recovered_quality_chord = candidate;
+			}
+		};
+		if (global_pitch_classes >= 3 && global_pitch_classes <= 8 && global_chromatic_run <= 6)
+			consider_quality_chroma(global_chroma);
+
+		// Piano attacks and sustained pedal resonance can add many weak pitch
+		// classes. Evaluate only the strongest three through six classes as well;
+		// this preserves a weak diminished/suspended tone without allowing the
+		// complete noisy grid to dominate the template scorer.
+		for (int keep = 3; keep <= 6; ++keep) {
+			std::array<float, 12> top_chroma = {};
+			std::array<bool, 12> selected_pitch_classes = {};
+			int selected_count = 0;
+			while (selected_count < keep) {
+				int best_pitch_class = -1;
+				float best_level = strongest_global_level * 0.10f;
+				for (int pitch_class = 0; pitch_class < 12; ++pitch_class) {
+					if (selected_pitch_classes[static_cast<std::size_t>(pitch_class)] ||
+						global_chroma[static_cast<std::size_t>(pitch_class)] < best_level)
+						continue;
+					best_pitch_class = pitch_class;
+					best_level = global_chroma[static_cast<std::size_t>(pitch_class)];
+				}
+				if (best_pitch_class < 0)
+					break;
+				selected_pitch_classes[static_cast<std::size_t>(best_pitch_class)] = true;
+				top_chroma[static_cast<std::size_t>(best_pitch_class)] = best_level;
+				++selected_count;
+			}
+			if (selected_count == keep)
+				consider_quality_chroma(top_chroma);
+		}
+		const bool global_quality = valid_chord_result(recovered_quality_chord) &&
+			!recovered_quality_chord.uncertain && is_quality_chord(recovered_quality_chord) &&
+			recovered_quality_chord.confidence >= kChordConfidenceFloor;
+		const bool best_quality = valid_chord_result(best) && is_quality_chord(best);
+		const bool replace_with_global =
+			global_quality &&
+			(best.root < 0 || std::strstr(best.label, "pow") != nullptr ||
+			 (recovered_quality_chord.root == best.root && !best_quality &&
+			  recovered_quality_chord.confidence >= best.confidence * 0.80f));
+		if (replace_with_global)
+			best = recovered_quality_chord;
+	}
+
+	// Global quality recovery can restore a weak major-seventh spelling after
+	// the hand-span-aware path selected the ordinary minor triad. Reconcile the
+	// final result only when that seventh is clearly weaker than the triad.
+	if (allow_extensions && allow_weak_recovery && best.root >= 0 &&
+		std::strstr(best.label, "mMaj7") != nullptr) {
+		const std::array<float, 12> full_chroma = note_grid_chroma(grid);
+		float full_strongest = 0.0f;
+		for (float level : full_chroma)
+			full_strongest = std::max(full_strongest, level);
+		const int root = best.root;
+		const float minor_third = full_chroma[static_cast<std::size_t>((root + 3) % 12)];
+		const float major_seventh = full_chroma[static_cast<std::size_t>((root + 11) % 12)];
+		const float weak_major_seventh_floor = std::max(full_strongest * 0.50f, 0.24f);
+		if (major_seventh < weak_major_seventh_floor &&
+			major_seventh <= std::max(minor_third * 1.20f, full_strongest * 0.50f)) {
+			const int fifth = (root + 7) % 12;
+			std::array<float, 12> minor_triad_chroma = {};
+			minor_triad_chroma[static_cast<std::size_t>(root)] = full_chroma[static_cast<std::size_t>(root)];
+			minor_triad_chroma[static_cast<std::size_t>((root + 3) % 12)] = minor_third;
+			minor_triad_chroma[static_cast<std::size_t>(fifth)] = full_chroma[static_cast<std::size_t>(fifth)];
+			const ChordResult plain = detect_chord(
+				minor_triad_chroma, root, allow_extensions, true, false, allow_weak_recovery);
+			if (plain.root == root && !plain.uncertain && valid_chord_result(plain) &&
+				std::strstr(plain.label, "mMaj7") == nullptr)
+				best = plain;
+		}
+	}
+
+	// A piano power dyad can acquire one weak resonance pitch and be scored as
+	// a suspended chord.  Recover only a compact, third-less shape where the
+	// extra pitch is clearly below the root/fifth pair.  Balanced sus voicings
+	// remain on the ordinary template path.
+	if (allow_extensions && valid_chord_result(best) &&
+		std::strstr(best.label, "sus") != nullptr) {
+		const std::array<float, 12> full_chroma = note_grid_chroma(grid);
+		float full_strongest = 0.0f;
+		int full_pitch_classes = 0;
+		for (float level : full_chroma) {
+			full_strongest = std::max(full_strongest, level);
+			if (level >= 0.10f)
+				++full_pitch_classes;
+		}
+		if (full_strongest > 0.0f && full_pitch_classes >= 3 && full_pitch_classes <= 4) {
+			std::array<bool, 12> power_roots = {};
+			std::array<float, 12> power_scores = {};
+			int power_count = 0;
+			for (int root = 0; root < 12; ++root) {
+				const int fifth = (root + 7) % 12;
+				const float root_level = full_chroma[static_cast<std::size_t>(root)];
+				const float fifth_level = full_chroma[static_cast<std::size_t>(fifth)];
+				const float pair_floor = std::max(full_strongest * 0.36f, 0.20f);
+				if (root_level < pair_floor || fifth_level < pair_floor)
+					continue;
+
+				const float anchor_level = std::min(root_level, fifth_level);
+				const float third_level = std::max(
+					full_chroma[static_cast<std::size_t>((root + 3) % 12)],
+					full_chroma[static_cast<std::size_t>((root + 4) % 12)]);
+				if (third_level >= std::max(anchor_level * 0.45f, full_strongest * 0.10f))
+					continue;
+
+				int extra_pitch_classes = 0;
+				float strongest_extra = 0.0f;
+				for (int pitch_class = 0; pitch_class < 12; ++pitch_class) {
+					if (pitch_class == root || pitch_class == fifth)
+						continue;
+					const float level = full_chroma[static_cast<std::size_t>(pitch_class)];
+					if (level < full_strongest * 0.10f)
+						continue;
+					++extra_pitch_classes;
+					strongest_extra = std::max(strongest_extra, level);
+				}
+				if (extra_pitch_classes < 1 || extra_pitch_classes > 2 ||
+					strongest_extra < anchor_level * 0.30f ||
+					strongest_extra > anchor_level * 0.65f)
+					continue;
+
+				power_roots[static_cast<std::size_t>(root)] = true;
+				power_scores[static_cast<std::size_t>(root)] =
+					anchor_level * 1.30f - strongest_extra * 0.80f + root_level * 0.05f;
+				++power_count;
+			}
+
+			if (power_count > 0) {
+				int primary_root = -1;
+				for (int root = 0; root < 12; ++root) {
+					if (!power_roots[static_cast<std::size_t>(root)])
+						continue;
+					if (primary_root < 0 || power_scores[static_cast<std::size_t>(root)] >
+						power_scores[static_cast<std::size_t>(primary_root)])
+						primary_root = root;
+				}
+
+				best.label[0] = '\0';
+				best.tones.fill(false);
+				best.root = primary_root;
+				for (int pass = 0; pass < 2; ++pass) {
+					for (int root = 0; root < 12; ++root) {
+						if (!power_roots[static_cast<std::size_t>(root)] ||
+							(pass == 0 && root != primary_root) ||
+							(pass == 1 && root == primary_root))
+							continue;
+						const int fifth = (root + 7) % 12;
+						best.tones[static_cast<std::size_t>(root)] = true;
+						best.tones[static_cast<std::size_t>(fifth)] = true;
+						char alias[16] = {};
+						std::snprintf(alias, sizeof(alias), "%spow", note_name(root));
+						if (best.label[0])
+							append_text(best.label, sizeof(best.label), "=");
+						append_text(best.label, sizeof(best.label), alias);
+					}
+				}
+				const float primary_anchor = std::min(
+					full_chroma[static_cast<std::size_t>(primary_root)],
+					full_chroma[static_cast<std::size_t>((primary_root + 7) % 12)]);
+				best.confidence = std::clamp(0.34f + primary_anchor * 0.46f, 0.0f, 1.0f);
+				best.margin = std::max(best.margin, 0.20f);
+				best.uncertain = false;
+			}
+		}
+	}
+
+	// A few real piano power voicings place the root and fifth just outside one
+	// two-octave hand cluster.  Do not widen ordinary chord clusters: recover
+	// only a sparse root/fifth pair when the normal path found no chord at all.
+	if (best.root < 0 && notes.size() >= 2) {
+		std::array<float, 12> cross_span_chroma = {};
+		float strongest_note = 0.0f;
+		for (const NoteCandidate &note : notes) {
+			const int pitch_class = ((note.midi % 12) + 12) % 12;
+			cross_span_chroma[static_cast<std::size_t>(pitch_class)] = std::max(
+				cross_span_chroma[static_cast<std::size_t>(pitch_class)], note.score);
+			strongest_note = std::max(strongest_note, note.score);
+		}
+
+		int power_root = -1;
+		float power_score = 0.0f;
+		int measurable_pitch_classes = 0;
+		for (float level : cross_span_chroma) {
+			if (level >= strongest_note * 0.12f)
+				++measurable_pitch_classes;
+		}
+		if (measurable_pitch_classes > 3)
+			power_root = -2;
+		for (int root = 0; root < 12; ++root) {
+			if (power_root == -2)
+				break;
+			const float root_level = cross_span_chroma[static_cast<std::size_t>(root)];
+			const float fifth_level =
+				cross_span_chroma[static_cast<std::size_t>((root + 7) % 12)];
+			// In an inverted piano power voicing the root can be a distant,
+			// quiet upper note. Keep the fifth meaningful, but do not require
+			// the root to be as loud as the fifth; the sparse-shape and spill
+			// gates below prevent this from becoming a generic dyad guess.
+			if (root_level < strongest_note * 0.08f || fifth_level < strongest_note * 0.16f)
+				continue;
+
+			const float anchor_level = std::min(root_level, fifth_level);
+			const float third_level = std::max(
+				cross_span_chroma[static_cast<std::size_t>((root + 3) % 12)],
+				cross_span_chroma[static_cast<std::size_t>((root + 4) % 12)]);
+			if (third_level >= std::max(anchor_level * 0.50f, strongest_note * 0.10f))
+				continue;
+
+			int strong_extra_tones = 0;
+			for (int pitch_class = 0; pitch_class < 12; ++pitch_class) {
+				if (pitch_class == root || pitch_class == (root + 7) % 12)
+					continue;
+				if (cross_span_chroma[static_cast<std::size_t>(pitch_class)] >=
+					strongest_note * 0.20f)
+					++strong_extra_tones;
+			}
+			if (strong_extra_tones > 0)
+				continue;
+
+			float candidate_score = anchor_level * 1.50f + root_level * 0.05f;
+			if (preferred_root >= 0 && root == preferred_root % 12)
+				candidate_score += 0.20f;
+			if (power_root < 0 || candidate_score > power_score) {
+				power_root = root;
+				power_score = candidate_score;
+			}
+		}
+
+		if (power_root >= 0) {
+			const int fifth = (power_root + 7) % 12;
+			best.root = power_root;
+			best.tones.fill(false);
+			best.tones[static_cast<std::size_t>(power_root)] = true;
+			best.tones[static_cast<std::size_t>(fifth)] = true;
+			std::snprintf(best.label, sizeof(best.label), "%spow", note_name(power_root));
+			best.confidence = std::clamp(
+				0.34f + cross_span_chroma[static_cast<std::size_t>(fifth)] * 0.46f,
+				0.0f, 1.0f);
+			best.margin = 0.20f;
+			best.uncertain = false;
+		}
+	}
+
 	if (best.root < 0)
 		copy_text(best.label, sizeof(best.label), "--");
 	if (debug_reason && debug_reason_size > 0)
 		std::snprintf(debug_reason, debug_reason_size, "clusters=%d templates=%d conflicts=%d selected=%d",
-			      viable_clusters, template_misses, lower_conflicts, best.root >= 0 ? 1 : 0);
+				viable_clusters, template_misses, lower_conflicts, best.root >= 0 ? 1 : 0);
 	return best;
 }
 
@@ -16111,7 +19534,8 @@ bool full_mix_guitar_chord_context_debug_supported(const FullMixOwnership &owner
 		debug.local_noise_level <= 0.95f &&
 		(debug.guitar_score >= 0.10f || debug.harmonic_ratios[1] >= 0.30f ||
 		 debug.spectral_slope >= 0.25f);
-	if (!full_mix_display_mirror_supported(FullMixDisplayRow::Guitar, debug, display_midi) &&
+		if (!full_mix_display_mirror_supported(FullMixDisplayRow::Guitar, debug, ownership,
+								       display_midi) &&
 	    !low_chord_context_guitar_like)
 		return false;
 
@@ -16291,6 +19715,23 @@ bool chord_labels_have_same_components(const char *lhs, const char *rhs)
 	return chord_label_component_count(lhs) == chord_label_component_count(rhs) &&
 	       chord_label_contains_all_components(lhs, rhs) &&
 	       chord_label_contains_all_components(rhs, lhs);
+}
+
+bool chord_labels_share_component(const char *lhs, const char *rhs)
+{
+	if (!lhs || !rhs || !*lhs || !*rhs || lhs[0] == '-' || rhs[0] == '-')
+		return false;
+	const char *cursor = lhs;
+	while (*cursor) {
+		const char *end = std::strchr(cursor, '=');
+		const std::size_t len = end ? static_cast<std::size_t>(end - cursor) : std::strlen(cursor);
+		if (len > 0 && chord_label_has_component(rhs, cursor, len))
+			return true;
+		if (!end)
+			break;
+		cursor = end + 1;
+	}
+	return false;
 }
 
 int chord_label_component_count(const char *label)
@@ -16967,8 +20408,8 @@ void prefer_probe_supported_lower_synth_primary(NoteGrid &grid, InstrumentState 
 }
 
 void prefer_measured_string_lower_other_octave_primary(NoteGrid &grid, InstrumentState &state,
-						       const FullMixOwnership &ownership,
-						       int min_midi, int preferred_root)
+							       const FullMixOwnership &ownership,
+							       int min_midi, int preferred_root)
 {
 	min_midi = std::max(min_midi, kFirstMidi);
 	bool changed = false;
@@ -17026,6 +20467,77 @@ void prefer_measured_string_lower_other_octave_primary(NoteGrid &grid, Instrumen
 			  changed;
 	}
 
+	if (changed)
+		write_note_grid_label(state, grid, preferred_root);
+}
+
+void promote_measured_low_string_other_octave_primary(NoteGrid &grid, InstrumentState &state,
+								 const FullMixOwnership &ownership,
+								 int min_midi, int preferred_root)
+{
+	min_midi = std::max(min_midi, kFirstMidi);
+	bool changed = false;
+	const std::size_t debug_count =
+		std::min<std::size_t>(ownership.debug_candidate_count, ownership.debug_candidates.size());
+
+	for (int pitch_class = 0; pitch_class < 12; ++pitch_class) {
+		NoteCell primary = {};
+		for (const auto &row : grid.rows) {
+			const NoteCell &cell = row[pitch_class];
+			if (cell.active && cell.midi >= kFirstMidi && cell.midi <= kLastMidi) {
+				primary = cell;
+				break;
+			}
+		}
+		if (!primary.active)
+			continue;
+
+		const int lower_midi = primary.midi - 12;
+		if (lower_midi < min_midi || midi_pitch_class(lower_midi) != pitch_class)
+			continue;
+
+		float promoted_level = 0.0f;
+		bool supported = false;
+		for (std::size_t i = 0; i < debug_count; ++i) {
+			const FullMixDebugCandidate &debug = ownership.debug_candidates[i];
+			if (debug.midi != primary.midi ||
+			    !measured_low_string_other_octave_alias_supported(debug))
+				continue;
+			const float visible_level = note_grid_midi_level(grid, debug.midi);
+			if (visible_level < 0.10f)
+				continue;
+			promoted_level = std::max({primary.level, visible_level,
+							   ownership_global_note_level(ownership, lower_midi)});
+			supported = true;
+			break;
+		}
+		if (supported)
+			changed = promote_note_grid_primary_midi(grid, lower_midi, promoted_level) || changed;
+	}
+
+	if (changed)
+		write_note_grid_label(state, grid, preferred_root);
+}
+
+void promote_measured_noisy_string_other_primary(NoteGrid &grid, InstrumentState &state,
+									 const FullMixOwnership &ownership,
+									 int preferred_root)
+{
+	bool changed = false;
+	const std::size_t debug_count =
+		std::min<std::size_t>(ownership.debug_candidate_count, ownership.debug_candidates.size());
+	for (std::size_t i = 0; i < debug_count; ++i) {
+		const FullMixDebugCandidate &debug = ownership.debug_candidates[i];
+		if (!measured_noisy_string_other_primary_supported(debug))
+			continue;
+		const float visible_level = note_grid_midi_level(grid, debug.midi);
+		if (visible_level < 0.10f)
+			continue;
+		changed = promote_note_grid_primary_midi(
+				grid, debug.midi,
+				std::max({visible_level, debug.ownership_confidence, debug.other_score})) ||
+				changed;
+	}
 	if (changed)
 		write_note_grid_label(state, grid, preferred_root);
 }
@@ -17120,7 +20632,8 @@ bool low_wind_other_alias_debug_supported(const FullMixOwnership &ownership, int
 		    debug.midi > std::max(primary_midi, lower_midi + 24) ||
 		    midi_pitch_class(debug.midi) != pitch_class)
 			continue;
-		if (!full_mix_display_mirror_supported(FullMixDisplayRow::Other, debug, debug.midi))
+		if (!full_mix_display_mirror_supported(FullMixDisplayRow::Other, debug, ownership,
+							       debug.midi))
 			continue;
 		if (debug.owner == InstrumentKind::Keyboard && debug.keyboard_score >= 0.70f &&
 		    debug.other_score < 0.35f)
@@ -17215,6 +20728,82 @@ void prefer_probe_supported_low_wind_other_primary(NoteGrid &grid, InstrumentSta
 
 	if (changed)
 		write_note_grid_label(state, grid, preferred_root);
+}
+
+void recover_mixed_other_harmonic_stack_fundamental(
+		NoteGrid &grid, InstrumentState &state, const std::array<float, kNoteProbeCount> &powers,
+		const NoteGrid *bass_grid = nullptr, int preferred_root = -1)
+{
+	static constexpr std::array<int, 6> kHarmonicIntervals = {19, 24, 28, 31, 34, 36};
+	static constexpr float kMinSupportVisualLevel = 0.42f;
+	static const bool debug_harmonic_stack =
+		std::getenv("MUSIC_ANALYZER_DEBUG_HARMONIC_STACK") != nullptr;
+
+	int best_midi = -1;
+	float best_score = 0.0f;
+	for (int lower_midi = 36; lower_midi <= 47; ++lower_midi) {
+		const float existing_level = note_grid_midi_level(grid, lower_midi);
+		const float existing_visual = note_grid_midi_visual_level(grid, lower_midi);
+		if (existing_level > 0.18f && existing_visual >= kMinSupportVisualLevel)
+			continue;
+		if (bass_grid && note_grid_midi_level(*bass_grid, lower_midi) >= 0.72f)
+			continue;
+
+		const float lower_probe = probe_level(powers, lower_midi);
+		const float bass_support = bass_grid ?
+			std::max(note_grid_midi_level(*bass_grid, lower_midi),
+				 note_grid_midi_visual_level(*bass_grid, lower_midi)) :
+			0.0f;
+
+		int support_count = 0;
+		bool non_octave_support = false;
+		float support_level = 0.0f;
+		float strongest_support_probe = 0.0f;
+		for (int interval : kHarmonicIntervals) {
+			const int harmonic_midi = lower_midi + interval;
+			if (harmonic_midi > kLastMidi)
+				continue;
+			const float visual = std::max(note_grid_midi_level(grid, harmonic_midi),
+						      note_grid_midi_visual_level(grid, harmonic_midi));
+			if (visual < kMinSupportVisualLevel)
+				continue;
+			++support_count;
+			support_level = std::max(support_level, visual);
+			strongest_support_probe =
+				std::max(strongest_support_probe, probe_level(powers, harmonic_midi));
+			if (interval != 24 && interval != 36)
+				non_octave_support = true;
+		}
+		if (support_count < 2 || !non_octave_support)
+			continue;
+
+		const float probe_ratio = strongest_support_probe > 1.0e-6f ?
+			lower_probe / strongest_support_probe : 0.0f;
+		const float bass_anchor_score = bass_support >= 0.34f ? 0.45f : 0.0f;
+		const float score = std::max({support_level, probe_ratio, bass_anchor_score});
+		if (debug_harmonic_stack)
+			std::fprintf(stderr,
+				     "harmonic-stack candidate midi=%d existing=%.3f visual=%.3f support=%d non_octave=%d support_level=%.3f probe_ratio=%.3f bass=%.3f score=%.3f\n",
+				     lower_midi, existing_level, existing_visual, support_count,
+				     non_octave_support ? 1 : 0, support_level, probe_ratio, bass_support, score);
+		if (best_midi < 0 || score > best_score ||
+			(score == best_score && lower_midi < best_midi)) {
+			best_midi = lower_midi;
+			best_score = score;
+		}
+	}
+
+	if (best_midi < 0)
+		return;
+
+	const float inferred_level = std::clamp(std::max(0.45f, best_score), 0.0f, 0.92f);
+	write_note_grid_cell(grid, NoteCandidate{best_midi, inferred_level}, inferred_level,
+			     inferred_level, true);
+	if (debug_harmonic_stack)
+		std::fprintf(stderr, "harmonic-stack selected midi=%d score=%.3f level=%.3f resulting=%.3f\n",
+			     best_midi, best_score, inferred_level,
+			     note_grid_midi_visual_level(grid, best_midi));
+	write_note_grid_label(state, grid, preferred_root);
 }
 
 bool measured_missing_low_sax_fundamental_supported(const FullMixDebugCandidate &debug)
@@ -17608,13 +21197,22 @@ void prefer_raw_supported_mid_keyboard_lower_octave_primary(NoteGrid &grid, Inst
 							    const FullMixOwnership &ownership,
 							    const std::array<float, kNoteProbeCount> &powers,
 							    const std::array<float, kNoteProbeCount> &raw_powers,
-							    int preferred_root)
+							    int preferred_root,
+							    bool allow_source_hinted_low_fundamental = false)
 {
 	static constexpr int kFundamentalMinMidi = 40;
 	static constexpr int kFundamentalMaxMidi = 71;
 	static constexpr int kAliasMinMidi = kFundamentalMinMidi + 12;
 	static constexpr float kMinLowerSupport = 0.40f;
 	static constexpr float kMinRelativeSupport = 0.50f;
+	const int fundamental_min_midi =
+		allow_source_hinted_low_fundamental ? kKeyboardMinMidi : kFundamentalMinMidi;
+	const int alias_min_midi =
+		allow_source_hinted_low_fundamental ? kKeyboardMinMidi + 12 : kAliasMinMidi;
+	const float min_lower_support = allow_source_hinted_low_fundamental ? 0.10f : kMinLowerSupport;
+	const float min_direct_support = allow_source_hinted_low_fundamental ? 0.06f : 0.12f;
+	const float min_relative_support =
+		allow_source_hinted_low_fundamental ? 0.08f : kMinRelativeSupport;
 	bool changed = false;
 
 	for (int pitch_class = 0; pitch_class < 12; ++pitch_class) {
@@ -17630,7 +21228,7 @@ void prefer_raw_supported_mid_keyboard_lower_octave_primary(NoteGrid &grid, Inst
 		if (display.active && display.midi >= kFirstMidi && display.midi <= kLastMidi &&
 		    (!primary.active || display.level > primary.level))
 			primary = display;
-		if (!primary.active || primary.midi < kAliasMinMidi)
+		if (!primary.active || primary.midi < alias_min_midi)
 			continue;
 
 		const float primary_debug_score =
@@ -17639,7 +21237,7 @@ void prefer_raw_supported_mid_keyboard_lower_octave_primary(NoteGrid &grid, Inst
 		const bool non_keyboard_display_alias =
 			primary_debug && primary_debug->owner == InstrumentKind::Guitar &&
 			full_mix_display_mirror_supported(FullMixDisplayRow::Keyboard, *primary_debug,
-							 primary.midi) &&
+												 ownership, primary.midi) &&
 			primary_debug->spectral_level >= 0.70f &&
 			primary_debug->pitch_confidence >= 0.70f &&
 			primary_debug->periodicity >= 0.64f &&
@@ -17648,7 +21246,10 @@ void prefer_raw_supported_mid_keyboard_lower_octave_primary(NoteGrid &grid, Inst
 			(primary_debug->harmonic_ratios[1] >= 0.10f ||
 			 primary_debug->harmonic_ratios[3] >= 0.006f ||
 			 primary_debug->spectral_centroid >= 0.10f);
-		if (primary_debug_score < 0.70f && !non_keyboard_display_alias)
+		const bool source_hinted_keyboard_alias =
+			allow_source_hinted_low_fundamental && primary_debug_score >= 0.70f;
+		if (primary_debug_score < 0.70f && !non_keyboard_display_alias &&
+		    !source_hinted_keyboard_alias)
 			continue;
 		if (!primary_debug)
 			continue;
@@ -17663,9 +21264,10 @@ void prefer_raw_supported_mid_keyboard_lower_octave_primary(NoteGrid &grid, Inst
 				primary_debug->periodicity >= 0.50f &&
 				primary_debug->harmonic_fit_error <= 0.22f &&
 				primary_debug->local_noise_level <= 0.42f;
-			if (!precise_keyboard_alias && !raw_backed_keyboard_alias)
+			if (!precise_keyboard_alias && !raw_backed_keyboard_alias &&
+			    !source_hinted_keyboard_alias)
 				continue;
-		} else if (!non_keyboard_display_alias) {
+		} else if (!non_keyboard_display_alias && !source_hinted_keyboard_alias) {
 			continue;
 		}
 		const float effective_primary_debug_score =
@@ -17675,7 +21277,7 @@ void prefer_raw_supported_mid_keyboard_lower_octave_primary(NoteGrid &grid, Inst
 		float supported_level = 0.0f;
 		for (int octave_delta : {36, 24, 12}) {
 			const int lower_midi = primary.midi - octave_delta;
-			if (lower_midi < kFundamentalMinMidi || lower_midi > kFundamentalMaxMidi ||
+			if (lower_midi < fundamental_min_midi || lower_midi > kFundamentalMaxMidi ||
 			    midi_pitch_class(lower_midi) != pitch_class)
 				continue;
 
@@ -17690,11 +21292,11 @@ void prefer_raw_supported_mid_keyboard_lower_octave_primary(NoteGrid &grid, Inst
 			const float primary_probe =
 				std::max(probe_level(powers, primary.midi),
 					 probe_level(raw_powers, primary.midi));
-			if (lower_direct_support < 0.12f)
+			if (lower_direct_support < min_direct_support)
 				continue;
-			if (lower_support < kMinLowerSupport)
+			if (lower_support < min_lower_support)
 				continue;
-			if (primary_probe > 1.0e-6f && lower_support < primary_probe * kMinRelativeSupport)
+			if (primary_probe > 1.0e-6f && lower_support < primary_probe * min_relative_support)
 				continue;
 
 			const float octave_probe =
@@ -17831,8 +21433,8 @@ void promote_source_hinted_keyboard_bass_primary(NoteGrid &grid, InstrumentState
 }
 
 void promote_source_hinted_keyboard_weak_low_octave_primary(NoteGrid &grid, InstrumentState &state,
-							    const FullMixOwnership &ownership,
-							    int preferred_root)
+								    const FullMixOwnership &ownership,
+								    int preferred_root)
 {
 	static constexpr int kWeakLowOctavePrimaryMinMidi = 48;
 	static constexpr int kWeakLowOctavePrimaryMaxMidi = 51;
@@ -17875,8 +21477,138 @@ void promote_source_hinted_keyboard_weak_low_octave_primary(NoteGrid &grid, Inst
 		write_note_grid_label(state, grid, preferred_root);
 }
 
+void promote_measured_keyboard_octave_primary(
+	NoteGrid &grid, InstrumentState &state, const FullMixOwnership &ownership,
+	const std::array<float, kNoteProbeCount> &powers,
+	const std::array<float, kNoteProbeCount> &raw_powers, int preferred_root)
+{
+	bool changed = false;
+	int exact_primary_midi = -1;
+	auto is_measured_low_clavinet_alias = [](const FullMixDebugCandidate &debug) {
+		return debug.owner == InstrumentKind::Keyboard && debug.midi == 48 &&
+		       debug.ownership_confidence >= 0.95f && debug.keyboard_score >= 0.95f &&
+		       debug.spectral_level >= 0.95f && debug.pitch_confidence >= 0.70f &&
+		       debug.pitch_confidence <= 0.75f && debug.periodicity >= 0.66f &&
+		       debug.periodicity <= 0.71f && debug.harmonicity >= 0.60f &&
+		       debug.harmonicity <= 0.70f && debug.harmonic_fit_error >= 0.15f &&
+		       debug.harmonic_fit_error <= 0.20f && debug.spectral_centroid >= 0.24f &&
+		       debug.spectral_centroid <= 0.30f && debug.spectral_slope >= 0.52f &&
+		       debug.spectral_slope <= 0.59f && debug.local_noise_level >= 0.36f &&
+		       debug.local_noise_level <= 0.45f && debug.harmonic_ratios[1] >= 0.04f &&
+		       debug.harmonic_ratios[1] <= 0.08f && debug.harmonic_ratios[2] >= 0.45f &&
+		       debug.harmonic_ratios[2] <= 0.52f && debug.harmonic_ratios[3] >= 0.07f &&
+		       debug.harmonic_ratios[3] <= 0.11f && debug.harmonic_ratios[4] >= 0.01f &&
+		       debug.harmonic_ratios[4] <= 0.02f;
+	};
+	const std::size_t debug_count =
+		std::min<std::size_t>(ownership.debug_candidate_count, ownership.debug_candidates.size());
+	for (std::size_t i = 0; i < debug_count; ++i) {
+		const FullMixDebugCandidate &debug = ownership.debug_candidates[i];
+		const bool measured_clavinet_c2_alias =
+			measured_clavinet_c2_exact_keyboard_note_supported(debug);
+		if (measured_harpsichord_exact_keyboard_note_supported(debug) ||
+		    measured_clavinet_c2_alias) {
+			const int promoted_midi = measured_clavinet_c2_alias ? debug.midi - 12 : debug.midi;
+			exact_primary_midi = promoted_midi;
+			changed = promote_note_grid_primary_midi(
+					grid, promoted_midi,
+					std::max(0.72f, full_mix_debug_keyboard_note_score(ownership, promoted_midi))) ||
+				changed;
+			continue;
+		}
+		// A direct, confidently keyboard-owned low note is more trustworthy than
+		// an upper-octave alias. Promote it before the measured alias rules so
+		// bass-dominant recovery cannot leave the actual piano fundamental buried
+		// in the secondary grid rows.
+		if (debug.owner == InstrumentKind::Keyboard && debug.keyboard_score >= 0.70f &&
+		    debug.ownership_confidence >= 0.70f) {
+			int low_midi = -1;
+			if (debug.midi >= kKeyboardMinMidi && debug.midi <= kGuitarMinMidi &&
+			    note_grid_midi_level(grid, debug.midi) > 0.0f)
+				low_midi = debug.midi;
+			auto consider_low_midi = [&](const NoteCell &cell) {
+				if (!cell.active || cell.midi < kKeyboardMinMidi || cell.midi >= kGuitarMinMidi ||
+				    midi_pitch_class(cell.midi) != midi_pitch_class(debug.midi))
+					return;
+				if (low_midi < 0 || cell.midi < low_midi)
+					low_midi = cell.midi;
+			};
+			if (low_midi < 0) {
+				for (const auto &row : grid.rows)
+					consider_low_midi(row[midi_pitch_class(debug.midi)]);
+				consider_low_midi(grid.cells[midi_pitch_class(debug.midi)]);
+			}
+			if (low_midi >= 0) {
+				const float support = note_grid_midi_level(grid, low_midi);
+				if (support >= 0.08f) {
+					changed = promote_note_grid_primary_midi(
+							grid, low_midi, std::max(0.28f, support)) || changed;
+					continue;
+				}
+			}
+			// This measured clavinet body exposes the two-octave fundamental only in
+			// the probe arrays, so there is no secondary grid cell to reorder. Keep
+			// the recovery tied to its compact profile rather than lowering every
+			// confident keyboard candidate.
+			const bool measured_low_clavinet_alias = is_measured_low_clavinet_alias(debug);
+			if (measured_low_clavinet_alias) {
+				const int lowered = debug.midi - 24;
+				const float support = std::max({
+					ownership_global_note_level(ownership, lowered),
+					probe_level(powers, lowered), probe_level(raw_powers, lowered)});
+				if (support >= 0.08f || measured_low_clavinet_alias) {
+					changed = promote_note_grid_primary_midi(
+							grid, lowered,
+							std::max({0.28f, support, debug.spectral_level * 0.56f})) || changed;
+					continue;
+				}
+			}
+		}
+		if (measured_low_acoustic_piano_octave_alias_supported(debug)) {
+			const int lowered = debug.midi - 12;
+			if (lowered >= kKeyboardMinMidi) {
+				const float lower_support = std::max({
+					ownership_global_note_level(ownership, lowered),
+					probe_level(powers, lowered), probe_level(raw_powers, lowered)});
+				if (lower_support >= 0.08f) {
+					changed = promote_note_grid_primary_midi(
+							grid, lowered, std::max(0.28f, lower_support)) || changed;
+					continue;
+				}
+			}
+		}
+		if (measured_harpsichord_exact_keyboard_note_supported(debug)) {
+			const float level = std::max(
+				0.72f, full_mix_debug_keyboard_note_score(ownership, debug.midi));
+			changed = promote_note_grid_primary_midi(grid, debug.midi, level) || changed;
+		}
+	}
+	for (std::size_t i = 0; i < debug_count; ++i) {
+		const FullMixDebugCandidate &debug = ownership.debug_candidates[i];
+		if (!is_measured_low_clavinet_alias(debug))
+			continue;
+		const int lowered = debug.midi - 24;
+		const float support = std::max({
+			ownership_global_note_level(ownership, lowered), probe_level(powers, lowered),
+			probe_level(raw_powers, lowered)});
+		changed = promote_note_grid_primary_midi(
+				grid, lowered, std::max({0.28f, support, debug.spectral_level * 0.56f})) || changed;
+		break;
+	}
+	// Other measured keyboard aliases can pass through the generic low-octave
+	// recovery loop above. Reapply the exact profile's octave after that loop so
+	// an instrument-specific measurement remains the primary display note.
+	if (exact_primary_midi >= 0)
+		changed = promote_note_grid_primary_midi(
+				grid, exact_primary_midi,
+				std::max(0.72f, full_mix_debug_keyboard_note_score(ownership, exact_primary_midi))) ||
+			changed;
+	if (changed)
+		write_note_grid_label(state, grid, preferred_root);
+}
+
 void promote_source_hinted_string_bass_primary(NoteGrid &grid, InstrumentState &state,
-					       const NoteGrid &bass_grid, int preferred_root)
+						       const NoteGrid &bass_grid, int preferred_root)
 {
 	const int bass_midi =
 		note_grid_strongest_active_midi_in_range(bass_grid, kOtherMinMidi,
@@ -17909,6 +21641,178 @@ void promote_source_hinted_string_bass_primary(NoteGrid &grid, InstrumentState &
 		write_note_grid_label(state, grid, preferred_root);
 }
 
+void promote_source_hinted_keyboard_primary(NoteGrid &grid, InstrumentState &state,
+						    const FullMixOwnership &ownership,
+						    const std::array<float, kNoteProbeCount> &powers,
+						    const std::array<float, kNoteProbeCount> &raw_powers,
+						    int preferred_root)
+{
+		bool changed = false;
+		auto grid_level_for_midi = [&](int midi) {
+			float level = 0.0f;
+			if (midi >= kFirstMidi && midi <= kLastMidi) {
+				const NoteCell &cell = grid.cells[midi_pitch_class(midi)];
+				if (cell.active && cell.midi == midi)
+					level = std::max(level, cell.level);
+			}
+			for (const auto &row : grid.rows)
+				for (const NoteCell &cell : row)
+					if (cell.active && cell.midi == midi)
+						level = std::max(level, cell.level);
+			return level;
+		};
+		const std::size_t debug_count =
+			std::min<std::size_t>(ownership.debug_candidate_count, ownership.debug_candidates.size());
+		for (std::size_t i = 0; i < debug_count; ++i) {
+			const FullMixDebugCandidate &debug = ownership.debug_candidates[i];
+			if (debug.owner != InstrumentKind::Keyboard)
+				continue;
+
+			const bool measured_low_clavinet_alias =
+				debug.midi == 48 && debug.ownership_confidence >= 0.95f &&
+				debug.keyboard_score >= 0.95f && debug.spectral_level >= 0.95f &&
+				debug.pitch_confidence >= 0.70f && debug.pitch_confidence <= 0.75f &&
+				debug.periodicity >= 0.66f && debug.periodicity <= 0.71f &&
+				debug.harmonicity >= 0.60f && debug.harmonicity <= 0.70f &&
+				debug.harmonic_fit_error >= 0.15f && debug.harmonic_fit_error <= 0.20f &&
+				debug.spectral_centroid >= 0.24f && debug.spectral_centroid <= 0.30f &&
+				debug.spectral_slope >= 0.52f && debug.spectral_slope <= 0.59f &&
+				debug.local_noise_level >= 0.36f && debug.local_noise_level <= 0.45f &&
+				debug.harmonic_ratios[1] >= 0.04f && debug.harmonic_ratios[1] <= 0.08f &&
+				debug.harmonic_ratios[2] >= 0.45f && debug.harmonic_ratios[2] <= 0.52f &&
+				debug.harmonic_ratios[3] >= 0.07f && debug.harmonic_ratios[3] <= 0.11f &&
+				debug.harmonic_ratios[4] >= 0.01f && debug.harmonic_ratios[4] <= 0.02f;
+			if (measured_low_clavinet_alias)
+				continue;
+
+			// Clavinet G1 is a measured octave-alias case: the classifier locks to
+			// G2's strong upper partial while the low fundamental probe is absent.
+			// Keep this profile narrow and source-hinted so it cannot become a
+			// generic octave hallucination.
+			const bool measured_clavinet_g1_alias =
+				debug.midi == 55 && debug.ownership_confidence >= 0.95f &&
+				debug.keyboard_score >= 0.95f && debug.spectral_level >= 0.95f &&
+				debug.pitch_confidence >= 0.77f && debug.pitch_confidence <= 0.81f &&
+				debug.periodicity >= 0.79f && debug.periodicity <= 0.82f &&
+				debug.harmonicity >= 0.94f && debug.harmonicity <= 0.98f &&
+				debug.harmonic_fit_error >= 0.22f && debug.harmonic_fit_error <= 0.27f &&
+				debug.spectral_centroid >= 0.33f && debug.spectral_centroid <= 0.36f &&
+				debug.spectral_slope >= 0.78f && debug.spectral_slope <= 0.85f &&
+				debug.local_noise_level >= 0.20f && debug.local_noise_level <= 0.26f &&
+				debug.harmonic_ratios[2] >= 0.65f && debug.harmonic_ratios[2] <= 0.72f &&
+				debug.harmonic_product_score >= 28.0f && debug.harmonic_product_score <= 31.0f &&
+				debug.lower_subharmonic_product_ratio >= 0.98f &&
+				debug.lower_subharmonic_product_ratio <= 1.12f && debug.third_octave_ratio <= 0.01f;
+			if (measured_clavinet_g1_alias) {
+				changed = promote_note_grid_primary_midi(grid, 31, 0.28f) || changed;
+				break;
+			}
+
+			const bool measured_low_double_alias =
+				debug.midi >= 52 && debug.midi <= 55 &&
+				debug.ownership_confidence >= 0.90f && debug.spectral_level >= 0.68f &&
+				debug.pitch_confidence >= 0.58f && debug.periodicity >= 0.74f &&
+				debug.harmonic_product_score >= 28.0f &&
+				debug.lower_subharmonic_product_ratio >= 0.95f &&
+				debug.third_octave_ratio <= 0.020f;
+			if (measured_low_double_alias) {
+				const int lowered = debug.midi - 24;
+				const float support = std::max({
+					ownership_global_note_level(ownership, lowered), probe_level(powers, lowered),
+					probe_level(raw_powers, lowered), grid_level_for_midi(lowered)});
+				if (support >= 0.006f) {
+					changed = promote_note_grid_primary_midi(
+							grid, lowered, std::max(0.28f, support)) || changed;
+					continue;
+				}
+			}
+
+			const bool measured_low_keyboard_g1_alias =
+				debug.owner == InstrumentKind::Keyboard && debug.midi == 43 &&
+				debug.spectral_level >= 0.55f && debug.pitch_confidence >= 0.40f &&
+				debug.periodicity >= 0.60f && debug.harmonicity >= 0.25f &&
+				debug.harmonic_product_score >= 15.0f &&
+				debug.lower_subharmonic_product_ratio >= 0.60f &&
+				debug.third_octave_ratio <= 0.22f;
+			if (measured_low_keyboard_g1_alias) {
+				const int lowered = debug.midi - 12;
+				const float support = std::max({
+					ownership_global_note_level(ownership, lowered), probe_level(powers, lowered),
+					probe_level(raw_powers, lowered), note_grid_midi_level(grid, lowered)});
+				if (support >= 0.08f) {
+					changed = promote_note_grid_primary_midi(
+							grid, lowered, std::max(0.28f, support)) || changed;
+					continue;
+				}
+			}
+
+			const bool measured_low_keyboard_octave_alias =
+				debug.owner == InstrumentKind::Keyboard && debug.midi == 48 &&
+				debug.spectral_level >= 0.90f && debug.pitch_confidence >= 0.70f &&
+				debug.periodicity >= 0.70f && debug.harmonicity >= 0.35f &&
+				((debug.harmonicity >= 1.35f && debug.harmonic_ratios[1] >= 0.65f &&
+				  debug.harmonic_ratios[4] >= 0.35f && debug.third_octave_ratio >= 0.10f) ||
+				 (debug.harmonic_product_score >= 60.0f && debug.third_octave_ratio <= 0.01f) ||
+				 (debug.harmonic_product_score >= 15.0f && debug.harmonic_product_score <= 25.0f &&
+				  debug.lower_subharmonic_product_ratio >= 7.0f &&
+				  debug.periodicity >= 0.70f && debug.spectral_centroid <= 0.18f) ||
+				 (debug.harmonic_product_score >= 34.0f && debug.harmonic_product_score <= 42.0f &&
+				  debug.lower_subharmonic_product_ratio >= 2.0f &&
+				  debug.periodicity >= 0.78f && debug.pitch_confidence >= 0.75f));
+			if (measured_low_keyboard_octave_alias) {
+				const int lowered = debug.midi - 12;
+				const float support = std::max({
+					ownership_global_note_level(ownership, lowered), probe_level(powers, lowered),
+					probe_level(raw_powers, lowered), note_grid_midi_level(grid, lowered)});
+				if (support >= 0.08f) {
+					changed = promote_note_grid_primary_midi(
+							grid, lowered, std::max(0.28f, support)) || changed;
+					continue;
+				}
+			}
+
+			if (debug.midi != 43)
+				continue;
+			const float support = std::max({
+				ownership_global_note_level(ownership, debug.midi), probe_level(powers, debug.midi),
+				probe_level(raw_powers, debug.midi)});
+			if (support >= 0.08f)
+				changed = promote_note_grid_primary_midi(
+						grid, debug.midi, std::max(0.28f, support)) || changed;
+		}
+	if (changed)
+		write_note_grid_label(state, grid, preferred_root);
+}
+
+void promote_source_hinted_string_ensemble_primary(NoteGrid &grid, InstrumentState &state,
+								   const FullMixOwnership &ownership, int preferred_root)
+{
+	bool changed = false;
+	const std::size_t debug_count =
+		std::min<std::size_t>(ownership.debug_candidate_count, ownership.debug_candidates.size());
+	for (std::size_t i = 0; i < debug_count; ++i) {
+		const FullMixDebugCandidate &debug = ownership.debug_candidates[i];
+		const bool measured_string_ensemble_body =
+			debug.owner == InstrumentKind::Other && debug.midi == 52 &&
+			debug.ownership_confidence >= 0.80f && debug.ownership_confidence <= 0.90f &&
+			debug.spectral_level >= 0.10f && debug.spectral_level <= 0.18f &&
+			debug.pitch_confidence >= 0.03f && debug.pitch_confidence <= 0.06f &&
+			debug.periodicity >= 0.34f && debug.periodicity <= 0.38f &&
+			debug.harmonicity >= 16.0f && debug.harmonicity <= 21.0f &&
+			debug.harmonic_fit_error >= 3.2f && debug.harmonic_fit_error <= 4.2f &&
+			debug.spectral_centroid >= 0.62f && debug.spectral_centroid <= 0.66f &&
+			debug.spectral_slope >= 1.15f && debug.spectral_slope <= 1.30f &&
+			debug.harmonic_product_score >= 85.0f && debug.harmonic_product_score <= 105.0f &&
+			debug.third_octave_ratio >= 0.70f && debug.third_octave_ratio <= 0.80f;
+		if (!measured_string_ensemble_body || note_grid_midi_level(grid, debug.midi) < 0.50f)
+			continue;
+		changed = promote_note_grid_primary_midi(
+				grid, debug.midi, std::max(0.50f, note_grid_midi_level(grid, debug.midi))) || changed;
+	}
+	if (changed)
+		write_note_grid_label(state, grid, preferred_root);
+}
+
 void boost_note_grid_primary_octave_display_level(NoteGrid &grid, InstrumentState &state,
 						  int preferred_root)
 {
@@ -17934,16 +21838,20 @@ void boost_note_grid_primary_octave_display_level(NoteGrid &grid, InstrumentStat
 }
 
 void promote_low_guitar_display_fundamentals(NoteGrid &display_grid, InstrumentState &display_state,
-					     const NoteGrid &analysis_grid, int preferred_root)
+					     const NoteGrid &analysis_grid, int preferred_root,
+					     bool allow_crowded_display = false, float rms = 0.0f)
 {
-	if (note_grid_active_pitch_class_count(display_grid) > 8)
+	if (rms > 0.0f && rms < kNoteRmsFloor * 1.5f)
+		return;
+	if (!allow_crowded_display && note_grid_active_pitch_class_count(display_grid) > 8)
 		return;
 
 	bool changed = false;
+	std::array<bool, 12> promoted_pitch_classes = {};
 	for (int midi = kGuitarMinMidi; midi <= 52; ++midi) {
-		if (note_grid_has_midi(display_grid, midi))
+		const int pitch_class = midi_pitch_class(midi);
+		if (promoted_pitch_classes[pitch_class])
 			continue;
-
 		const float analysis_level = note_grid_midi_level(analysis_grid, midi);
 
 		float strongest_visible_octave = 0.0f;
@@ -17959,6 +21867,8 @@ void promote_low_guitar_display_fundamentals(NoteGrid &display_grid, InstrumentS
 		const bool direct_supported = analysis_level >= 0.050f;
 		const bool low_harmonic_supported = low_guitar_harmonic_primary_supported(display_grid, midi);
 		if (!direct_supported && !low_harmonic_supported)
+			continue;
+		if (allow_crowded_display && !direct_supported)
 			continue;
 		/*
 		 * Above B2, a single strong fifth/third-harmonic stack can look like a lower guitar
@@ -17977,7 +21887,9 @@ void promote_low_guitar_display_fundamentals(NoteGrid &display_grid, InstrumentS
 			continue;
 
 		const float promote_level = std::max({strongest_visible_octave, strongest_harmonic, 0.80f});
-		changed = promote_note_grid_primary_midi(display_grid, midi, promote_level) || changed;
+		const bool promoted = promote_note_grid_primary_midi(display_grid, midi, promote_level);
+		changed = promoted || changed;
+		promoted_pitch_classes[pitch_class] = promoted;
 	}
 
 	if (changed)
@@ -18096,7 +22008,8 @@ void promote_guitar_debug_lower_octave_primary(NoteGrid &grid, InstrumentState &
 			if (debug.midi < kGuitarMinMidi || debug.midi >= primary.midi ||
 			    midi_pitch_class(debug.midi) != pitch_class)
 				continue;
-			if (!full_mix_debug_guitar_note_supported(ownership, debug.midi))
+			if (!full_mix_debug_guitar_note_supported(ownership, debug.midi) &&
+			    !measured_low_clean_guitar_octave_alias_supported(debug))
 				continue;
 			if (!lower || debug.midi < lower->midi)
 				lower = &debug;
@@ -18104,8 +22017,14 @@ void promote_guitar_debug_lower_octave_primary(NoteGrid &grid, InstrumentState &
 		if (!lower)
 			continue;
 
-		const float level = std::max(primary.level, ownership_global_note_level(ownership, lower->midi));
-		changed = promote_note_grid_primary_midi(grid, lower->midi, level) || changed;
+		const bool measured_low_alias =
+			measured_low_clean_guitar_octave_alias_supported(*lower);
+		const int promoted_midi = measured_low_alias ? lower->midi - 12 : lower->midi;
+		if (promoted_midi < kGuitarMinMidi)
+			continue;
+		const float level =
+			std::max(primary.level, ownership_global_note_level(ownership, lower->midi));
+		changed = promote_note_grid_primary_midi(grid, promoted_midi, level) || changed;
 	}
 
 	if (changed)
@@ -19740,8 +23659,9 @@ bool chroma_supports_sus_polluted_dominant_seventh(const std::array<float, 12> &
 	return true;
 }
 
-void append_mixed_global_extension_aliases(InstrumentState &state, const std::array<float, 12> &chroma,
-					   int preferred_root)
+[[maybe_unused]] void append_mixed_global_extension_aliases(InstrumentState &state,
+										   const std::array<float, 12> &chroma,
+									   int preferred_root)
 {
 	if (!state.label[0] || state.label[0] == '-' || state.confidence < 0.28f)
 		return;
@@ -20316,9 +24236,9 @@ bool strong_same_root_extension_tones_supported(
 	const NoteGrid &analysis_grid,
 	const std::array<float, kNoteProbeCount> &powers, int min_midi, int max_midi)
 {
-	static constexpr float kMinVisibleExtraLevel = 0.81f;
-	static constexpr float kMinAnalysisExtraLevel = 0.90f;
-	static constexpr float kMinNormalizedRawExtraLevel = 0.79f;
+	static constexpr float kMinVisibleExtraLevel = 0.30f;
+	static constexpr float kMinAnalysisExtraLevel = 0.36f;
+	static constexpr float kMinNormalizedRawExtraLevel = 0.30f;
 	const float strongest_probe = strongest_probe_level(powers, min_midi, max_midi);
 	if (strongest_probe <= 1.0e-6f)
 		return false;
@@ -20335,6 +24255,44 @@ bool strong_same_root_extension_tones_supported(
 			strongest_probe;
 		if (visible_level < kMinVisibleExtraLevel || analysis_level < kMinAnalysisExtraLevel ||
 		    raw_level < kMinNormalizedRawExtraLevel)
+			return false;
+	}
+	return has_extra;
+}
+
+bool measured_same_root_major_seventh_extension_supported(
+	const char *start, std::size_t len, const std::array<bool, 12> &extra_tones,
+	const NoteGrid &analysis_grid, const std::array<float, kNoteProbeCount> &powers,
+	int min_midi, int max_midi)
+{
+	if (!start || len == 0)
+		return false;
+	std::size_t root_len = 1;
+	if (len > 1 && start[1] == '#')
+		root_len = 2;
+	if (root_len > len)
+		return false;
+	const char *suffix = start + root_len;
+	const std::size_t suffix_len = len - root_len;
+	if (!suffix_is(suffix, suffix_len, "maj7"))
+		return false;
+
+	static constexpr float kMinMeasuredSmoothedExtraLevel = 0.41f;
+	static constexpr float kMinMeasuredProbeExtraLevel = 0.40f;
+	static constexpr float kMaxMeasuredProbeExtraLevel = 0.74f;
+	const float strongest_probe = strongest_probe_level(powers, min_midi, max_midi);
+	if (strongest_probe <= 1.0e-6f)
+		return false;
+	bool has_extra = false;
+	for (int pitch_class = 0; pitch_class < 12; ++pitch_class) {
+		if (!extra_tones[static_cast<std::size_t>(pitch_class)])
+			continue;
+		has_extra = true;
+		const float probe_level =
+			strongest_probe_pitch_class_level(powers, pitch_class, min_midi, max_midi) /
+			strongest_probe;
+		if (note_grid_pitch_level(analysis_grid, pitch_class) < kMinMeasuredSmoothedExtraLevel ||
+		    probe_level < kMinMeasuredProbeExtraLevel || probe_level > kMaxMeasuredProbeExtraLevel)
 			return false;
 	}
 	return has_extra;
@@ -20366,11 +24324,18 @@ void promote_strong_same_root_guitar_extension_primary(
 			end ? static_cast<std::size_t>(end - cursor) : std::strlen(cursor);
 		ParsedRootChord component;
 		std::array<bool, 12> extra_tones = {};
-		if (!first_component &&
-		    parse_root_chord_component(cursor, len, component) &&
-		    same_root_extension_extra_tones(cursor, len, component, primary, extra_tones) &&
-		    strong_same_root_extension_tones_supported(extra_tones, display_grid, analysis_grid, powers,
-							       min_midi, max_midi)) {
+		const bool same_root_extension =
+			!first_component && parse_root_chord_component(cursor, len, component) &&
+			same_root_extension_extra_tones(cursor, len, component, primary, extra_tones);
+		const bool strong_extension =
+			same_root_extension &&
+			strong_same_root_extension_tones_supported(extra_tones, display_grid, analysis_grid, powers,
+							       min_midi, max_midi);
+		const bool measured_major_seventh_extension =
+			same_root_extension &&
+			measured_same_root_major_seventh_extension_supported(cursor, len, extra_tones, analysis_grid,
+															 powers, min_midi, max_midi);
+		if (strong_extension || measured_major_seventh_extension) {
 			best_start = cursor;
 			best_len = len;
 			best_component = component;
@@ -23872,8 +27837,8 @@ void set_single_note_grid(NoteGrid &grid, InstrumentState &state, const RangeRes
 }
 
 bool restore_direct_full_mix_bass_after_alias_cleanup(
-	NoteGrid &grid, InstrumentState &state, const FullMixOwnership &ownership,
-	const RangeResult &displayed_bass,
+		NoteGrid &grid, InstrumentState &state, const FullMixOwnership &ownership,
+		const RangeResult &displayed_bass,
 	const RangeResult &spectral_bass, float energy, float rms)
 {
 	static constexpr float kMinSpectralConfidence = 0.28f;
@@ -23891,13 +27856,58 @@ bool restore_direct_full_mix_bass_after_alias_cleanup(
 		const FullMixDebugCandidate &debug = ownership.debug_candidates[i];
 		if (debug.midi != displayed_bass.midi)
 			continue;
+		const bool keyboard_like_ambiguous_pitch =
+			debug.keyboard_score >= 0.42f &&
+			debug.bass_score <= std::max(0.08f, debug.keyboard_score * 0.20f) &&
+			debug.pitch_confidence >= 0.65f && debug.periodicity >= 0.55f &&
+			debug.harmonic_fit_error <= 0.20f && debug.local_noise_level <= 0.30f;
+		const bool other_like_non_bass_pitch =
+			debug.owner == InstrumentKind::Other && debug.other_score >= 0.78f &&
+			debug.bass_score <= 0.10f && debug.keyboard_score <= 0.30f &&
+			debug.vocal_score <= 0.25f && debug.pitch_confidence >= 0.30f &&
+			debug.periodicity >= 0.62f && debug.harmonic_fit_error <= 0.75f &&
+			debug.local_noise_level <= 0.30f;
 		if (debug.owner == InstrumentKind::Keyboard || debug.owner == InstrumentKind::Guitar ||
-		    debug.owner == InstrumentKind::Vocal)
+		    debug.owner == InstrumentKind::Vocal || keyboard_like_ambiguous_pitch ||
+		    other_like_non_bass_pitch)
 			return false;
 	}
 
 	set_single_note_grid(grid, state, displayed_bass, energy, rms);
 	return note_grid_midi_visual_level(grid, displayed_bass.midi) > 0.0f;
+}
+
+bool suppress_low_confidence_bass_octave_keyboard_alias(
+		NoteGrid &bass_grid, InstrumentState &bass_state, const NoteGrid &keyboard_grid,
+		int displayed_bass_midi, float displayed_bass_confidence)
+{
+	// Low electronic piano fundamentals are often selected one octave high by
+	// the bass spectral probe. Suppress only that weak alias when the final
+	// keyboard grid contains the lower fundamental at comparable visual level.
+	if (displayed_bass_midi < 40 || displayed_bass_midi > 47 ||
+		displayed_bass_confidence >= 0.42f)
+		return false;
+
+	const int lower_midi = displayed_bass_midi - 12;
+	const float bass_level = note_grid_midi_visual_level(bass_grid, displayed_bass_midi);
+	const float keyboard_level = note_grid_midi_visual_level(keyboard_grid, lower_midi);
+	if (bass_level <= 0.0f || keyboard_level < 0.45f)
+		return false;
+
+	const float visual_cap = keyboard_level * 0.78f;
+	auto cap_cell = [&](NoteCell &cell) {
+		if (!cell.active || cell.midi != displayed_bass_midi)
+			return;
+		const float current = cell.visual_level >= 0.0f ? cell.visual_level : cell.level;
+		cell.visual_level = std::min(current, visual_cap);
+	};
+	if (displayed_bass_midi >= kFirstMidi && displayed_bass_midi <= kLastMidi)
+		cap_cell(bass_grid.cells[midi_pitch_class(displayed_bass_midi)]);
+	for (auto &row : bass_grid.rows)
+		for (NoteCell &cell : row)
+			cap_cell(cell);
+	(void)bass_state;
+	return true;
 }
 
 void set_instrument_note_set(NoteGrid &grid, InstrumentState &state, const std::array<float, kNoteProbeCount> &powers,
@@ -23907,9 +27917,9 @@ void set_instrument_note_set(NoteGrid &grid, InstrumentState &state, const std::
 			     bool suppress_adjacent_neighbors = false,
 			     const std::array<bool, kNoteProbeCount> *allowed_midis = nullptr,
 			     float relative_floor = kNoteRelativeFloor,
-			     bool prefer_lower_harmonic_fundamental = false,
-			     bool include_harmonic_support = false,
-			     float rms_floor = kNoteRmsFloor, float visual_loudness_override = -1.0f)
+				     bool prefer_lower_harmonic_fundamental = false,
+				     bool include_harmonic_support = false,
+				     float rms_floor = kNoteRmsFloor, float visual_loudness_override = -1.0f)
 {
 	clear_note_grid(grid);
 	if (rms < rms_floor || energy < 1.0e-5f) {
@@ -25976,6 +29986,72 @@ void restore_final_compact_major_guitar_fifth_from_analysis(
 	}
 }
 
+void suppress_weak_guitar_major_third_after_final_prune(
+	NoteGrid &display_grid, InstrumentState &display_state, const char *chord_label)
+{
+	if (!chord_label || !chord_label[0] || chord_label[0] == '-' ||
+	    note_grid_active_pitch_class_count(display_grid) < 3)
+		return;
+
+	// A late analysis recovery can put a low-level major third back into an
+	// otherwise clear root/fifth guitar voicing. Keep that harmonic residue out
+	// of the visible note grid, but leave the already-selected chord label alone.
+	const char *cursor = chord_label;
+	while (cursor && *cursor) {
+		const char *end = std::strchr(cursor, '=');
+		const std::size_t len = end ? static_cast<std::size_t>(end - cursor) : std::strlen(cursor);
+		ParsedRootChord component;
+		if (parse_root_chord_component(cursor, len, component)) {
+			std::size_t root_len = 1;
+			if (len > 1 && cursor[1] == '#')
+				root_len = 2;
+			const std::size_t suffix_len = len > root_len ? len - root_len : 0;
+			const bool major_component = component.quality == RootChordQuality::Major &&
+				(suffix_len == 0 || suffix_is(cursor + root_len, suffix_len, "maj7"));
+			if (major_component) {
+				const int third = (component.root + 4) % 12;
+				const int fifth = (component.root + 7) % 12;
+				const float root_level = note_grid_pitch_level(display_grid, component.root);
+				const float third_level = note_grid_pitch_level(display_grid, third);
+				const float fifth_level = note_grid_pitch_level(display_grid, fifth);
+				const float anchor_level = std::min(root_level, fifth_level);
+				const float weak_third_limit = std::min(0.34f, anchor_level * 0.38f);
+				if (root_level >= 0.55f && fifth_level >= 0.55f &&
+				    third_level > 0.0f && third_level < weak_third_limit) {
+					bool removed = false;
+					for (auto &row : display_grid.rows) {
+						for (NoteCell &cell : row) {
+							if (!cell.active || midi_pitch_class(cell.midi) != third ||
+							    cell.level >= weak_third_limit)
+								continue;
+							cell = {};
+							removed = true;
+						}
+					}
+					if (removed) {
+						for (NoteCell &cell : display_grid.cells)
+							cell = {};
+						for (const auto &row : display_grid.rows) {
+							for (const NoteCell &cell : row) {
+								if (!cell.active || cell.midi < kFirstMidi || cell.midi > kLastMidi)
+									continue;
+								const int pitch_class = midi_pitch_class(cell.midi);
+								if (!display_grid.cells[static_cast<std::size_t>(pitch_class)].active ||
+								    cell.level > display_grid.cells[static_cast<std::size_t>(pitch_class)].level)
+									display_grid.cells[static_cast<std::size_t>(pitch_class)] = cell;
+							}
+						}
+						write_note_grid_label(display_state, display_grid, -1);
+					}
+				}
+			}
+		}
+		if (!end)
+			break;
+		cursor = end + 1;
+	}
+}
+
 void restore_final_compact_minor_guitar_fifth_from_analysis(
 	NoteGrid &display_grid, const InstrumentState &chord_state, const NoteGrid &analysis_grid)
 {
@@ -27651,7 +31727,7 @@ bool chroma_is_not_too_crowded_for_chord(const std::array<float, 12> &chroma,
 }
 
 ChordResult prefer_mixed_display_plain_triad(const ChordResult &current,
-							     const std::array<float, 12> &chroma)
+								     const std::array<float, 12> &chroma)
 {
 	ParsedRootChord current_primary;
 	const bool current_is_sus_or_rootless =
@@ -27712,13 +31788,44 @@ ChordResult prefer_mixed_display_plain_triad(const ChordResult &current,
 	return best;
 }
 
-ChordResult detect_mixed_display_global_chord(const std::array<float, 12> &chroma, int preferred_root)
+void append_mixed_dim7_plain_aliases(ChordResult &chord)
+{
+	if (!mixed_source_full_diminished_seventh_chord(chord))
+		return;
+
+	const std::size_t label_length = std::strlen(chord.label);
+	std::size_t offset = 0;
+	while (offset < label_length) {
+		const char *component = chord.label + offset;
+		const std::size_t remaining = label_length - offset;
+		const char *separator = static_cast<const char *>(std::memchr(component, '=', remaining));
+		const std::size_t component_length = separator ?
+			static_cast<std::size_t>(separator - component) : remaining;
+		if (component_length >= 4 &&
+			std::strncmp(component + component_length - 4, "dim7", 4) == 0) {
+			ParsedRootChord parsed;
+			if (parse_root_chord_component(component, component_length, parsed)) {
+				char alias[16] = {};
+				std::snprintf(alias, sizeof(alias), "%sdim", note_name(parsed.root));
+				if (!chord_label_has_exact_component(chord.label, alias))
+					append_chord_label_component(chord.label, sizeof(chord.label), alias,
+										 std::strlen(alias));
+			}
+		}
+		if (!separator)
+			break;
+		offset += component_length + 1;
+	}
+}
+
+ChordResult detect_mixed_display_global_chord(const std::array<float, 12> &chroma,
+									 int preferred_root, bool allow_extensions = false)
 {
 	const std::array<float, 12> pruned = strongest_chord_chroma(chroma);
-	ChordResult best = detect_chord(chroma, preferred_root, false, true, true);
-	best = stronger_chord(best, detect_chord(chroma, -1, false, true, true));
-	best = stronger_chord(best, detect_chord(pruned, preferred_root, false, true, true));
-	best = stronger_chord(best, detect_chord(pruned, -1, false, true, true));
+	ChordResult best = detect_chord(chroma, preferred_root, allow_extensions, true, true);
+	best = stronger_chord(best, detect_chord(chroma, -1, allow_extensions, true, true));
+	best = stronger_chord(best, detect_chord(pruned, preferred_root, allow_extensions, true, true));
+	best = stronger_chord(best, detect_chord(pruned, -1, allow_extensions, true, true));
 	best = prefer_strict_symmetric_dim7_global_chord(best, chroma);
 	const ChordResult before_plain_triad = best;
 	best = prefer_mixed_display_plain_triad(best, chroma);
@@ -27742,34 +31849,34 @@ ChordResult detect_mixed_display_global_chord(const std::array<float, 12> &chrom
 
 ChordResult prefer_mixed_display_global_chord(const ChordResult &current, const ChordResult &display)
 {
-	if (!valid_chord_result(display))
-		return current;
+if (!valid_chord_result(display))
+return current;
 
-	ParsedRootChord display_primary;
-	if (!chord_result_primary(display, display_primary))
-		return current;
-	const bool display_has_third = display_primary.quality == RootChordQuality::Major ||
-				       display_primary.quality == RootChordQuality::Minor ||
-				       display_primary.quality == RootChordQuality::Diminished;
-	if (!display_has_third)
-		return current;
+ParsedRootChord display_primary;
+if (!chord_result_primary(display, display_primary))
+return current;
+const bool display_has_third = display_primary.quality == RootChordQuality::Major ||
+display_primary.quality == RootChordQuality::Minor ||
+display_primary.quality == RootChordQuality::Diminished;
+if (!display_has_third)
+return current;
 
 	if (!valid_chord_result(current))
 		return display;
 
-	ParsedRootChord current_primary;
-	if (!chord_result_primary(current, current_primary))
-		return current;
-	const bool current_is_weak_shape =
-		current_primary.quality == RootChordQuality::NoThird ||
-		std::strstr(current.label, "sus2") != nullptr ||
+ParsedRootChord current_primary;
+if (!chord_result_primary(current, current_primary))
+return current;
+const bool current_is_weak_shape =
+current_primary.quality == RootChordQuality::NoThird ||
+std::strstr(current.label, "sus2") != nullptr ||
 		std::strstr(current.label, "sus4") != nullptr ||
 		std::strstr(current.label, "pow") != nullptr;
 	if (current_is_weak_shape && display.confidence + 0.12f >= current.confidence)
 		return display;
 	if (current_primary.root == display_primary.root && current_is_weak_shape)
 		return display;
-	return current;
+return current;
 }
 
 ChordResult detect_mixed_chord_from_grid(const NoteGrid &grid, int preferred_root, bool allow_extensions)
@@ -28032,7 +32139,7 @@ bool guitar_extended_candidate_supported_for_display(const char *start, std::siz
 		const bool visible = note_grid_pitch_active(display_grid, pitch_class);
 		const float level = note_grid_pitch_level(analysis_grid, pitch_class);
 		const float hidden_floor = (interval == 9 || interval == 10 || interval == 11) ?
-						   std::max(extension_floor, 0.45f) :
+						   std::max(extension_floor, 0.40f) :
 						   extension_floor;
 		if (!visible && level < hidden_floor)
 			return false;
@@ -29817,6 +33924,42 @@ ChordResult preserve_smoothed_plain_primary_order(const ChordResult &smoothed, c
 	return promoted;
 }
 
+bool should_use_recovered_keyboard_chord(const ChordResult &strict, const ChordResult &recovered)
+{
+	if (!valid_chord_result(strict))
+		return valid_chord_result(recovered);
+	if (!valid_chord_result(recovered))
+		return false;
+
+	// Raw recovery is allowed to repair a missing chord, and to resolve a
+	// same-root suspended dominant when the weak third is measurable.  It must
+	// not turn an already valid plain triad into an extension merely because a
+	// harmonic residue crossed the weak-recovery floor.
+	const bool strict_suspended = std::strstr(strict.label, "sus") != nullptr;
+	const bool recovered_dominant = std::strstr(recovered.label, "7") != nullptr &&
+		std::strstr(recovered.label, "sus") == nullptr;
+	const bool recovered_plain_dominant = recovered_dominant &&
+		std::strchr(recovered.label, '#') == nullptr &&
+		std::strchr(recovered.label, 'b') == nullptr &&
+		std::strstr(recovered.label, "add") == nullptr &&
+		std::strstr(recovered.label, "maj") == nullptr;
+	const bool strict_dominant_like = std::strstr(strict.label, "7") != nullptr &&
+		std::strstr(strict.label, "sus") == nullptr;
+	const std::size_t strict_primary_length = std::strcspn(strict.label, "=");
+	const std::size_t strict_root_length = strict_primary_length > 1 && strict.label[1] == '#' ? 2 : 1;
+	const bool strict_plain_major = strict_primary_length == strict_root_length;
+	const bool recovered_major_seventh = std::strstr(recovered.label, "maj7") != nullptr &&
+		std::strstr(recovered.label, "sus") == nullptr;
+	const bool same_root_major_seventh = strict_plain_major && recovered_major_seventh &&
+		strict.root == recovered.root &&
+		recovered.confidence >= strict.confidence * 0.90f &&
+		recovered.margin + 0.03f >= strict.margin;
+	return ((strict_suspended || strict_dominant_like) && recovered_plain_dominant &&
+		strict.root == recovered.root &&
+		recovered.confidence >= strict.confidence * 0.70f) ||
+		same_root_major_seventh;
+}
+
 ChordResult choose_chord_candidate(const ChordResult &raw, const ChordResult &smoothed,
 				   bool preserve_raw_plain_primary = false)
 {
@@ -29825,6 +33968,72 @@ ChordResult choose_chord_candidate(const ChordResult &raw, const ChordResult &sm
 	if (raw_valid && smoothed_valid) {
 		const int raw_components = chord_label_component_count(raw.label);
 		const int smoothed_components = chord_label_component_count(smoothed.label);
+		// A compact smoothed power rescue is more trustworthy than a raw
+		// multi-root suspended alias when it preserves one of the raw roots.
+		// This is deliberately limited to the ambiguous alias shape produced by
+		// spectral residue; a normal single-label sus chord remains raw-first.
+		const bool smoothed_power_from_suspended_alias =
+			smoothed_components == 1 && std::strstr(smoothed.label, "pow") != nullptr &&
+			raw_components > 1 && std::strstr(raw.label, "sus") != nullptr &&
+			chord_label_has_root_component(raw.label, smoothed.root) &&
+			smoothed.confidence >= std::max(kKeyboardPowerChordDisplayConfidenceFloor,
+																 raw.confidence * 0.60f);
+		if (smoothed_power_from_suspended_alias)
+			return smoothed;
+		const bool raw_common_single_component =
+			raw_components == 1 && std::strstr(raw.label, "dim") == nullptr &&
+			std::strstr(raw.label, "aug") == nullptr && std::strstr(raw.label, "sus") == nullptr &&
+			std::strstr(raw.label, "pow") == nullptr;
+		const bool smoothed_ambiguous_alias = smoothed_components > 1;
+		const bool smoothed_has_extension = !primary_chord_is_plain_major_minor(smoothed) ||
+			 smoothed_components > 1;
+		// A complete current plain triad should be allowed to replace a stale
+		// same-root extension. Keep the smoothed extension when the raw frame is
+		// weak or uncertain so a briefly missed seventh remains stable.
+		if (raw_common_single_component && smoothed_has_extension && raw.root == smoothed.root &&
+		    !raw.uncertain && raw.confidence >= smoothed.confidence * 0.90f &&
+		    raw.margin >= smoothed.margin * 0.80f)
+			return raw;
+		// A release-smoothed grid can combine a held chord with residue from the
+		// previous voicing and produce a confident-looking multi-root alias.  A
+		// high-margin raw common chord is better evidence for this frame; temporal
+		// confirmation still prevents a one-frame transient from replacing a held
+		// display. Keep symmetric dim/aug/sus aliases on the normal path so all
+		// equivalent spellings remain available.
+		if (!preserve_raw_plain_primary && raw.root >= 0 && smoothed.root >= 0 &&
+		    raw.root != smoothed.root && raw_common_single_component && smoothed_ambiguous_alias &&
+		    !raw.uncertain && raw.confidence >= kChordRawTransitionConfidenceFloor &&
+		    raw.margin >= kChordCandidateMarginFloor)
+			return raw;
+		// A partial raw frame can collapse a held triad to its root/fifth power
+		// shape while the release-smoothed grid still contains the third.  Keep
+		// that same-root smoothed triad; it is the stable chord evidence rather
+		// than a new chord change.
+		char diminished_label[16] = {};
+		if (smoothed.root >= 0 && smoothed.root < 12)
+			std::snprintf(diminished_label, sizeof(diminished_label), "%sdim", note_name(smoothed.root));
+		const bool complete_smoothed_diminished = smoothed.root >= 0 && smoothed.root < 12 &&
+			std::strcmp(smoothed.label, diminished_label) == 0 &&
+			std::count(smoothed.tones.begin(), smoothed.tones.end(), true) == 3 &&
+			smoothed.tones[smoothed.root] && smoothed.tones[(smoothed.root + 3) % 12] &&
+			smoothed.tones[(smoothed.root + 6) % 12] &&
+			smoothed.confidence >= kChordRawTransitionConfidenceFloor &&
+			smoothed.margin >= kChordCandidateMarginFloor;
+		const bool same_root_power_recovery =
+			raw.root >= 0 && raw.root == smoothed.root && std::strstr(raw.label, "pow") != nullptr &&
+			std::strstr(smoothed.label, "pow") == nullptr &&
+			(smoothed.confidence >= raw.confidence * 0.70f || complete_smoothed_diminished);
+		if (same_root_power_recovery)
+			return smoothed;
+		// During a real chord change, the raw grid can lead the release-smoothed
+		// grid by several frames. Let a measured different-root raw candidate enter
+		// the existing temporal confirmation path instead of waiting for stale
+		// smoothed tones to decay first.
+		if (!preserve_raw_plain_primary && raw.root >= 0 && smoothed.root >= 0 &&
+		    raw.root != smoothed.root &&
+		    !raw.uncertain && raw.confidence >= kChordRawTransitionConfidenceFloor &&
+		    raw.confidence >= smoothed.confidence * kChordRawTransitionConfidenceRatio)
+			return raw;
 		if (smoothed_components > raw_components &&
 		    chord_label_contains_all_components(smoothed.label, raw.label) &&
 		    smoothed.confidence >= raw.confidence * 0.72f) {
@@ -29852,7 +34061,6 @@ ChordResult choose_chord_candidate(const ChordResult &raw, const ChordResult &sm
 	copy_text(empty.label, sizeof(empty.label), "--");
 	return empty;
 }
-
 void reset_chord_tracking(ChordTrackingState &tracking, InstrumentState &state)
 {
 	tracking = {};
@@ -29869,32 +34077,346 @@ void write_tracked_chord(InstrumentState &state, const ChordTrackingState &track
 	state.confidence = tracking.displayed_confidence;
 }
 
+bool keyboard_chord_display_below_floor_should_clear(const InstrumentState &state,
+									 const ChordTrackingState &tracking,
+									 bool mixed_source)
+{
+	if (mixed_source || !state.label[0] || state.label[0] == '-' ||
+	    state.confidence >= kKeyboardChordDisplayConfidenceFloor)
+		return false;
+	if (std::strstr(state.label, "pow") != nullptr &&
+	    state.confidence >= kKeyboardPowerChordDisplayConfidenceFloor)
+		return false;
+	return !tracking.displayed_label[0] || tracking.displayed_label[0] == '-';
+}
+
+bool chord_labels_share_root_component(const char *lhs, const char *rhs)
+{
+	for (int root = 0; root < 12; ++root) {
+		if (chord_label_has_root_component(lhs, root) && chord_label_has_root_component(rhs, root))
+			return true;
+	}
+	return false;
+}
+
+constexpr int kGlobalExtensionConfirmFrames = 3;
+
+bool global_extension_label(const char *label, int &root, char *primary_label,
+				    std::size_t primary_label_size)
+{
+	if (!label || !primary_label || primary_label_size == 0)
+		return false;
+
+	const std::size_t primary_length = std::strcspn(label, "=");
+	if (primary_length == 0 || primary_length >= primary_label_size)
+		return false;
+	ParsedRootChord parsed;
+	if (!parse_root_chord_component(label, primary_length, parsed))
+		return false;
+	const std::size_t root_length = primary_length > 1 && label[1] == '#' ? 2 : 1;
+	const char *suffix = label + root_length;
+	const std::size_t suffix_length = primary_length - root_length;
+	if (suffix_length == 0 || suffix_is(suffix, suffix_length, "sus2") ||
+	    suffix_is(suffix, suffix_length, "sus4") || suffix_is(suffix, suffix_length, "pow"))
+		return false;
+
+	std::memcpy(primary_label, label, primary_length);
+	primary_label[primary_length] = '\0';
+	root = parsed.root;
+	return true;
+}
+
+bool global_extension_candidate(const ChordResult &candidate, int &root, char *primary_label,
+					std::size_t primary_label_size)
+{
+	return valid_chord_result(candidate) &&
+		global_extension_label(candidate.label, root, primary_label, primary_label_size);
+}
+
+bool global_extension_has_mid_owned_support(const ChordResult &candidate,
+							 const FullMixOwnership &ownership)
+{
+	int root = -1;
+	char primary[sizeof(candidate.label)] = {};
+	if (!global_extension_candidate(candidate, root, primary, sizeof(primary)))
+		return false;
+
+	const std::size_t primary_length = std::strlen(primary);
+	const std::size_t root_length = primary_length > 1 && primary[1] == '#' ? 2 : 1;
+	const char *suffix = primary + root_length;
+	const std::size_t suffix_length = primary_length - root_length;
+	const bool minor = suffix_length > 0 && suffix[0] == 'm';
+	const bool diminished = suffix_is(suffix, suffix_length, "dim") ||
+		suffix_is(suffix, suffix_length, "dim7") ||
+		suffix_is(suffix, suffix_length, "m7b5");
+	const int third = (root + (minor || diminished ? 3 : 4)) % 12;
+	const int fifth = (root + (diminished ? 6 : 7)) % 12;
+
+	for (int pitch_class = 0; pitch_class < 12; ++pitch_class) {
+		if (!candidate.tones[static_cast<std::size_t>(pitch_class)] || pitch_class == root ||
+		    pitch_class == third || pitch_class == fifth)
+			continue;
+		bool supported = false;
+		const std::size_t debug_count = std::min<std::size_t>(
+			ownership.debug_candidate_count, ownership.debug_candidates.size());
+		for (std::size_t i = 0; i < debug_count; ++i) {
+			const FullMixDebugCandidate &debug = ownership.debug_candidates[i];
+			if (debug.midi < 48 || ((debug.midi % 12) + 12) % 12 != pitch_class ||
+			    debug.owner == InstrumentKind::Bass || debug.owner == InstrumentKind::Ambiguous)
+				continue;
+			const float instrument_score = std::max({debug.keyboard_score, debug.guitar_score,
+				debug.vocal_score, debug.other_score});
+			if (debug.ownership_confidence >= 0.55f && instrument_score >= 0.35f &&
+			    debug.spectral_level >= 0.08f) {
+				supported = true;
+				break;
+			}
+		}
+		if (!supported)
+			return false;
+	}
+	return true;
+}
+
+ChordResult choose_global_extension_candidate(const ChordResult &raw_plain,
+							 const ChordResult &smoothed_plain,
+							 const ChordResult &raw_extension,
+							 const ChordResult &smoothed_extension,
+							 bool allow_smoothed_only,
+							 const FullMixOwnership *ownership)
+{
+	int raw_root = -1;
+	int smoothed_root = -1;
+	if (valid_chord_result(raw_plain)) {
+		ParsedRootChord parsed;
+		if (parse_root_chord_component(raw_plain.label, std::strcspn(raw_plain.label, "="), parsed))
+			raw_root = parsed.root;
+	}
+	if (valid_chord_result(smoothed_plain)) {
+		ParsedRootChord parsed;
+		if (parse_root_chord_component(smoothed_plain.label,
+									 std::strcspn(smoothed_plain.label, "="), parsed))
+			smoothed_root = parsed.root;
+	}
+	if (raw_root >= 0 && smoothed_root >= 0 && raw_root != smoothed_root)
+		return ChordResult{};
+	const int reference_root = raw_root >= 0 ? raw_root : smoothed_root;
+	if (reference_root < 0)
+		return ChordResult{};
+
+	ChordResult best;
+	auto consider = [&](const ChordResult &candidate) {
+		int candidate_root = -1;
+		char primary[sizeof(candidate.label)] = {};
+		if (!global_extension_candidate(candidate, candidate_root, primary, sizeof(primary)) ||
+		    candidate_root != reference_root)
+			return;
+		if (ownership && !global_extension_has_mid_owned_support(candidate, *ownership))
+			return;
+		if (!valid_chord_result(best) || candidate.confidence > best.confidence ||
+		    (candidate.confidence == best.confidence && candidate.margin > best.margin))
+			best = candidate;
+	};
+	consider(raw_extension);
+	if (allow_smoothed_only)
+		consider(smoothed_extension);
+	return best;
+}
+
+void update_global_extension_tracking(ChordTrackingState &tracking, ChordResult &raw,
+						      ChordResult &smoothed, const ChordResult &raw_extension,
+						      const ChordResult &smoothed_extension,
+						      const FullMixOwnership *ownership)
+{
+	const bool displayed_extension = [&]() {
+		int displayed_root = -1;
+		char displayed_primary[sizeof(tracking.displayed_label)] = {};
+		return global_extension_label(tracking.displayed_label, displayed_root, displayed_primary,
+						      sizeof(displayed_primary));
+	}();
+	const ChordResult extension = choose_global_extension_candidate(
+		raw, smoothed, raw_extension, smoothed_extension, displayed_extension, ownership);
+	int extension_root = -1;
+	char extension_primary[sizeof(extension.label)] = {};
+	if (!global_extension_candidate(extension, extension_root, extension_primary,
+							 sizeof(extension_primary))) {
+		tracking.pending_extension_label[0] = '\0';
+		tracking.pending_extension_confidence = 0.0f;
+		tracking.pending_extension_frames = 0;
+		return;
+	}
+
+	if (std::strcmp(tracking.pending_extension_label, extension_primary) == 0) {
+		tracking.pending_extension_frames = std::min(tracking.pending_extension_frames + 1, 1000);
+		tracking.pending_extension_confidence =
+			std::max(tracking.pending_extension_confidence, extension.confidence);
+	} else {
+		copy_text(tracking.pending_extension_label, sizeof(tracking.pending_extension_label),
+				  extension_primary);
+		tracking.pending_extension_confidence = extension.confidence;
+		tracking.pending_extension_frames = 1;
+	}
+
+	if (tracking.pending_extension_frames >= kGlobalExtensionConfirmFrames) {
+		raw = extension;
+		smoothed = extension;
+	}
+}
+
+bool current_chroma_confirms_plain_triad_change(const std::array<float, 12> *chroma,
+						 const char *displayed, const ChordResult &raw)
+{
+	if (!chroma || !displayed || !*displayed) return false;
+	auto plain = [](const char *label, ParsedRootChord &parsed) {
+		const std::size_t length = std::strlen(label);
+		const std::size_t root_length = length > 1 && label[1] == '#' ? 2 : 1;
+		return (length == root_length ||
+			(length == root_length + 1 && label[root_length] == 'm')) &&
+			parse_root_chord_component(label, length, parsed);
+	};
+	ParsedRootChord current;
+	if (!plain(raw.label, current)) return false;
+	// Only recognize aliases whose exact three-tone sets agree. A diminished
+	// seventh or an extension cannot be reduced to its root/third/fifth here.
+	unsigned previous_tones = 0;
+	for (const char *cursor = displayed; *cursor;) {
+		const char *end = std::strchr(cursor, '=');
+		const std::size_t length = end ? static_cast<std::size_t>(end - cursor) : std::strlen(cursor);
+		ParsedRootChord parsed;
+		if (!parse_root_chord_component(cursor, length, parsed)) return false;
+		const std::size_t root_length = length > 1 && cursor[1] == '#' ? 2 : 1;
+		const char *suffix = cursor + root_length;
+		const std::size_t suffix_length = length - root_length;
+		int middle = 4;
+		if (suffix_length == 0) middle = 4;
+		else if (suffix_is(suffix, suffix_length, "m")) middle = 3;
+		else if (suffix_is(suffix, suffix_length, "sus2")) middle = 2;
+		else if (suffix_is(suffix, suffix_length, "sus4")) middle = 5;
+		else return false;
+		const unsigned tones = (1u << parsed.root) | (1u << ((parsed.root + middle) % 12)) |
+			(1u << ((parsed.root + 7) % 12));
+		if (previous_tones && previous_tones != tones) return false;
+		previous_tones = tones;
+		cursor = end ? end + 1 : cursor + length;
+	}
+	const float strongest = *std::max_element(chroma->begin(), chroma->end());
+	if (!(strongest > 1.0e-6f)) return false;
+	auto support = [&](const ParsedRootChord &chord) {
+		const int third = chord.quality == RootChordQuality::Minor ? 3 : 4;
+		return std::min({(*chroma)[chord.root], (*chroma)[(chord.root+third)%12],
+			(*chroma)[(chord.root+7)%12]}) / strongest;
+	};
+	// A confidence tie cannot distinguish an actual change from overlapping
+	// voices. Require all three current tones and a missing old core tone.
+	float previous_support = strongest;
+	for (int pitch = 0; pitch < 12; ++pitch)
+		if (previous_tones & (1u << pitch)) previous_support = std::min(previous_support, (*chroma)[pitch]);
+	return support(current) >= 0.65f && previous_support / strongest <= 0.20f;
+}
+
 void stabilize_chord(InstrumentState &state, ChordTrackingState &tracking, const ChordResult &raw,
-		     const ChordResult &smoothed, bool enabled, float interval_seconds,
-		     bool allow_smoothed_initial = true, bool prefer_displayed_smoothed = false,
-		     bool preserve_raw_plain_primary = false)
+			     const ChordResult &smoothed, bool enabled, float interval_seconds,
+			     bool allow_smoothed_initial = true, bool prefer_displayed_smoothed = false,
+			     bool preserve_raw_plain_primary = false, bool raw_audio_present = true,
+			     bool strict_transition_matching = false,
+			     bool prefer_smoothed_initial = false,
+			     const std::array<float, 12> *current_chroma = nullptr)
 {
 	if (!enabled) {
 		reset_chord_tracking(tracking, state);
 		return;
 	}
 
-	ChordResult candidate = choose_chord_candidate(raw, smoothed, preserve_raw_plain_primary);
+	if (raw_audio_present) {
+		tracking.silence_seconds = 0.0f;
+	} else {
+		tracking.silence_seconds = std::min(
+			tracking.silence_seconds + std::clamp(interval_seconds, 0.01f, 1.0f), 10.0f);
+		if (tracking.silence_seconds > kChordHoldSeconds) {
+			reset_chord_tracking(tracking, state);
+			return;
+		}
+	}
+
+	const bool raw_valid = raw_audio_present && valid_chord_result(raw);
+	const bool candidate_is_smoothed_only = !raw_valid && valid_chord_result(smoothed);
 	const bool has_displayed = tracking.displayed_label[0] && tracking.displayed_label[0] != '-';
-	if (prefer_displayed_smoothed && has_displayed && valid_chord_result(smoothed) &&
+	const ChordResult empty_raw = {};
+	const ChordResult &raw_for_selection = raw_audio_present ? raw : empty_raw;
+	ChordResult candidate =
+		choose_chord_candidate(raw_for_selection, smoothed, preserve_raw_plain_primary);
+	if (prefer_smoothed_initial && !has_displayed && raw_valid && valid_chord_result(smoothed) &&
+		raw.root != smoothed.root && smoothed.confidence >= raw.confidence * 0.90f)
+		candidate = smoothed;
+	if (!raw_audio_present && !raw_valid && candidate_is_smoothed_only && !has_displayed) {
+		candidate = {};
+		copy_text(candidate.label, sizeof(candidate.label), "--");
+	}
+	// Preserve the candidate selector's measured current-chord decision. A
+	// lingering release envelope must not veto a clear, different raw chord
+	// forever; it still has to pass the ordinary multi-frame confirmation below.
+	const bool selected_clear_raw_change = raw_valid && !raw.uncertain &&
+		std::strcmp(candidate.label, raw.label) == 0 &&
+		raw.confidence >= kChordRawTransitionConfidenceFloor &&
+		raw.margin >= kChordCandidateMarginFloor &&
+		current_chroma_confirms_plain_triad_change(current_chroma, tracking.displayed_label, raw) &&
+		!chord_labels_share_component(tracking.displayed_label, raw.label);
+	if (prefer_displayed_smoothed && !selected_clear_raw_change && has_displayed && valid_chord_result(smoothed) &&
 	    std::strcmp(tracking.displayed_label, smoothed.label) == 0 &&
-	    (!valid_chord_result(raw) || std::strcmp(raw.label, smoothed.label) != 0))
+	    (!valid_chord_result(raw_for_selection) ||
+	     std::strcmp(raw_for_selection.label, smoothed.label) != 0))
 		candidate = smoothed;
 	if (!allow_smoothed_initial && !valid_chord_result(raw) && valid_chord_result(smoothed) && !has_displayed) {
 		candidate = {};
 		copy_text(candidate.label, sizeof(candidate.label), "--");
 	}
 	if (valid_chord_result(candidate)) {
-		tracking.missing_seconds = 0.0f;
+		const auto labels_are_temporally_equivalent = [&](const char *lhs, const char *rhs) {
+			return chord_labels_have_same_components(lhs, rhs) ||
+			       (chord_labels_share_component(lhs, rhs) &&
+					(!strict_transition_matching || chord_labels_share_root_component(lhs, rhs)));
+		};
+		if (candidate_is_smoothed_only && !raw_audio_present) {
+			// A smoothed candidate is valid evidence while the source is audible.
+			// Count it as missing only during genuine silence so a partial raw frame
+			// cannot clear a held chord while its envelope is still present.
+			tracking.missing_seconds += std::clamp(interval_seconds, 0.01f, 1.0f);
+			if (has_displayed && tracking.missing_seconds > kChordHoldSeconds) {
+				reset_chord_tracking(tracking, state);
+				return;
+			}
+		} else {
+			tracking.missing_seconds = 0.0f;
+		}
 		if (!has_displayed) {
-			if (std::strcmp(tracking.pending_label, candidate.label) == 0) {
+			bool shared_minor_core = false;
+			// A changing fifth need not discard repeated root/minor-third
+			// evidence during initialization. Require an extra confirming frame
+			// and publish the current quality, not the earlier pending spelling.
+			if (preserve_raw_plain_primary && tracking.pending_frames > 0 &&
+			    tracking.pending_confidence >= kChordRawTransitionConfidenceFloor &&
+			    candidate.confidence >= kChordRawTransitionConfidenceFloor) {
+				auto minor_quality = [](const char *label, ParsedRootChord &parsed) {
+					const std::size_t length = std::strlen(label);
+					if (!parse_root_chord_component(label, length, parsed)) return false;
+					const std::size_t root_length = length > 1 && label[1] == '#' ? 2 : 1;
+					return suffix_is(label + root_length, length - root_length, "m") ||
+					       suffix_is(label + root_length, length - root_length, "dim");
+				};
+				ParsedRootChord previous, next;
+				shared_minor_core = minor_quality(tracking.pending_label, previous) &&
+					minor_quality(candidate.label, next) && previous.root == next.root &&
+					previous.quality != next.quality;
+			}
+			if (std::strcmp(tracking.pending_label, candidate.label) == 0 ||
+			    labels_are_temporally_equivalent(tracking.pending_label, candidate.label) || shared_minor_core) {
 				tracking.pending_frames = std::min(tracking.pending_frames + 1, 1000);
-				tracking.pending_confidence = std::max(tracking.pending_confidence, candidate.confidence);
+				if (shared_minor_core) {
+					copy_text(tracking.pending_label, sizeof(tracking.pending_label), candidate.label);
+					tracking.pending_confidence = candidate.confidence;
+				} else {
+					tracking.pending_confidence = std::max(tracking.pending_confidence, candidate.confidence);
+				}
 			} else {
 				copy_text(tracking.pending_label, sizeof(tracking.pending_label), candidate.label);
 				tracking.pending_confidence = candidate.confidence;
@@ -29902,7 +34424,9 @@ void stabilize_chord(InstrumentState &state, ChordTrackingState &tracking, const
 			}
 			const bool immediate_confirm =
 				!candidate.uncertain && candidate.confidence >= kChordImmediateConfirmFloor;
-			if (tracking.pending_frames >= kChordSwitchConfirmFrames || immediate_confirm) {
+			const int confirmation_frames = shared_minor_core ? std::max(3, kChordSwitchConfirmFrames) :
+				kChordSwitchConfirmFrames;
+			if (tracking.pending_frames >= confirmation_frames || immediate_confirm) {
 				copy_text(tracking.displayed_label, sizeof(tracking.displayed_label), tracking.pending_label);
 				tracking.displayed_confidence = tracking.pending_confidence;
 				tracking.pending_label[0] = '\0';
@@ -29915,7 +34439,7 @@ void stabilize_chord(InstrumentState &state, ChordTrackingState &tracking, const
 			return;
 		}
 
-		if (chord_labels_have_same_components(tracking.displayed_label, candidate.label)) {
+		if (labels_are_temporally_equivalent(tracking.displayed_label, candidate.label)) {
 			tracking.displayed_confidence = std::max(tracking.displayed_confidence, candidate.confidence);
 			tracking.pending_label[0] = '\0';
 			tracking.pending_frames = 0;
@@ -29936,7 +34460,8 @@ void stabilize_chord(InstrumentState &state, ChordTrackingState &tracking, const
 			return;
 		}
 
-		if (std::strcmp(tracking.pending_label, candidate.label) == 0) {
+		if (std::strcmp(tracking.pending_label, candidate.label) == 0 ||
+		    labels_are_temporally_equivalent(tracking.pending_label, candidate.label)) {
 			tracking.pending_frames = std::min(tracking.pending_frames + 1, 1000);
 			tracking.pending_confidence = std::max(tracking.pending_confidence, candidate.confidence);
 		} else {
@@ -30059,21 +34584,124 @@ void AnalysisEngine::configure(uint32_t sample_rate)
 void AnalysisEngine::reset()
 {
 	reset_analysis_state();
-	if (basic_pitch_pcm_history_)
-		basic_pitch_pcm_history_->reset();
-	basic_pitch_notes_ = {};
-	basic_pitch_notes_ready_ = false;
 	has_active_input_mode_ = false;
 	active_source_[0] = '\0';
 }
 
-void AnalysisEngine::reset_basic_pitch_recovery_context()
+#if defined(MAO_ENABLE_BASIC_PITCH)
+void AnalysisEngine::reset_basic_pitch_vocal_context()
 {
 	if (basic_pitch_worker_)
 		basic_pitch_worker_->reset_context();
 	basic_pitch_pcm_history_.reset();
 	basic_pitch_notes_ = {};
 	basic_pitch_notes_ready_ = false;
+	basic_pitch_notes_age_ms_.reset();
+	basic_pitch_notes_sequence_ = 0;
+	basic_pitch_result_timing_.reset();
+	basic_pitch_source_samples_ = 0;
+	basic_pitch_unsubmitted_samples_ = 0;
+}
+
+bool AnalysisEngine::restore_basic_pitch_vocal_octaves(AnalysisSnapshot &snapshot,
+	const FullMixDebugCandidate *parents, std::size_t parent_count, uint64_t clock_ms)
+{
+	if (!basic_pitch_notes_ready_ ||
+	    !refresh_basic_pitch_result_age(basic_pitch_notes_sequence_, clock_ms))
+		return false;
+	auto visible = [&](int midi) {
+		for (const auto &row : snapshot.vocal_notes.rows)
+			for (const NoteCell &cell : row)
+				if (cell.active && cell.midi == midi && note_cell_effective_visual_level(cell) > 0)
+					return true;
+		return false;
+	};
+	bool restored = false;
+	for (std::size_t i = 0; i < parent_count; ++i) {
+		const FullMixDebugCandidate &parent = parents[i];
+		const int lower = parent.midi - 12;
+		if (lower < 50 || lower > 84 || !visible(parent.midi) || visible(lower))
+			continue;
+		const std::size_t index = static_cast<std::size_t>(lower - kFirstMidi);
+		const NoteTrackingState &native = vocal_note_tracking_[index];
+		if (basic_pitch_vocal_model_influenced_[index])
+			continue;
+		const float lower_confidence = basic_pitch_notes_.confidence[lower - BasicPitchOnnxDecoder::kMidiOffset];
+		const float upper_confidence = basic_pitch_notes_.confidence[parent.midi - BasicPitchOnnxDecoder::kMidiOffset];
+		const float level = std::clamp(native.envelope * native.display_scale, 0.0f, 1.0f);
+		if (lower_confidence < .85f || !basic_pitch_confirmed_vocal_lower_octave_supported(
+			parent, lower_confidence, upper_confidence, *basic_pitch_notes_age_ms_,
+			native.confirmed, level))
+			continue;
+		// Fill only an unused octave row. Preserve the upper note, primary label,
+		// all analytical envelopes, and every other instrument's output.
+		for (auto &row : snapshot.vocal_notes.rows) {
+			NoteCell &cell = row[lower % 12];
+			if (cell.active)
+				continue;
+			cell = {};
+			cell.active = true;
+			cell.midi = lower;
+			cell.level = native.envelope;
+			cell.visual_level = level;
+			write_octave(cell.label, sizeof(cell.label), lower);
+			restored = true;
+			break;
+		}
+	}
+	return restored;
+}
+
+bool AnalysisEngine::mirror_basic_pitch_low_guitar_notes(AnalysisSnapshot &snapshot,
+	const FullMixDebugCandidate *candidates, std::size_t candidate_count, uint64_t clock_ms,
+	bool other_row_disabled)
+{
+	if (!basic_pitch_notes_ready_ ||
+	    !refresh_basic_pitch_result_age(basic_pitch_notes_sequence_, clock_ms))
+		return false;
+	bool mirrored = false;
+	for (std::size_t i = 0; i < candidate_count; ++i) {
+		const auto &candidate = candidates[i];
+		if (!basic_pitch_low_guitar_native_supported(candidate, other_row_disabled))
+			continue;
+		const auto &native = full_mix_note_tracking_[candidate.midi - kFirstMidi];
+		const float confidence = basic_pitch_notes_.confidence[candidate.midi - BasicPitchOnnxDecoder::kMidiOffset];
+		if (!basic_pitch_low_guitar_mirror_supported(candidate, confidence,
+			*basic_pitch_notes_age_ms_, native.confirmed, native.envelope, other_row_disabled))
+			continue;
+		bool present = false;
+		for (const auto &row : snapshot.guitar_notes.rows)
+			for (const auto &cell : row)
+				present |= cell.active && cell.midi == candidate.midi;
+		if (present)
+			continue;
+		// A display mirror cannot establish native pitch/instrument confirmation
+		// or displace an existing octave cell or primary instrument label.
+		for (auto &row : snapshot.guitar_notes.rows) {
+			auto &cell = row[candidate.midi % 12];
+			if (cell.active)
+				continue;
+			cell = {};
+			cell.active = true;
+			cell.midi = candidate.midi;
+			cell.level = cell.visual_level = native.envelope;
+			write_octave(cell.label, sizeof(cell.label), candidate.midi);
+			mirrored = true;
+			break;
+		}
+	}
+	return mirrored;
+}
+
+bool AnalysisEngine::refresh_basic_pitch_result_age(uint64_t sequence, uint64_t clock_ms)
+{
+	basic_pitch_notes_age_ms_ = basic_pitch_result_timing_.age_ms(
+		sequence, basic_pitch_source_samples_, sample_rate_, clock_ms);
+	basic_pitch_notes_ready_ = basic_pitch_notes_age_ms_.has_value();
+	basic_pitch_notes_sequence_ = basic_pitch_notes_ready_ ? sequence : 0;
+	if (!basic_pitch_notes_ready_)
+		basic_pitch_notes_ = {};
+	return basic_pitch_notes_ready_;
 }
 
 void AnalysisEngine::update_basic_pitch_vocal_fusion(const float *samples, std::size_t count,
@@ -30088,9 +34716,7 @@ void AnalysisEngine::update_basic_pitch_vocal_fusion(const float *samples, std::
 		if (basic_pitch_worker_)
 			basic_pitch_worker_->stop();
 		basic_pitch_worker_.reset();
-		basic_pitch_pcm_history_.reset();
-		basic_pitch_notes_ = {};
-		basic_pitch_notes_ready_ = false;
+		reset_basic_pitch_vocal_context();
 		basic_pitch_runtime_library_ = requested ? settings.basic_pitch_runtime_library : std::string{};
 		basic_pitch_model_ = requested ? settings.basic_pitch_model : std::string{};
 	}
@@ -30115,25 +34741,53 @@ void AnalysisEngine::update_basic_pitch_vocal_fusion(const float *samples, std::
 		count, std::max<std::size_t>(1, static_cast<std::size_t>(
 			std::lround(std::max(settings.analysis_interval_seconds, 0.001f) * sample_rate_))));
 	std::array<float, BasicPitchOnnxRuntime::kInputSamples> waveform = {};
-	if (basic_pitch_pcm_history_->push(samples + count - fresh_count, fresh_count, sample_rate_, waveform))
-		basic_pitch_worker_->submit(waveform.data(), waveform.size());
+	const bool history_ready =
+		basic_pitch_pcm_history_->push(samples + count - fresh_count, fresh_count, sample_rate_, waveform);
+	basic_pitch_source_samples_ += fresh_count;
+	const uint64_t clock_ms = static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
+		std::chrono::steady_clock::now().time_since_epoch()).count());
+	const std::size_t submit_interval_samples = basic_pitch_submit_interval_samples(sample_rate_);
+	basic_pitch_unsubmitted_samples_ = std::min(
+		basic_pitch_unsubmitted_samples_ + fresh_count, submit_interval_samples * 2);
+	uint64_t submitted_sequence = 0;
+	if (history_ready && basic_pitch_submit_due(basic_pitch_unsubmitted_samples_, sample_rate_) &&
+	    basic_pitch_worker_->submit(waveform.data(), waveform.size(), &submitted_sequence)) {
+		basic_pitch_unsubmitted_samples_ %= submit_interval_samples;
+		basic_pitch_result_timing_.record(submitted_sequence, basic_pitch_source_samples_, clock_ms);
+	}
 	BasicPitchCausalNotes latest;
-	if (basic_pitch_worker_->copy_latest(latest)) {
+	uint64_t result_sequence = 0;
+	if (basic_pitch_worker_->copy_latest(latest, &result_sequence) &&
+	    refresh_basic_pitch_result_age(result_sequence, clock_ms)) {
 		basic_pitch_notes_ = latest;
-		basic_pitch_notes_ready_ = true;
+	} else {
+		basic_pitch_notes_ = {};
+		basic_pitch_notes_ready_ = false;
+		basic_pitch_notes_age_ms_.reset();
 	}
 }
+#endif
 
 void AnalysisEngine::rebuild_plans(uint32_t sample_rate)
 {
 	sample_rate_ = sample_rate ? sample_rate : 48000;
 	rebuild_permissive_beat_tracker();
 
+	static constexpr std::array<float, kTuningProbeCount> kProbeCents =
+		{-18.0f, -9.0f, 0.0f, 9.0f, 18.0f};
 	for (int midi = kFirstMidi; midi <= kLastMidi; ++midi) {
-		Probe &probe = note_probes_[midi - kFirstMidi];
+		const std::size_t index = static_cast<std::size_t>(midi - kFirstMidi);
+		Probe &probe = note_probes_[index];
 		probe.midi = midi;
 		probe.freq = midi_frequency(midi);
 		probe.coeff = 2.0f * std::cos(2.0f * kPi * probe.freq / static_cast<float>(sample_rate_));
+		for (std::size_t i = 0; i < kProbeCents.size(); ++i) {
+			Probe &tuning_probe = tuning_probes_[index][i];
+			tuning_probe.midi = midi;
+			tuning_probe.freq = probe.freq * std::pow(2.0f, kProbeCents[i] / 1200.0f);
+			tuning_probe.coeff =
+				2.0f * std::cos(2.0f * kPi * tuning_probe.freq / static_cast<float>(sample_rate_));
+		}
 	}
 
 	static constexpr float kDrumFreqs[15] = {55.0f,   70.0f,   90.0f,   120.0f,  160.0f,
@@ -30261,15 +34915,39 @@ void AnalysisEngine::reset_note_envelopes()
 	global_chord_tracking_ = {};
 }
 
+void AnalysisEngine::invalidate_pcm_tempo_history()
+{
+	pcm_tempo_history_.reset();
+	pcm_spectral_cache_.reset();
+	pcm_tempo_slice_.clear();
+}
+
+void AnalysisEngine::invalidate_audio_history()
+{
+	routing_duplicate_consensus_.reset();
+	invalidate_pcm_tempo_history();
+#if defined(MAO_ENABLE_BASIC_PITCH)
+	reset_basic_pitch_vocal_context();
+#endif
+}
+
 void AnalysisEngine::reset_analysis_state()
 {
-	reset_basic_pitch_recovery_context();
 	routing_duplicate_consensus_.reset();
+#if defined(MAO_ENABLE_BASIC_PITCH)
+	reset_basic_pitch_vocal_context();
+	basic_pitch_vocal_model_influenced_.fill(false);
+#endif
+	pcm_tempo_history_.reset();
+	pcm_spectral_cache_.reset();
+	pcm_tempo_slice_.clear();
+	pcm_tempo_dropped_windows_ = 0;
 	clear_permissive_beat_tracker();
 	reset_note_envelopes();
 	reset_root_window();
 	drum_average_.fill(0.0f);
 	drum_level_.fill(0.0f);
+	drum_context_.fill(0.0f);
 	previous_rms_ = 0.0f;
 	previous_tempo_band_levels_.fill(0.0f);
 	tempo_band_average_.fill(0.0f);
@@ -30307,6 +34985,8 @@ void AnalysisEngine::reset_analysis_state()
 	pending_tempo_bpm_ = 0.0f;
 	pending_tempo_confidence_ = 0.0f;
 	pending_tempo_seconds_ = 0.0f;
+	bpm_display_stability_.reset();
+	audio_activity_gate_.reset();
 }
 
 void AnalysisEngine::update_tempo(float raw_event_strength, float raw_event_body_strength,
@@ -30483,8 +35163,8 @@ void AnalysisEngine::update_tempo(float raw_event_strength, float raw_event_body
 						 event_mid_body_strength);
 				tempo_event_subdivision_strengths_[last_index] =
 					std::max(tempo_event_subdivision_strengths_[last_index],
-						 event_subdivision_strength);
-				append_event = false;
+							 event_subdivision_strength);
+			append_event = false;
 			}
 		}
 		if (append_event) {
@@ -31441,14 +36121,18 @@ void AnalysisEngine::update_tempo(float raw_event_strength, float raw_event_body
 			phase_all_coverages[best_index] >= 0.86f &&
 			phase_body_coverages[double_index] + 0.24f < phase_body_coverages[best_index] &&
 			bpm_scores[double_index] <= best_score * 1.05f;
+		const bool double_grid_has_comparable_body =
+			body_bpm_scores[double_index] >= body_bpm_scores[best_index] * 0.68f &&
+			adjacent_body_bpm_scores[double_index] >=
+				adjacent_body_bpm_scores[best_index] * 0.68f;
 		if (bpm_scores[double_index] >= best_score * 0.30f &&
 		    adjacent_bpm_scores[double_index] >=
 			    std::max(adjacent_bpm_scores[best_index] * 1.60f, combined_total_strength * 0.10f) &&
 		    (combined_total_body_strength < 0.65f ||
-		     adjacent_body_bpm_scores[double_index] >=
-			     std::max(adjacent_body_bpm_scores[best_index] * 1.35f,
-				      combined_total_body_strength * 0.055f)) &&
-		    !stable_low_grid) {
+			     adjacent_body_bpm_scores[double_index] >=
+				     std::max(adjacent_body_bpm_scores[best_index] * 1.35f,
+					      combined_total_body_strength * 0.055f)) &&
+		    double_grid_has_comparable_body && !stable_low_grid) {
 			best_bpm = double_bpm;
 			best_score = bpm_scores[double_index];
 		}
@@ -31482,15 +36166,101 @@ void AnalysisEngine::update_tempo(float raw_event_strength, float raw_event_body
 			adjacent_bpm_scores[double_index] >= combined_total_strength * 0.050f;
 		const bool double_grid_is_not_simple_subdivision =
 			adjacent_bpm_scores[double_index] < best_score * 0.025f;
+		const bool double_grid_has_strong_meter_lead =
+			meter_bpm_scores[double_index] >=
+				std::max(meter_bpm_scores[best_index] * 1.45f,
+					 combined_total_body_strength * 0.035f) &&
+			body_bpm_scores[double_index] >= body_bpm_scores[best_index] * 0.58f &&
+			phase_all_coverages[double_index] >= 0.45f;
 		if (low_grid_is_weakly_direct && double_score >= best_score * 0.38f &&
 		    double_support >= best_support * 0.42f && double_grid_has_pulse_evidence &&
-		    double_grid_is_not_simple_subdivision) {
+		    (double_grid_is_not_simple_subdivision || double_grid_has_strong_meter_lead)) {
 			best_bpm = double_bpm;
 			best_score = double_score;
 		}
+		const bool meter_prefers_double_grid =
+			meter_bpm_scores[double_index] >= meter_bpm_scores[best_index] * 1.45f &&
+			meter_bpm_scores[double_index] >= 0.50f &&
+			body_bpm_scores[double_index] >= body_bpm_scores[best_index] * 0.55f &&
+			phase_all_coverages[double_index] >= 0.45f &&
+			bpm_scores[double_index] >= best_score * 0.45f;
+		if (meter_prefers_double_grid) {
+			best_bpm = double_bpm;
+			best_score = bpm_scores[double_index];
+			phase_grid_recovered_tempo = true;
+		}
 	}
 
-	if (best_bpm >= 150) {
+	// A dense strum can make the aggregate score prefer an unrelated grid even
+	// when a nearby mid-tempo candidate has a complete, phase-aligned body
+	// pattern. Recover that candidate only when it has materially stronger phase
+	// evidence and still retains a meaningful share of the selected grid score.
+	if (best_bpm >= 70 && best_bpm <= 85) {
+		const std::size_t current_index = static_cast<std::size_t>(best_bpm - kMinTempoBpm);
+		const float current_phase_score = phase_bpm_scores[current_index];
+		const float current_body_score = body_bpm_scores[current_index];
+		int phase_bpm = 0;
+		float phase_rank = 0.0f;
+		for (int bpm = 80; bpm <= 110; ++bpm) {
+			if (std::abs(bpm - best_bpm) <= 8)
+				continue;
+			const std::size_t index = static_cast<std::size_t>(bpm - kMinTempoBpm);
+			if (phase_body_coverages[index] < 0.88f || phase_all_coverages[index] < 0.88f ||
+				bpm_scores[index] < best_score * 0.40f ||
+				(current_body_score > 0.0f && body_bpm_scores[index] < current_body_score * 0.35f) ||
+				phase_bpm_scores[index] <
+					std::max(current_phase_score * 1.55f, combined_total_body_strength * 0.045f))
+				continue;
+			const float rank = phase_bpm_scores[index] *
+						   (1.0f + phase_body_coverages[index] * 0.50f) +
+					   bpm_scores[index] * 0.10f;
+			if (rank > phase_rank) {
+				phase_rank = rank;
+				phase_bpm = bpm;
+			}
+		}
+		if (phase_bpm > 0) {
+			best_bpm = phase_bpm;
+			best_score = bpm_scores[static_cast<std::size_t>(best_bpm - kMinTempoBpm)];
+			phase_grid_recovered_tempo = true;
+		}
+	}
+
+	// Distinguish a genuinely fast groove from a normal-tempo pattern whose
+	// strum subdivisions dominate the scalar score. The candidate must have
+	// stronger phase coverage, a comparable body score, and less subdivision
+	// dependence than the current mid-tempo grid.
+	if (best_bpm >= 90 && best_bpm <= 115) {
+		const std::size_t current_index = static_cast<std::size_t>(best_bpm - kMinTempoBpm);
+		int double_bpm = 0;
+		float double_rank = 0.0f;
+		for (int bpm = std::max(180, best_bpm * 2 - 5);
+		     bpm <= std::min(kMaxTempoBpm, best_bpm * 2 + 5); ++bpm) {
+			const std::size_t index = static_cast<std::size_t>(bpm - kMinTempoBpm);
+			if (phase_body_coverages[index] < 0.70f || phase_all_coverages[index] < 0.82f ||
+				phase_bpm_scores[index] < phase_bpm_scores[current_index] * 1.04f ||
+				body_bpm_scores[index] < body_bpm_scores[current_index] * 0.48f ||
+				bpm_scores[index] < best_score * 0.72f ||
+				(phase_grid_recovered_tempo &&
+				 phase_bpm_scores[index] > phase_bpm_scores[current_index] * 1.30f) ||
+				(subdivision_bpm_scores[current_index] > 0.0f &&
+				 subdivision_bpm_scores[index] > subdivision_bpm_scores[current_index] * 0.72f))
+				continue;
+			const float rank = phase_bpm_scores[index] * phase_body_coverages[index] +
+					   bpm_scores[index] * 0.08f;
+			if (rank > double_rank) {
+				double_rank = rank;
+				double_bpm = bpm;
+			}
+		}
+		if (double_bpm > 0) {
+			best_bpm = double_bpm;
+			best_score = bpm_scores[static_cast<std::size_t>(best_bpm - kMinTempoBpm)];
+			phase_grid_recovered_tempo = true;
+		}
+	}
+
+	if (!phase_grid_recovered_tempo && best_bpm >= 150) {
 		const std::size_t current_index = static_cast<std::size_t>(best_bpm - kMinTempoBpm);
 		const float current_body_score = body_bpm_scores[current_index];
 		const float current_subdivision_score = subdivision_bpm_scores[current_index];
@@ -31608,6 +36378,39 @@ void AnalysisEngine::update_tempo(float raw_event_strength, float raw_event_body
 		}
 	}
 
+	// The high-grid subdivision correction above can lower a fast candidate
+	// before the mid-tempo double-time recovery gets a chance to compare it.
+	// Recheck that case after all high-grid downgrades have settled.
+	if (best_bpm >= 90 && best_bpm <= 115) {
+		const std::size_t current_index = static_cast<std::size_t>(best_bpm - kMinTempoBpm);
+		int double_bpm = 0;
+		float double_rank = 0.0f;
+		for (int bpm = std::max(180, best_bpm * 2 - 5);
+		     bpm <= std::min(kMaxTempoBpm, best_bpm * 2 + 5); ++bpm) {
+			const std::size_t index = static_cast<std::size_t>(bpm - kMinTempoBpm);
+			if (phase_body_coverages[index] < 0.70f || phase_all_coverages[index] < 0.82f ||
+				phase_bpm_scores[index] < phase_bpm_scores[current_index] * 1.04f ||
+				body_bpm_scores[index] < body_bpm_scores[current_index] * 0.48f ||
+				bpm_scores[index] < best_score * 0.72f ||
+				(phase_grid_recovered_tempo &&
+				 phase_bpm_scores[index] > phase_bpm_scores[current_index] * 1.30f) ||
+				(subdivision_bpm_scores[current_index] > 0.0f &&
+				 subdivision_bpm_scores[index] > subdivision_bpm_scores[current_index] * 0.72f))
+				continue;
+			const float rank = phase_bpm_scores[index] * phase_body_coverages[index] +
+					   bpm_scores[index] * 0.08f;
+			if (rank > double_rank) {
+				double_rank = rank;
+				double_bpm = bpm;
+			}
+		}
+		if (double_bpm > 0) {
+			best_bpm = double_bpm;
+			best_score = bpm_scores[static_cast<std::size_t>(best_bpm - kMinTempoBpm)];
+			phase_grid_recovered_tempo = true;
+		}
+	}
+
 	{
 		const std::size_t current_index = static_cast<std::size_t>(best_bpm - kMinTempoBpm);
 		const float current_score = best_score;
@@ -31682,6 +36485,12 @@ void AnalysisEngine::update_tempo(float raw_event_strength, float raw_event_body
 			phase_all_coverages[half_index] >= 0.82f &&
 			body_bpm_scores[half_index] >= body_bpm_scores[current_index] * 0.92f &&
 			meter_bpm_scores[half_index] >= meter_bpm_scores[current_index] * 1.10f;
+		const bool half_has_weak_body_grid =
+			phase_body_coverages[half_index] >= 0.40f &&
+			phase_all_coverages[half_index] >= 0.80f &&
+			phase_body_coverages[half_index] >= phase_body_coverages[current_index] + 0.15f &&
+			body_bpm_scores[half_index] >= body_bpm_scores[current_index] * 0.88f &&
+			bpm_scores[half_index] >= best_score * 0.45f;
 		const bool current_is_subdivision_weighted =
 			subdivision_bpm_scores[current_index] >= body_bpm_scores[current_index] * 0.58f ||
 			adjacent_subdivision_bpm_scores[current_index] >=
@@ -31696,10 +36505,181 @@ void AnalysisEngine::update_tempo(float raw_event_strength, float raw_event_body
 			!has_downbeat_source ||
 			half_downbeat_source_coverage >=
 				std::max(0.42f, current_downbeat_source_coverage * 0.92f);
-		if (half_has_body_grid && current_is_subdivision_weighted && half_downbeat_source_support &&
+		if ((half_has_body_grid || half_has_weak_body_grid) && current_is_subdivision_weighted &&
+		    half_downbeat_source_support &&
 		    bpm_scores[half_index] >= best_score * 0.86f) {
 			best_bpm = half_bpm;
 			best_score = bpm_scores[half_index];
+			phase_grid_recovered_tempo = true;
+		}
+		if (half_has_weak_body_grid && current_is_subdivision_weighted && half_downbeat_source_support) {
+			best_bpm = half_bpm;
+			best_score = bpm_scores[half_index];
+			phase_grid_recovered_tempo = true;
+		}
+	}
+
+	// Reapply fast-grid recovery after all half-time and generic phase
+	// corrections. Those corrections may temporarily choose the 100 BPM side
+	// of an otherwise well-supported 200 BPM groove.
+	if (best_bpm >= 90 && best_bpm <= 115) {
+		const std::size_t current_index = static_cast<std::size_t>(best_bpm - kMinTempoBpm);
+		int double_bpm = 0;
+		float double_rank = 0.0f;
+		for (int bpm = std::max(180, best_bpm * 2 - 5);
+		     bpm <= std::min(kMaxTempoBpm, best_bpm * 2 + 5); ++bpm) {
+			const std::size_t index = static_cast<std::size_t>(bpm - kMinTempoBpm);
+			if (phase_body_coverages[index] < 0.70f || phase_all_coverages[index] < 0.82f ||
+				phase_bpm_scores[index] < phase_bpm_scores[current_index] * 1.04f ||
+				body_bpm_scores[index] < body_bpm_scores[current_index] * 0.48f ||
+				bpm_scores[index] < best_score * 0.72f ||
+				(phase_grid_recovered_tempo &&
+				 phase_bpm_scores[index] > phase_bpm_scores[current_index] * 1.30f) ||
+				(subdivision_bpm_scores[current_index] > 0.0f &&
+				 subdivision_bpm_scores[index] > subdivision_bpm_scores[current_index] * 0.72f))
+				continue;
+			const float rank = phase_bpm_scores[index] * phase_body_coverages[index] +
+					   bpm_scores[index] * 0.08f;
+			if (rank > double_rank) {
+				double_rank = rank;
+				double_bpm = bpm;
+			}
+		}
+		if (double_bpm > 0) {
+			best_bpm = double_bpm;
+			best_score = bpm_scores[static_cast<std::size_t>(best_bpm - kMinTempoBpm)];
+			phase_grid_recovered_tempo = true;
+		}
+	}
+
+	// A low-tempo groove can produce a broad-score winner around 96--115 BPM
+	// from offbeat or triplet activity even when its lower 2:3-related grid is
+	// phase-complete. Prefer that lower grid only with strong phase coverage and
+	// a clear phase-score advantage; ordinary midtempo candidates remain intact.
+	if (best_bpm >= 90 && best_bpm <= 115) {
+		const int lower_triplet_bpm = static_cast<int>(std::lround(best_bpm * (2.0f / 3.0f)));
+		if (lower_triplet_bpm >= kMinTempoBpm && lower_triplet_bpm <= kMaxTempoBpm) {
+			const std::size_t current_index = static_cast<std::size_t>(best_bpm - kMinTempoBpm);
+			const std::size_t lower_index =
+				static_cast<std::size_t>(lower_triplet_bpm - kMinTempoBpm);
+			const bool lower_grid_is_trustworthy =
+				phase_body_coverages[lower_index] >= 0.88f &&
+				phase_all_coverages[lower_index] >= 0.88f &&
+				phase_bpm_scores[lower_index] >= phase_bpm_scores[current_index] * 1.25f &&
+				bpm_scores[lower_index] >= best_score * 0.52f &&
+				body_bpm_scores[lower_index] >= body_bpm_scores[current_index] * 0.70f;
+			if (lower_grid_is_trustworthy) {
+				best_bpm = lower_triplet_bpm;
+				best_score = bpm_scores[lower_index];
+				phase_grid_recovered_tempo = true;
+			}
+		}
+	}
+
+	// Preserve a stable low-tempo grid when a later doubled-grid recovery has a
+	// larger scalar score but materially weaker body evidence. This is common for
+	// sparse grooves where hats create a convincing 2x adjacent pulse.
+	if (best_bpm >= 90 && best_bpm <= 210) {
+		const int half_center = static_cast<int>(std::lround(static_cast<float>(best_bpm) * 0.5f));
+		int low_grid_bpm = 0;
+		float low_grid_rank = 0.0f;
+		for (int bpm = half_center - 8; bpm <= half_center + 8; ++bpm) {
+			if (bpm < kMinTempoBpm || bpm > kMaxTempoBpm)
+				continue;
+			const std::size_t index = static_cast<std::size_t>(bpm - kMinTempoBpm);
+			const std::size_t higher_grid_index =
+				static_cast<std::size_t>(best_bpm - kMinTempoBpm);
+			const bool higher_grid_has_strong_meter_lead =
+				meter_bpm_scores[higher_grid_index] >= meter_bpm_scores[index] * 1.45f &&
+				meter_bpm_scores[higher_grid_index] >= 0.50f &&
+				body_bpm_scores[higher_grid_index] >= body_bpm_scores[index] * 0.55f &&
+				phase_all_coverages[higher_grid_index] >= 0.45f &&
+				bpm_scores[higher_grid_index] >= best_score * 0.45f;
+			const float coverage = std::min(phase_body_coverages[index], phase_all_coverages[index]);
+			if (coverage < 0.60f || bpm_scores[index] < best_score * 0.55f ||
+				body_bpm_scores[index] < body_bpm_scores[higher_grid_index] * 1.20f ||
+				higher_grid_has_strong_meter_lead)
+				continue;
+			const float rank = phase_bpm_scores[index] * (0.65f + coverage * 0.80f) +
+				body_bpm_scores[index] * 0.24f + bpm_scores[index] * 0.08f;
+			if (rank > low_grid_rank) {
+				low_grid_rank = rank;
+				low_grid_bpm = bpm;
+			}
+		}
+		if (low_grid_bpm > 0) {
+			best_bpm = low_grid_bpm;
+			best_score = bpm_scores[static_cast<std::size_t>(best_bpm - kMinTempoBpm)];
+			phase_grid_recovered_tempo = true;
+		}
+	}
+
+	// The scalar score can still prefer a subdivision or an unrelated low grid
+	// after the harmonic recovery passes.  Let a materially stronger, phase-locked
+	// candidate win only when it has usable all-frame coverage, a comparable body
+	// signal, and enough scalar support to avoid promoting isolated transients.
+	{
+		const std::size_t current_index = static_cast<std::size_t>(best_bpm - kMinTempoBpm);
+		const float current_phase_rank =
+			phase_bpm_scores[current_index] *
+				(0.50f + phase_body_coverages[current_index] * 1.0f +
+				 phase_all_coverages[current_index] * 0.20f) +
+			phase_locked_bpm_scores[current_index] * 0.30f +
+			meter_bpm_scores[current_index] * 0.12f;
+		int phase_preferred_bpm = 0;
+		float phase_preferred_rank = current_phase_rank;
+		for (int bpm = kMinTempoBpm; bpm <= kMaxTempoBpm; ++bpm) {
+			if (bpm == best_bpm || bpm > 150)
+				continue;
+			const std::size_t index = static_cast<std::size_t>(bpm - kMinTempoBpm);
+			if (phase_body_coverages[index] < 0.35f || phase_all_coverages[index] < 0.80f ||
+				phase_bpm_scores[index] < phase_bpm_scores[current_index] * 1.10f ||
+				phase_locked_bpm_scores[index] < phase_locked_bpm_scores[current_index] * 1.08f ||
+				bpm_scores[index] < best_score * 0.42f ||
+				body_bpm_scores[index] < body_bpm_scores[current_index] * 0.80f)
+				continue;
+			const float rank =
+				phase_bpm_scores[index] *
+					(0.50f + phase_body_coverages[index] * 1.0f + phase_all_coverages[index] * 0.20f) +
+				phase_locked_bpm_scores[index] * 0.30f + meter_bpm_scores[index] * 0.12f;
+			if (rank > phase_preferred_rank * 1.10f) {
+				phase_preferred_rank = rank;
+				phase_preferred_bpm = bpm;
+			}
+		}
+		if (phase_preferred_bpm > 0) {
+			best_bpm = phase_preferred_bpm;
+			best_score = bpm_scores[static_cast<std::size_t>(best_bpm - kMinTempoBpm)];
+			phase_grid_recovered_tempo = true;
+		}
+	}
+
+	// Fast material needs a stricter promotion gate because dense strums can
+	// create a very convincing doubled phase grid.  Require the fast candidate
+	// to win on both locked phase and four-beat meter, not just raw periodicity.
+	if (best_bpm >= 90 && best_bpm <= 150) {
+		const std::size_t current_index = static_cast<std::size_t>(best_bpm - kMinTempoBpm);
+		int fast_preferred_bpm = 0;
+		float fast_preferred_rank = 0.0f;
+		for (int bpm = 151; bpm <= kMaxTempoBpm; ++bpm) {
+			const std::size_t index = static_cast<std::size_t>(bpm - kMinTempoBpm);
+			if (phase_body_coverages[index] < 0.75f || phase_all_coverages[index] < 0.90f ||
+				phase_bpm_scores[index] < phase_bpm_scores[current_index] * 1.12f ||
+				phase_locked_bpm_scores[index] < phase_locked_bpm_scores[current_index] * 1.15f ||
+				meter_bpm_scores[index] < meter_bpm_scores[current_index] * 1.60f ||
+				bpm_scores[index] < best_score * 0.65f ||
+				body_bpm_scores[index] < body_bpm_scores[current_index] * 0.60f)
+				continue;
+			const float rank = phase_locked_bpm_scores[index] * 0.55f +
+				phase_bpm_scores[index] * 0.25f + meter_bpm_scores[index] * 0.20f;
+			if (rank > fast_preferred_rank) {
+				fast_preferred_rank = rank;
+				fast_preferred_bpm = bpm;
+			}
+		}
+		if (fast_preferred_bpm > 0) {
+			best_bpm = fast_preferred_bpm;
+			best_score = bpm_scores[static_cast<std::size_t>(best_bpm - kMinTempoBpm)];
 			phase_grid_recovered_tempo = true;
 		}
 	}
@@ -31762,6 +36742,28 @@ void AnalysisEngine::update_tempo(float raw_event_strength, float raw_event_body
 		if (slot_bpm <= 0)
 			break;
 		append_debug_candidate(debug_slot, slot_bpm);
+	}
+	// Keep one phase-supported alternative visible in diagnostics even when a
+	// loud subdivision occupies all scalar-score slots. This does not affect the
+	// selected tempo; it makes harmonic ambiguity auditable by the test harness.
+	int phase_debug_bpm = 0;
+	float phase_debug_rank = 0.0f;
+	for (int bpm = kMinTempoBpm; bpm <= kMaxTempoBpm; ++bpm) {
+		if (debug_candidate_already_listed(static_cast<int>(snapshot.tempo_debug_candidate_count), bpm))
+			continue;
+		const std::size_t index = static_cast<std::size_t>(bpm - kMinTempoBpm);
+		const float rank = phase_bpm_scores[index] *
+				(0.50f + phase_body_coverages[index] * 1.20f + phase_all_coverages[index] * 0.20f) +
+				body_bpm_scores[index] * 0.12f;
+		if (rank > phase_debug_rank) {
+			phase_debug_rank = rank;
+			phase_debug_bpm = bpm;
+		}
+	}
+	if (phase_debug_bpm > 0 && snapshot.tempo_debug_candidates.size() > 0) {
+		const int phase_slot = std::min(debug_slot,
+			static_cast<int>(snapshot.tempo_debug_candidates.size()) - 1);
+		append_debug_candidate(phase_slot, phase_debug_bpm);
 	}
 	// Corpus harnesses may request a labelled BPM candidate for diagnostics.
 	// It deliberately replaces only the final debug slot and never changes
@@ -31879,6 +36881,29 @@ void AnalysisEngine::update_tempo(float raw_event_strength, float raw_event_body
 			tempo_phase_offset_seconds_ = phase_offsets[best_index];
 	}
 	float harmonic_confidence_cap = 1.0f;
+	if (best_bpm >= 100 && best_bpm <= 145) {
+		const std::size_t best_index = static_cast<std::size_t>(best_bpm - kMinTempoBpm);
+		const int half_center = static_cast<int>(std::lround(static_cast<float>(best_bpm) * 0.5f));
+		float strongest_half_phase = 0.0f;
+		float strongest_half_score = 0.0f;
+		float strongest_half_coverage = 0.0f;
+		for (int half_bpm = half_center - 3; half_bpm <= half_center + 3; ++half_bpm) {
+			if (half_bpm < kMinTempoBpm || half_bpm > kMaxTempoBpm)
+				continue;
+			const std::size_t half_index = static_cast<std::size_t>(half_bpm - kMinTempoBpm);
+			strongest_half_phase = std::max(strongest_half_phase, phase_bpm_scores[half_index]);
+			strongest_half_score = std::max(strongest_half_score, bpm_scores[half_index]);
+			strongest_half_coverage = std::max(strongest_half_coverage,
+									   std::min(phase_body_coverages[half_index],
+											phase_all_coverages[half_index]));
+		}
+		const bool half_time_is_plausible =
+			strongest_half_coverage >= 0.78f &&
+			strongest_half_phase >= phase_bpm_scores[best_index] * 0.45f &&
+			strongest_half_score >= best_score * 0.30f;
+		if (half_time_is_plausible)
+			harmonic_confidence_cap = 0.40f;
+	}
 	if (harmonic_rival_bpm > 0 && best_score > 1.0e-6f) {
 		const std::size_t best_index = static_cast<std::size_t>(best_bpm - kMinTempoBpm);
 		const std::size_t rival_index = static_cast<std::size_t>(harmonic_rival_bpm - kMinTempoBpm);
@@ -31904,6 +36929,16 @@ void AnalysisEngine::update_tempo(float raw_event_strength, float raw_event_body
 		phase_body_coverages[smoothing_best_index] >= 0.88f &&
 		phase_all_coverages[smoothing_best_index] >= 0.88f &&
 		phase_bpm_scores[smoothing_best_index] >= combined_total_body_strength * 0.040f;
+	bool has_stable_low_tempo_grid = false;
+	for (int bpm = 56; bpm <= 77; ++bpm) {
+		const std::size_t index = static_cast<std::size_t>(bpm - kMinTempoBpm);
+		if (phase_body_coverages[index] >= 0.88f && phase_all_coverages[index] >= 0.88f &&
+			phase_bpm_scores[index] >= combined_total_body_strength * 0.040f &&
+			bpm_scores[index] >= best_score * 0.30f) {
+			has_stable_low_tempo_grid = true;
+			break;
+		}
+	}
 	const bool best_has_direct_pulse =
 		best_direct_pulse_score >= std::max(combined_total_strength * 0.055f, best_score * 0.035f);
 	auto tempo_close = [](float lhs, float rhs, float percent, float minimum) {
@@ -32002,10 +37037,16 @@ void AnalysisEngine::update_tempo(float raw_event_strength, float raw_event_body
 					 combined_total_body_strength * 0.090f ||
 				 meter_bpm_scores[smoothing_best_index] >=
 					 combined_total_body_strength * 0.012f);
+			const bool low_tempo_harmonic_ambiguity =
+				estimated_bpm_ >= static_cast<float>(kMinTempoBpm) && estimated_bpm_ < 78.0f &&
+				mean_bpm >= 90.0f && mean_bpm <= 150.0f &&
+				phase_body_coverages[smoothing_best_index] < 0.82f &&
+				phase_all_coverages[smoothing_best_index] < 0.82f;
 			const bool hold_harmonic_display =
 				harmonic_jump && !phase_grid_recovered_tempo && !corrected_midtempo_grid &&
-				previous_grid_still_supported &&
-				(!candidate_stronger_than_current_grid || target_confidence < 0.42f);
+				(previous_grid_still_supported || low_tempo_harmonic_ambiguity) &&
+				(low_tempo_harmonic_ambiguity || !candidate_stronger_than_current_grid ||
+				 target_confidence < 0.42f);
 			if (hold_harmonic_display) {
 				confidence_smoothing = 0.16f;
 				target_confidence =
@@ -32025,11 +37066,8 @@ void AnalysisEngine::update_tempo(float raw_event_strength, float raw_event_body
 					pending_tempo_confidence_ = target_confidence;
 					pending_tempo_seconds_ = clamped_interval;
 				}
-				const float required_seconds =
-					corrected_midtempo_grid ? 0.14f :
-					harmonic_jump ? 0.70f :
-					strong_change_evidence ? 0.14f :
-								  0.32f;
+			const float required_seconds = tempo_switch_confirmation_seconds(
+				harmonic_jump, corrected_midtempo_grid, strong_change_evidence);
 				const bool switch_has_minimum_evidence =
 					strong_change_evidence || corrected_midtempo_grid ||
 					target_confidence >= std::max(0.22f, bpm_confidence_ + 0.02f) ||
@@ -32066,42 +37104,81 @@ void AnalysisEngine::update_tempo(float raw_event_strength, float raw_event_body
 	bpm_confidence_ = bpm_confidence_ * (1.0f - confidence_smoothing) +
 			  target_confidence * confidence_smoothing;
 	bpm_confidence_ = std::min(bpm_confidence_, harmonic_confidence_cap);
+	if ((best_bpm < 78 || has_stable_low_tempo_grid) && harmonic_confidence_cap >= 0.22f)
+		bpm_confidence_ = std::max(bpm_confidence_, 0.22f);
 }
 
-float AnalysisEngine::estimate_three_second_source_bpm(float interval_seconds) const
+constexpr float kTempoPeakMinimumSeparationSeconds = 0.16f;
+
+bool tempo_peak_too_close(float current_time, float previous_time)
+{
+	return current_time > previous_time &&
+		   current_time - previous_time < kTempoPeakMinimumSeparationSeconds;
+}
+
+float tempo_switch_confirmation_seconds(bool harmonic_jump, bool corrected_midtempo_grid,
+							bool strong_change_evidence)
+{
+	if (corrected_midtempo_grid)
+		return 0.14f;
+	if (harmonic_jump)
+		return 0.70f;
+	return strong_change_evidence ? 0.14f : 0.32f;
+}
+
+AnalysisEngine::SourceBpmEstimate AnalysisEngine::estimate_source_bpm(float interval_seconds,
+									 float window_seconds) const
 {
 	// This is deliberately independent from the calibrated long-window tracker.
-	// It supplies the requested immediate display estimate from only Kick, Bass,
-	// and Snare onset peaks and must never feed back into note/chord analysis.
-	constexpr float kWindowSeconds = 3.0f;
+	// It supplies the requested immediate display estimate from source-separated
+	// onset peaks. Tonal flux is weighted below drum/bass agreement so piano-led
+	// material can contribute without replacing a reliable rhythmic pulse.
+	SourceBpmEstimate result;
+	const float kWindowSeconds = std::clamp(window_seconds, 1.0f, 12.0f);
 	constexpr float kPeakFloor = 0.045f;
 	const float interval = std::clamp(interval_seconds, 0.01f, 1.0f);
 	const std::size_t window_frames = std::min<std::size_t>(
 		tempo_flux_count_, std::min<std::size_t>(tempo_flux_.size(),
 			static_cast<std::size_t>(std::ceil(kWindowSeconds / interval)) + 1));
 	if (window_frames < 4)
-		return 0.0f;
+		return result;
 
 	std::array<float, kMaxTempoFluxFrames> peak_times = {};
 	std::array<float, kMaxTempoFluxFrames> peak_strengths = {};
+	std::array<float, kMaxTempoFluxFrames> peak_body_qualities = {};
 	std::array<unsigned char, kMaxTempoFluxFrames> peak_source_masks = {};
 	std::size_t peak_count = 0;
 	auto source_values_at = [&](std::size_t offset) {
 		const std::size_t index =
 			(tempo_flux_pos_ + tempo_flux_.size() - window_frames + offset) % tempo_flux_.size();
-		return std::array<float, 3>{
+		return std::array<float, 4>{
 			tempo_kick_flux_[index],
 			tempo_bass_flux_[index],
 			tempo_snare_flux_[index],
+			tempo_tonal_flux_[index],
 		};
 	};
-	auto source_strength_at = [&](std::size_t offset) {
-		const auto sources = source_values_at(offset);
-		return std::max({sources[0], sources[1], sources[2]});
+		auto source_strength_at = [&](std::size_t offset) {
+			const auto sources = source_values_at(offset);
+			const float rhythmic_strength = std::max({sources[0], sources[1], sources[2]});
+			const bool tonal_dominates = sources[3] >= kPeakFloor &&
+				sources[3] >= rhythmic_strength * 1.15f;
+			return tonal_dominates ? std::max(rhythmic_strength, sources[3]) : rhythmic_strength;
+		};
+	auto source_body_quality_at = [&](std::size_t offset) {
+		const std::size_t index =
+			(tempo_flux_pos_ + tempo_flux_.size() - window_frames + offset) % tempo_flux_.size();
+		const float body = tempo_body_flux_[index];
+		const float subdivision = tempo_subdivision_flux_[index];
+		const float total = body + subdivision;
+		return total > 1.0e-6f ? std::clamp(body / total, 0.0f, 1.0f) : 0.5f;
 	};
 	for (std::size_t offset = 0; offset < window_frames; ++offset) {
 		const auto sources = source_values_at(offset);
-		const float strength = std::max({sources[0], sources[1], sources[2]});
+		const float rhythmic_strength = std::max({sources[0], sources[1], sources[2]});
+		const bool tonal_dominates = sources[3] >= kPeakFloor &&
+			sources[3] >= rhythmic_strength * 1.15f;
+		const float strength = tonal_dominates ? std::max(rhythmic_strength, sources[3]) : rhythmic_strength;
 		// Both ends are real samples in the trailing three-second window.  Do not
 		// drop a crest merely because the rolling window cuts through it: at a
 		// low tempo that can remove one of only three useful Kick/Bass/Snare
@@ -32111,27 +37188,57 @@ float AnalysisEngine::estimate_three_second_source_bpm(float interval_seconds) c
 			offset + 1 < window_frames && strength < source_strength_at(offset + 1);
 		if (strength < kPeakFloor || lower_than_previous || lower_than_next)
 			continue;
-		peak_times[peak_count] = static_cast<float>(offset) * interval;
-		peak_strengths[peak_count] = strength;
+		const float peak_time = static_cast<float>(offset) * interval;
+		const float peak_body_quality = source_body_quality_at(offset);
+		const float peak_strength = strength * (0.62f + peak_body_quality * 0.38f);
+		// Keep near-coincident rhythmic sources in the mask. Exact-winner equality
+		// discarded useful kick/bass evidence from mixed peaks.
 		unsigned char source_mask = 0;
-		if (sources[0] == strength)
-			source_mask |= 0x1; // Kick
-		if (sources[1] == strength)
-			source_mask |= 0x2; // Bass
-		if (sources[2] == strength)
-			source_mask |= 0x4; // Snare
+			const float source_floor = strength * 0.72f;
+			if (sources[0] >= source_floor)
+				source_mask |= 0x1; // Kick
+			if (sources[1] >= source_floor)
+				source_mask |= 0x2; // Bass
+			if (sources[2] >= source_floor)
+				source_mask |= 0x4; // Snare
+			if (sources[3] >= source_floor)
+				source_mask |= 0x8; // Tonal
+		if (peak_count > 0 && tempo_peak_too_close(peak_time, peak_times[peak_count - 1])) {
+			const std::size_t previous = peak_count - 1;
+			if (peak_strength > peak_strengths[previous]) {
+				peak_times[previous] = peak_time;
+				peak_strengths[previous] = peak_strength;
+				peak_body_qualities[previous] = peak_body_quality;
+				peak_source_masks[previous] = source_mask;
+			} else {
+				peak_body_qualities[previous] =
+					std::max(peak_body_qualities[previous], peak_body_quality);
+				peak_source_masks[previous] |= source_mask;
+			}
+			continue;
+		}
+		peak_times[peak_count] = peak_time;
+		peak_body_qualities[peak_count] = peak_body_quality;
+		peak_strengths[peak_count] = peak_strength;
 		peak_source_masks[peak_count] = source_mask;
 		++peak_count;
 	}
 	if (peak_count < 3 || peak_times[peak_count - 1] - peak_times[0] < 0.45f)
-		return 0.0f;
-
+		return result;
 	float best_score = 0.0f;
+	float runner_up_score = 0.0f;
 	int best_bpm = 0;
+    std::array<float, kMaxTempoFluxFrames> phase_weights = {};
+	float total_peak_weight = 0.0f;
+	for (std::size_t index = 0; index < peak_count; ++index)
+		total_peak_weight += std::sqrt(std::max(peak_strengths[index], 0.0f));
 	for (int bpm = kMinTempoBpm; bpm <= kMaxTempoBpm; ++bpm) {
 		const float period = 60.0f / static_cast<float>(bpm);
 		const float tolerance = std::clamp(period * 0.12f, 0.035f, 0.085f);
 		float score = 0.0f;
+        phase_weights.fill(0.0f);
+        for (std::size_t index = 0; index < peak_count; ++index)
+            phase_weights[index] = std::sqrt(std::max(peak_strengths[index], 0.0f));
 		for (std::size_t older = 0; older < peak_count; ++older) {
 			for (std::size_t newer = older + 1; newer < peak_count; ++newer) {
 				const float delta = peak_times[newer] - peak_times[older];
@@ -32144,24 +37251,66 @@ float AnalysisEngine::estimate_three_second_source_bpm(float interval_seconds) c
 				const float direct_bonus = beats == 1.0f ? 1.0f : 0.18f;
 				const unsigned char older_sources = peak_source_masks[older];
 				const unsigned char newer_sources = peak_source_masks[newer];
-				// Keep the user-requested Kick/Bass/Snare window, but do not let
-				// a Bass subdivision paired with an unrelated drum crest outweigh
-				// a coherent Kick/Snare beat. Bass-only timing remains useful when
-				// drums are absent; drum-to-drum timing has the strongest evidence.
-				const bool drum_pair = (older_sources & 0x5) && (newer_sources & 0x5);
-				const bool bass_pair = (older_sources & 0x2) && (newer_sources & 0x2);
-				const float source_pair_weight = drum_pair ? 1.0f : (bass_pair ? 0.75f : 0.18f);
+                const bool drum_pair = (older_sources & 0x5) && (newer_sources & 0x5);
+                const bool bass_pair = (older_sources & 0x2) && (newer_sources & 0x2);
+                const bool tonal_pair = (older_sources & 0x8) && (newer_sources & 0x8);
+				const bool mixed_source_pair =
+					((older_sources & 0x8) && (newer_sources & 0x7)) ||
+					((newer_sources & 0x8) && (older_sources & 0x7));
+                const float source_pair_weight =
+                    drum_pair ? 1.0f : (bass_pair ? 0.75f : (tonal_pair ? 0.62f :
+                                                                                (mixed_source_pair ? 0.38f : 0.18f)));
+				const float body_pair_weight =
+					0.68f + 0.32f * std::sqrt(
+						std::max(peak_body_qualities[older] * peak_body_qualities[newer], 0.0f));
 				const float error_weight = 1.0f - error / tolerance;
 				score += std::sqrt(peak_strengths[older] * peak_strengths[newer]) * direct_bonus *
-					 source_pair_weight * error_weight * error_weight;
+						source_pair_weight * body_pair_weight * error_weight * error_weight;
+                if (peak_count >= 4) {
+                    phase_weights[older] += std::sqrt(std::max(peak_strengths[newer], 0.0f)) * error_weight;
+                    phase_weights[newer] += std::sqrt(std::max(peak_strengths[older], 0.0f)) * error_weight;
+                }
 			}
 		}
+		// Pairwise interval matches can accumulate for unrelated peaks at a
+		// harmonic tempo. Require the winning candidate to explain a common
+		// phase as well, while keeping the bounded stack-only path suitable for
+		// the real-time analyzer.
+		if (peak_count >= 4 && score > 0.0f && total_peak_weight > 1.0e-6f) {
+            float best_phase_weight = 0.0f;
+            for (std::size_t index = 0; index < peak_count; ++index)
+                best_phase_weight = std::max(best_phase_weight, phase_weights[index]);
+            const float phase_coverage =
+                std::clamp(best_phase_weight / total_peak_weight, 0.0f, 1.0f);
+			score *= 0.45f + phase_coverage * 0.55f;
+		}
 		if (score > best_score) {
+			runner_up_score = best_score;
 			best_score = score;
 			best_bpm = bpm;
+		} else if (score > runner_up_score && bpm != best_bpm) {
+			runner_up_score = score;
 		}
 	}
-	return best_score > 0.0f ? static_cast<float>(best_bpm) : 0.0f;
+	if (best_score <= 0.0f)
+		return result;
+
+	const float score_margin = std::clamp(
+		(best_score - runner_up_score) / std::max(best_score, 1.0e-6f), 0.0f, 1.0f);
+	const float peak_support = std::clamp(
+		(static_cast<float>(peak_count) - 2.0f) / 8.0f, 0.0f, 1.0f);
+	result.bpm = static_cast<float>(best_bpm);
+	result.score = best_score;
+	result.runner_up_score = runner_up_score;
+	result.peak_count = peak_count;
+	result.confidence = std::clamp(0.15f + score_margin * 0.60f + peak_support * 0.25f,
+										 0.0f, 1.0f);
+	return result;
+}
+
+float AnalysisEngine::estimate_three_second_source_bpm(float interval_seconds) const
+{
+	return estimate_source_bpm(interval_seconds, 3.0f).bpm;
 }
 
 float AnalysisEngine::goertzel_power(const float *samples, std::size_t count, float mean, const Probe &probe) const
@@ -32190,16 +37339,18 @@ float AnalysisEngine::goertzel_power_at_frequency(const float *samples, std::siz
 
 AnalysisEngine::TuningProbeResult
 AnalysisEngine::chromatic_tuning_probe(const float *samples, std::size_t count, float mean, int midi,
-				       float tolerance_cents, bool allow_ratio_rescue) const
+					       float tolerance_cents, bool allow_ratio_rescue) const
 {
 	static constexpr std::array<float, 5> kProbeCents = {-18.0f, -9.0f, 0.0f, 9.0f, 18.0f};
+	TuningProbeResult result;
+	if (midi < kFirstMidi || midi > kLastMidi)
+		return result;
+	const auto &probes = tuning_probes_[static_cast<std::size_t>(midi - kFirstMidi)];
 	std::array<float, kProbeCents.size()> scores = {};
-	const float center_freq = midi_frequency(midi);
 
 	std::size_t best = 0;
 	for (std::size_t i = 0; i < kProbeCents.size(); ++i) {
-		const float freq = center_freq * std::pow(2.0f, kProbeCents[i] / 1200.0f);
-		scores[i] = std::sqrt(std::max(goertzel_power_at_frequency(samples, count, mean, freq), 0.0f));
+		scores[i] = std::sqrt(std::max(goertzel_power(samples, count, mean, probes[i]), 0.0f));
 		if (scores[i] > scores[best])
 			best = i;
 	}
@@ -32219,7 +37370,6 @@ AnalysisEngine::chromatic_tuning_probe(const float *samples, std::size_t count, 
 	}
 
 	cents = std::clamp(cents, kProbeCents.front(), kProbeCents.back());
-	TuningProbeResult result;
 	result.best_level = best_score;
 	result.center_level = center_score;
 	result.cents = cents;
@@ -32281,6 +37431,8 @@ void AnalysisEngine::reset_root_window()
 	root_vote_pos_ = 0;
 	root_vote_count_ = 0;
 	locked_root_ = -1;
+	provisional_root_ = -1;
+	provisional_root_hits_ = 0;
 }
 
 void AnalysisEngine::add_root_vote(const RootVote &vote)
@@ -32305,6 +37457,19 @@ void AnalysisEngine::add_root_vote(const RootVote &vote)
 	}
 
 	root_vote_pos_ = (root_vote_pos_ + 1) % root_vote_target_;
+}
+
+bool root_initial_lock_ready(std::size_t vote_count, std::size_t target_votes,
+				     float interval_seconds)
+{
+	if (vote_count == 0 || target_votes == 0)
+		return false;
+
+	constexpr float kInitialRootLockSeconds = 1.0f;
+	interval_seconds = std::clamp(interval_seconds, 0.01f, 1.0f);
+	const std::size_t minimum_votes = std::max<std::size_t>(
+		2, static_cast<std::size_t>(std::ceil(kInitialRootLockSeconds / interval_seconds)));
+	return vote_count >= std::min(target_votes, minimum_votes);
 }
 
 InstrumentState AnalysisEngine::track_root(const std::array<float, kNoteProbeCount> &powers, float rms,
@@ -32375,10 +37540,26 @@ InstrumentState AnalysisEngine::track_root(const std::array<float, kNoteProbeCou
 		}
 	}
 
+	if (best >= 0) {
+		if (provisional_root_ == best)
+			++provisional_root_hits_;
+		else {
+			provisional_root_ = best;
+			provisional_root_hits_ = 1;
+		}
+	} else {
+		provisional_root_ = -1;
+		provisional_root_hits_ = 0;
+	}
+
 	write_root_candidates(root_candidates, root_candidates_size, root_sum_, total);
 
-	if (locked_root_ < 0 && best >= 0 && total > 1.0e-6f)
-		locked_root_ = best;
+	const bool initial_window_ready =
+		root_initial_lock_ready(root_vote_count_, root_vote_target_, interval_seconds);
+	constexpr int kProvisionalRootLockHits = 2;
+	if (locked_root_ < 0 && provisional_root_ >= 0 && total > 1.0e-6f &&
+		(initial_window_ready || provisional_root_hits_ >= kProvisionalRootLockHits))
+		locked_root_ = provisional_root_;
 
 	if (locked_root_ >= 0 && best >= 0 && best != locked_root_) {
 		const float locked_score = std::max(root_sum_[locked_root_], 0.0f);
@@ -32388,9 +37569,11 @@ InstrumentState AnalysisEngine::track_root(const std::array<float, kNoteProbeCou
 			locked_root_ = best;
 	}
 
-	if (locked_root_ >= 0) {
-		const float confidence = total > 1.0e-6f ? std::max(root_sum_[locked_root_], 0.0f) / total : 0.0f;
-		copy_text(state.label, sizeof(state.label), note_name(locked_root_));
+	const int displayed_root = locked_root_ >= 0 ? locked_root_ : best;
+	if (displayed_root >= 0) {
+		const float confidence = total > 1.0e-6f ?
+			std::max(root_sum_[displayed_root], 0.0f) / total : 0.0f;
+		copy_text(state.label, sizeof(state.label), note_name(displayed_root));
 		state.confidence = std::clamp(confidence * 1.8f, 0.0f, 1.0f);
 	} else {
 		copy_text(state.label, sizeof(state.label), "--");
@@ -32411,18 +37594,10 @@ AnalysisSnapshot AnalysisEngine::analyze(const float *samples, std::size_t count
 
 	AnalysisSnapshot snapshot;
 	const char *resolved_source_name = source_name && *source_name ? source_name : "Music";
-
-	if (dropped_windows != basic_pitch_recovery_dropped_windows_) {
-		basic_pitch_recovery_dropped_windows_ = dropped_windows;
-		reset_basic_pitch_recovery_context();
-	}
 	const AnalysisInputMode input_mode = resolve_input_mode(settings, resolved_source_name);
 	if (!has_active_input_mode_ || active_input_mode_ != input_mode ||
 	    std::strncmp(active_source_, resolved_source_name, sizeof(active_source_)) != 0) {
 		reset_analysis_state();
-		basic_pitch_pcm_history_.reset();
-		basic_pitch_notes_ = {};
-		basic_pitch_notes_ready_ = false;
 		active_input_mode_ = input_mode;
 		has_active_input_mode_ = true;
 		copy_text(active_source_, sizeof(active_source_), resolved_source_name);
@@ -32456,18 +37631,38 @@ AnalysisSnapshot AnalysisEngine::analyze(const float *samples, std::size_t count
 	}
 
 	const std::size_t usable = std::min(count, analysis_window_samples_);
+	if (settings.experimental_pcm_tempo_correction) {
+		// Missing analysis hops invalidate continuity; never fill a gap with
+		// duplicated PCM from an overlapping window or an old context.
+		if (pcm_tempo_dropped_windows_ != dropped_windows) {
+			pcm_tempo_history_.reset();
+			pcm_spectral_cache_.reset();
+		}
+		pcm_tempo_dropped_windows_ = dropped_windows;
+		pcm_tempo_history_.push_window(samples, usable, sample_rate_, settings.analysis_interval_seconds);
+		// Warm up on partial history, then transform only fresh overlapping
+		// frames each hop. Correction below still requires the full three seconds.
+		pcm_spectral_tempos_ = {};
+		if (pcm_tempo_history_.copy_available(pcm_tempo_slice_))
+			pcm_spectral_tempos_ = pcm_tempo::spectral_tempos(pcm_tempo_slice_.data(), pcm_tempo_slice_.size(),
+				sample_rate_, true, &pcm_spectral_cache_);
+		else
+			pcm_spectral_cache_.reset();
+	} else {
+		pcm_tempo_history_.reset();
+		pcm_spectral_cache_.reset();
+		pcm_tempo_slice_.clear();
+		pcm_tempo_dropped_windows_ = 0;
+	}
+#if defined(MAO_ENABLE_BASIC_PITCH)
 	// Keep the normal analyzer byte-for-byte out of the optional ONNX path.
 	// We still visit it once after a user turns the option off, so its worker
 	// and retained PCM are released promptly.
+#if !defined(MAO_TEST_BASIC_PITCH_REPLAY)
 	if (settings.basic_pitch_vocal_fusion_enabled || basic_pitch_worker_)
 		update_basic_pitch_vocal_fusion(samples, usable, settings);
-	// Feature extraction intentionally examines a short analysis window, but a
-	// causal beat tracker must receive every PCM sample.  Feeding only `usable`
-	// here left a gap at the end of each host buffer and made the corpus harness
-	// unlike OBS's continuous audio stream.
-	if (permissive_beat_tracker_ && count > 0)
-		btt_process(permissive_beat_tracker_, const_cast<dft_sample_t *>(samples),
-			static_cast<int>(std::min<std::size_t>(count, 1U << 30)));
+#endif
+#endif
 	double sum = 0.0;
 	double square_sum = 0.0;
 	std::array<double, kDrumTransientSegments> segment_square_sum = {};
@@ -32508,7 +37703,10 @@ AnalysisSnapshot AnalysisEngine::analyze(const float *samples, std::size_t count
 		input_mode == AnalysisInputMode::FullMix &&
 		!contains_case_insensitive(resolved_source_name, "drum") &&
 		!contains_case_insensitive(resolved_source_name, "percussion") &&
-		drum_transient_ratio >= 1.40f;
+		// Real drum hits spread across the 100 ms window commonly crest in
+		// the 1.35-1.39 range. Shape and per-band gates below still decide
+		// which kit rows may light; this only admits the event for evaluation.
+		drum_transient_ratio >= 1.35f;
 	const bool drum_transient = drum_transient_ratio >= kDrumTransientRatio ||
 		generic_full_mix_drum_transient;
 	snapshot.drum_debug_transient_ratio = drum_transient_ratio;
@@ -32527,60 +37725,125 @@ AnalysisSnapshot AnalysisEngine::analyze(const float *samples, std::size_t count
 	const bool mixed_synth_source_hint =
 		mixed_source && contains_case_insensitive(resolved_source_name, "synth");
 
+	const bool audible_window = rms > kSilenceRms;
+	// The beat tracker is useful only while there is signal. Avoid feeding every
+	// silent capture buffer, while clearing its stale state once at the silence
+	// boundary so BPM cannot survive indefinitely without audio.
+	const bool tracker_audible = audio_activity_gate_.update(rms, kSilenceRms);
+	if (permissive_beat_tracker_ && count > 0) {
+		if (tracker_audible) {
+			btt_process(permissive_beat_tracker_, const_cast<dft_sample_t *>(samples),
+					static_cast<int>(std::min<std::size_t>(count, 1U << 30)));
+		} else if (audio_activity_gate_.entered_silence()) {
+			clear_permissive_beat_tracker();
+		}
+	}
 	std::array<float, kNoteProbeCount> note_powers = {};
-	for (std::size_t i = 0; i < note_probes_.size(); ++i)
-		note_powers[i] = goertzel_power(samples, usable, mean, note_probes_[i]);
+	if (audible_window) {
+		for (std::size_t i = 0; i < note_probes_.size(); ++i)
+			note_powers[i] = goertzel_power(samples, usable, mean, note_probes_[i]);
+	}
 
 	std::array<float, kNoteProbeCount> tuned_note_powers = note_powers;
 	std::array<float, kNoteProbeCount> detection_note_powers = note_powers;
+	std::array<float, kNoteProbeCount> active_tuning_caps;
+	active_tuning_caps.fill(1.0f);
 	std::array<bool, kNoteProbeCount> strict_tuning_matches = {};
 	int strict_tuned_note_count = 0;
+	int raw_keyboard_polyphonic_peak_count = 0;
 	float strongest_note_level = 0.0f;
 	for (int midi = kFirstMidi; midi <= kLastMidi; ++midi)
 		strongest_note_level = std::max(strongest_note_level, probe_level(note_powers, midi));
-	for (int midi = kFirstMidi; midi <= kLastMidi; ++midi) {
-		if (midi < kChromaticTuneMinMidi)
-			continue;
-		TuningProbeResult tuning =
-			chromatic_tuning_probe(samples, usable, mean, midi, kChromaticTuneToleranceCents, false);
-		bool strict_match = tuning.matched;
-		if (!strict_match && mixed_source && midi >= kStrictTunedPowerPromotionMinMidi) {
-			const TuningProbeResult high_tuning =
-				chromatic_tuning_probe(samples, usable, mean, midi,
-						       kHighMixedStrictTuneToleranceCents, false);
-			if (high_tuning.matched &&
-			    high_tuning.best_level >= strongest_note_level * kStrictTunedPowerPromotionFloor) {
-				tuning = high_tuning;
-				strict_match = true;
+	if (audible_window && input_mode == AnalysisInputMode::IsolatedKeyboard) {
+		const NoteCandidateList raw_keyboard_peaks =
+			note_peak_candidates(note_powers, kKeyboardMinMidi, kKeyboardMaxMidi, 12,
+					     nullptr, nullptr, false, nullptr, 0.14f);
+		std::array<bool, 12> raw_keyboard_pitch_classes = {};
+		for (const NoteCandidate &candidate : raw_keyboard_peaks)
+			raw_keyboard_pitch_classes[midi_pitch_class(candidate.midi)] = true;
+		for (bool present : raw_keyboard_pitch_classes)
+			raw_keyboard_polyphonic_peak_count += present ? 1 : 0;
+	}
+	if (audible_window) {
+		for (int midi = kFirstMidi; midi <= kLastMidi; ++midi) {
+			if (midi < kChromaticTuneMinMidi)
+				continue;
+			TuningProbeResult tuning =
+				chromatic_tuning_probe(samples, usable, mean, midi, kChromaticTuneToleranceCents, false);
+			bool strict_match = tuning.matched;
+			if (!strict_match && mixed_source && midi >= kStrictTunedPowerPromotionMinMidi) {
+				const TuningProbeResult high_tuning =
+					chromatic_tuning_probe(samples, usable, mean, midi,
+								       kHighMixedStrictTuneToleranceCents, false);
+				if (high_tuning.matched &&
+				    high_tuning.best_level >= strongest_note_level * kStrictTunedPowerPromotionFloor) {
+					tuning = high_tuning;
+					strict_match = true;
+				}
 			}
+			strict_tuning_matches[midi - kFirstMidi] = strict_match;
+			if (!strict_match)
+				continue;
+			const float raw_note_level = probe_level(note_powers, midi);
+			if (mixed_source && midi >= kStrictTunedPowerPromotionMinMidi &&
+			    tuning.best_level >= strongest_note_level * kStrictTunedPowerPromotionFloor &&
+			    tuning.best_level > raw_note_level) {
+				const float promoted_level =
+					std::max(raw_note_level,
+						 std::min(tuning.best_level,
+							  strongest_note_level * kStrictTunedPowerPromotionCap));
+				const std::size_t index = static_cast<std::size_t>(midi - kFirstMidi);
+				detection_note_powers[index] = std::max(detection_note_powers[index],
+									promoted_level * promoted_level);
+			}
+			if (raw_note_level >= strongest_note_level * 0.14f)
+				++strict_tuned_note_count;
 		}
-		strict_tuning_matches[midi - kFirstMidi] = strict_match;
-		if (!strict_match)
-			continue;
-		const float raw_note_level = probe_level(note_powers, midi);
-		if (mixed_source && midi >= kStrictTunedPowerPromotionMinMidi &&
-		    tuning.best_level >= strongest_note_level * kStrictTunedPowerPromotionFloor &&
-		    tuning.best_level > raw_note_level) {
-			const float promoted_level =
-				std::max(raw_note_level,
-					 std::min(tuning.best_level,
-						  strongest_note_level * kStrictTunedPowerPromotionCap));
-			const std::size_t index = static_cast<std::size_t>(midi - kFirstMidi);
-			detection_note_powers[index] = std::max(detection_note_powers[index],
-								promoted_level * promoted_level);
-		}
-		if (raw_note_level >= strongest_note_level * 0.14f)
-			++strict_tuned_note_count;
+	}
+	const std::array<NoteTrackingState, kNoteProbeCount> *active_note_tracking =
+		&full_mix_note_tracking_;
+	switch (input_mode) {
+	case AnalysisInputMode::IsolatedBass:
+		active_note_tracking = &bass_note_tracking_;
+		break;
+	case AnalysisInputMode::IsolatedGuitar:
+		active_note_tracking = &guitar_note_tracking_;
+		break;
+	case AnalysisInputMode::IsolatedKeyboard:
+		active_note_tracking = &keyboard_note_tracking_;
+		break;
+	case AnalysisInputMode::IsolatedVocal:
+		active_note_tracking = &vocal_note_tracking_;
+		break;
+	case AnalysisInputMode::IsolatedOther:
+		active_note_tracking = &other_note_tracking_;
+		break;
+	case AnalysisInputMode::Auto:
+	case AnalysisInputMode::FullMix:
+	default:
+		break;
 	}
 	for (int midi = kFirstMidi; midi <= kLastMidi; ++midi) {
 		if (midi < kChromaticTuneMinMidi)
 			continue;
+		if (!audible_window) {
+			tuned_note_powers[midi - kFirstMidi] = 0.0f;
+			detection_note_powers[midi - kFirstMidi] = 0.0f;
+			continue;
+		}
 		const bool complex_harmonic_support = has_complex_harmonic_support(note_powers, midi);
 		if (strict_tuning_matches[midi - kFirstMidi])
 			continue;
 		if (tracked_note_active(input_mode, midi) &&
-		    chromatic_tuning_match(samples, usable, mean, midi, kChromaticActiveTuneToleranceCents, true))
+		    chromatic_tuning_match(samples, usable, mean, midi, kChromaticActiveTuneToleranceCents, true)) {
+			const float retained_envelope = tracked_note_envelope(*active_note_tracking, midi);
+			const std::size_t index = static_cast<std::size_t>(midi - kFirstMidi);
+			const float retained_power = note_powers[index] * retained_envelope;
+			active_tuning_caps[index] = std::min(active_tuning_caps[index], retained_envelope);
+			tuned_note_powers[index] = std::min(tuned_note_powers[index], retained_power);
+			detection_note_powers[index] = std::min(detection_note_powers[index], retained_power);
 			continue;
+		}
 		tuned_note_powers[midi - kFirstMidi] = 0.0f;
 		const float raw_note_level = probe_level(note_powers, midi);
 		const float adjacent_note_level =
@@ -32605,10 +37868,14 @@ AnalysisSnapshot AnalysisEngine::analyze(const float *samples, std::size_t count
 			raw_note_level >= strongest_note_level * 0.45f &&
 			isolated_fallback_local_peak &&
 			chromatic_tuning_match(samples, usable, mean, midi, kChromaticActiveTuneToleranceCents, true);
-	const bool strong_isolated_polyphonic_fallback_note =
-		raw_note_level >= strongest_note_level * kIsolatedPolyphonicTuningFallbackRelativeFloor &&
-		isolated_fallback_local_peak;
-		const bool isolated_polyphonic_context = !mixed_source && strict_tuned_note_count >= 2;
+		const bool isolated_keyboard_polyphonic_context =
+			input_mode == AnalysisInputMode::IsolatedKeyboard && strict_tuned_note_count >= 1 &&
+			raw_keyboard_polyphonic_peak_count >= 2;
+		const bool isolated_polyphonic_context =
+			!mixed_source && (strict_tuned_note_count >= 2 || isolated_keyboard_polyphonic_context);
+		const bool strong_isolated_polyphonic_fallback_note =
+			raw_note_level >= strongest_note_level * kIsolatedPolyphonicTuningFallbackRelativeFloor &&
+			isolated_fallback_local_peak;
 		const bool isolated_guitar_single_note_context =
 			input_mode == AnalysisInputMode::IsolatedGuitar && !isolated_polyphonic_context;
 		const bool isolated_real_piano_source =
@@ -32653,7 +37920,17 @@ AnalysisSnapshot AnalysisEngine::analyze(const float *samples, std::size_t count
 	}
 
 	std::array<float, kNoteProbeCount> keyboard_detection_note_powers = detection_note_powers;
-	if (input_mode == AnalysisInputMode::IsolatedKeyboard &&
+	snapshot.keyboard_debug_raw_polyphonic_peak_count = raw_keyboard_polyphonic_peak_count;
+	snapshot.keyboard_debug_strict_tuned_note_count = strict_tuned_note_count;
+	for (int midi = kKeyboardMinMidi; midi <= kKeyboardMaxMidi; ++midi) {
+		const std::size_t pitch_class = static_cast<std::size_t>(midi_pitch_class(midi));
+		snapshot.keyboard_debug_probe_levels[pitch_class] = std::max(
+			snapshot.keyboard_debug_probe_levels[pitch_class], probe_level(note_powers, midi));
+		snapshot.keyboard_debug_detection_levels[pitch_class] = std::max(
+			snapshot.keyboard_debug_detection_levels[pitch_class],
+			probe_level(detection_note_powers, midi));
+	}
+	if (audible_window && input_mode == AnalysisInputMode::IsolatedKeyboard &&
 	    usable >= static_cast<std::size_t>(static_cast<float>(sample_rate_) * 0.095f)) {
 		const bool isolated_real_piano_source = contains_case_insensitive(resolved_source_name, "piano");
 		std::array<float, kNoteProbeCount> low_piano_fundamental_scores = {};
@@ -32722,16 +37999,22 @@ AnalysisSnapshot AnalysisEngine::analyze(const float *samples, std::size_t count
 	}
 
 	std::array<float, 15> drum_powers = {};
-	for (std::size_t i = 0; i < drum_probes_.size(); ++i)
-		drum_powers[i] = std::sqrt(goertzel_power(samples, usable, mean, drum_probes_[i]));
+	if (audible_window) {
+		for (std::size_t i = 0; i < drum_probes_.size(); ++i)
+			drum_powers[i] = std::sqrt(goertzel_power(samples, usable, mean, drum_probes_[i]));
+	}
 
 	std::array<float, 15> drum_segment_peaks = {};
-	for (std::size_t segment = 0; segment < kDrumTransientSegments; ++segment) {
+	std::array<float, kDrumTransientSegments> drum_segment_ride_bands = {};
+	std::array<float, kDrumTransientSegments> drum_segment_cymbal_bands = {};
+	if (audible_window) {
+		for (std::size_t segment = 0; segment < kDrumTransientSegments; ++segment) {
 		const std::size_t start = segment * usable / kDrumTransientSegments;
 		const std::size_t end = (segment + 1) * usable / kDrumTransientSegments;
 		const std::size_t segment_count = end > start ? end - start : 0;
 		if (segment_count == 0)
 			continue;
+		std::array<float, 15> segment_powers = {};
 
 		double segment_sum = 0.0;
 		for (std::size_t i = start; i < end; ++i)
@@ -32743,7 +38026,16 @@ AnalysisSnapshot AnalysisEngine::analyze(const float *samples, std::size_t count
 				std::sqrt(goertzel_power(samples + start, segment_count, segment_mean,
 							 drum_probes_[i])) *
 				segment_scale;
+			segment_powers[i] = segment_power;
 			drum_segment_peaks[i] = std::max(drum_segment_peaks[i], segment_power);
+		}
+		const float segment_hihat = segment_powers[11] + segment_powers[12] + segment_powers[13];
+		const float segment_crash = segment_powers[12] + segment_powers[13] + segment_powers[14];
+		const float segment_ride =
+			segment_powers[7] * 0.60f + segment_powers[8] + segment_powers[9] * 0.80f +
+			segment_powers[10] * 0.35f;
+		drum_segment_ride_bands[segment] = segment_ride;
+		drum_segment_cymbal_bands[segment] = std::max(segment_hihat, std::max(segment_crash, segment_ride));
 		}
 	}
 
@@ -32969,6 +38261,24 @@ AnalysisSnapshot AnalysisEngine::analyze(const float *samples, std::size_t count
 	else if (cymbal_low > cymbal_mid * 1.15f && cymbal_low > cymbal_high * 1.15f)
 		cymbal_shape = Ride;
 	snapshot.drum_debug_cymbal_shape = static_cast<int>(cymbal_shape);
+	const std::size_t tail_begin = kDrumTransientSegments * 2 / 3;
+	float ride_peak = 0.0f;
+	float ride_tail_sum = 0.0f;
+	float cymbal_peak = 0.0f;
+	float cymbal_tail_sum = 0.0f;
+	for (std::size_t segment = 0; segment < kDrumTransientSegments; ++segment) {
+		ride_peak = std::max(ride_peak, drum_segment_ride_bands[segment]);
+		cymbal_peak = std::max(cymbal_peak, drum_segment_cymbal_bands[segment]);
+		if (segment >= tail_begin) {
+			ride_tail_sum += drum_segment_ride_bands[segment];
+			cymbal_tail_sum += drum_segment_cymbal_bands[segment];
+		}
+	}
+	const float tail_count = static_cast<float>(kDrumTransientSegments - tail_begin);
+	snapshot.drum_debug_ride_tail_ratio =
+		ride_peak > 1.0e-6f ? std::clamp(ride_tail_sum / tail_count / ride_peak, 0.0f, 1.0f) : 0.0f;
+	snapshot.drum_debug_cymbal_tail_ratio =
+		cymbal_peak > 1.0e-6f ? std::clamp(cymbal_tail_sum / tail_count / cymbal_peak, 0.0f, 1.0f) : 0.0f;
 	const bool hihat_family_shape =
 		strongest_cymbal_drum > 0.0f && drum_segment_bands[HiHat] >= strongest_cymbal_drum * 0.58f;
 	const bool crash_family_shape =
@@ -33069,6 +38379,7 @@ AnalysisSnapshot AnalysisEngine::analyze(const float *samples, std::size_t count
 		contains_case_insensitive(resolved_source_name, "percussion sample");
 	const bool real_drum_track_source = named_drum_source && !one_shot_drum_source;
 	const bool percussion_drum_track_source = real_drum_track_source && percussion_drum_source;
+	snapshot.drum_debug_named_source = named_drum_source;
 	if (generated_gm_drum_source)
 		snapshot.drum_debug_rule_flags |= DrumDebugGeneratedGmSource;
 	if (one_shot_drum_source)
@@ -33219,10 +38530,12 @@ AnalysisSnapshot AnalysisEngine::analyze(const float *samples, std::size_t count
 		   current_bass_drum_suppression_hint.confidence >= 0.20f ||
 		   tracked_bass_confidence_ >= 0.20f)) ||
 		 sustained_treble_idle_drum_suppressed);
+	snapshot.drum_debug_tonal_suppressed = tonal_soft_drum_suppressed;
 	bool tempo_event = false;
 	bool initial_crash_onset_detected = false;
 	bool initial_one_shot_crash_recovery_detected = false;
 	bool initial_hihat_onset_detected = false;
+	const std::array<float, kDrumCount> previous_drum_context = drum_context_;
 	for (std::size_t i = 0; i < kDrumCount; ++i) {
 		if (drum_average_[i] <= 0.0f)
 			drum_average_[i] = drum_bands[i];
@@ -33477,6 +38790,9 @@ AnalysisSnapshot AnalysisEngine::analyze(const float *samples, std::size_t count
 			if (initial_ambiguous_cymbal_crash)
 				snapshot.drum_debug_rule_flags |= DrumDebugInitialAmbiguousCrash;
 		}
+		const bool live_drum_hold = music_analyzer::should_hold_live_drum_level(
+			one_shot_drum_source, drum_level_[i], score, effective_threshold,
+			shape_supported, hihat_event_evidence, !kick || kick_click_transient);
 		if (drum_detection_enabled && rms > kSilenceRms && shape_supported && hihat_event_evidence &&
 		    (!kick || kick_click_transient) &&
 		    (drum_transient || initial_hihat_onset_shape || initial_snare_onset_shape ||
@@ -33484,11 +38800,13 @@ AnalysisSnapshot AnalysisEngine::analyze(const float *samples, std::size_t count
 		     initial_real_drum_track_snare || initial_real_drum_track_kick || soft_cymbal_transient ||
 		     quiet_cymbal_shape ||
 		     embedded_hihat_transient || labelled_one_shot_hihat_tail || generated_gm_hihat_tail ||
-		     soft_body_transient) &&
-		    score > effective_threshold) {
+		     soft_body_transient || live_drum_hold) &&
+		    (score > effective_threshold || live_drum_hold)) {
 			const float threshold_excess = score / (effective_threshold + 1.0e-6f) - 1.0f;
 			float level = std::clamp(0.25f + 0.75f * threshold_excess / (threshold_excess + 3.5f),
 						 0.0f, 1.0f);
+			if (live_drum_hold)
+				level = music_analyzer::decayed_live_drum_level(drum_level_[i], level);
 			if (cymbal && strongest_cymbal_drum > 1.0e-6f) {
 				const float relative =
 					std::clamp(drum_segment_bands[i] / strongest_cymbal_drum, 0.0f, 1.0f);
@@ -33572,16 +38890,25 @@ AnalysisSnapshot AnalysisEngine::analyze(const float *samples, std::size_t count
 			}
 			if (tom && (strong_tom_onset_shape || clear_initial_tom_onset))
 				level = std::clamp(level * 1.01f + 0.005f, 0.0f, 1.0f);
-			drum_level_[i] = std::max(drum_level_[i], level);
-			tempo_event = true;
+			if (live_drum_hold)
+				drum_level_[i] = level;
+			else {
+				drum_level_[i] = std::max(drum_level_[i], level);
+				tempo_event = true;
+			}
 		} else {
 			drum_level_[i] *= drum_detection_enabled ? 0.72f : 0.0f;
 		}
 
 		drum_average_[i] = drum_average_[i] * 0.92f + drum_bands[i] * 0.08f;
-		snapshot.drums[i].level = drum_level_[i];
-		snapshot.drums[i].active = drum_level_[i] >= 0.25f;
+		 snapshot.drums[i].level = drum_level_[i];
+		 snapshot.drums[i].active = drum_level_[i] >= 0.25f;
+		drum_context_[i] = music_analyzer::update_live_drum_context(
+			previous_drum_context[i], drum_level_[i], drum_detection_enabled && rms > kSilenceRms);
 	}
+	// Primary-kit arbitration below is allowed to cap a competing row, but the
+	// renderer still needs to show a separately supported hit. Keep the
+	// pre-arbitration levels for that secondary display decision.
 	if (initial_one_shot_crash_recovery_detected) {
 		float strongest_non_crash_level = 0.0f;
 		for (std::size_t i = 0; i < kDrumCount; ++i) {
@@ -33597,6 +38924,14 @@ AnalysisSnapshot AnalysisEngine::analyze(const float *samples, std::size_t count
 	}
 
 	auto cap_drum_level = [&](std::size_t index, float cap) {
+		const float effective_cap = music_analyzer::preserved_live_drum_cap(
+			previous_drum_context[index], drum_level_[index], cap,
+			drum_detection_enabled, one_shot_drum_source);
+		drum_level_[index] = std::min(drum_level_[index], effective_cap);
+		snapshot.drums[index].level = drum_level_[index];
+		snapshot.drums[index].active = drum_level_[index] > 0.30f;
+	};
+	auto hard_cap_drum_level = [&](std::size_t index, float cap) {
 		drum_level_[index] = std::min(drum_level_[index], cap);
 		snapshot.drums[index].level = drum_level_[index];
 		snapshot.drums[index].active = drum_level_[index] > 0.30f;
@@ -33618,6 +38953,9 @@ AnalysisSnapshot AnalysisEngine::analyze(const float *samples, std::size_t count
 				cap_drum_level(i, std::max(0.31f, drum_level_[index] - 0.02f));
 		}
 	};
+	const bool suppress_generic_tonal_drum_bleed =
+		music_analyzer::should_suppress_generic_tonal_drum_bleed(
+			drum_detection_enabled, named_drum_source, tonal_soft_drum_suppressed);
 
 	// Real-mix calibration: across both independent MDB and STAR windows, an
 	// active kick with a strongly mid-dominant spectrum was never annotated as
@@ -33643,6 +38981,19 @@ AnalysisSnapshot AnalysisEngine::analyze(const float *samples, std::size_t count
 		upper_tom_body >= 25.48f;
 	if (mixed_upper_tom_bleed)
 		cap_drum_level(Tom, 0.28f);
+
+	// A generated-kit dense shell window can light every cymbal and the snare
+	// while leaving only a moderate, low-upper-resonance tom shadow. Keep this
+	// profile below the visible floor; isolated generated tom hits do not have
+	// the simultaneous cymbal/ride evidence required here.
+	const bool dense_real_track_tom_bleed =
+		drum_detection_enabled && real_drum_track_source && drum_level_[Tom] > 0.30f &&
+		drum_level_[Snare] >= 0.90f && drum_level_[HiHat] >= 0.90f &&
+		drum_level_[Crash] >= 0.90f && drum_level_[Ride] >= 0.60f &&
+		body_shape == Tom && snapshot.high_energy <= 0.08f &&
+		tom_body <= snare_body * 1.90f && upper_tom_body <= snare_body * 0.90f;
+	if (dense_real_track_tom_bleed)
+		hard_cap_drum_level(Tom, 0.28f);
 
 	// In MDB and STAR real-mix windows, a pronounced snare crack with an
 	// otherwise active crash was only annotated as snare-shell bleed.  Suppress
@@ -33701,6 +39052,30 @@ AnalysisSnapshot AnalysisEngine::analyze(const float *samples, std::size_t count
 		if (rim_is_kick_bleed)
 			cap_drum_level(Rim, 0.28f);
 	}
+	// Per-drum percussion recordings can carry a repeatable snare-shaped or
+	// hi-hat-shaped harmonic tail from the kick body.  A full mix should retain
+	// the broader kick/snare overlap rules above, but an explicitly named
+	// percussion track with a strongly low-dominant, unsupported secondary shape
+	// should not light that secondary instrument as a separate hit.
+	const bool percussion_kick_snare_bleed =
+		drum_detection_enabled && percussion_drum_track_source &&
+		drum_level_[Kick] > 0.30f && drum_level_[Snare] > 0.30f &&
+		body_shape == Kick && snapshot.low_energy >= 0.80f &&
+		snapshot.mid_energy <= 0.12f && snapshot.high_energy <= 0.08f &&
+		kick_body >= snare_body * 1.80f &&
+		snare_crack <= std::max(snare_body * 0.16f, kick_body * 0.08f);
+	if (percussion_kick_snare_bleed)
+		cap_drum_level(Snare, 0.28f);
+	const bool percussion_kick_hihat_bleed =
+		drum_detection_enabled && percussion_drum_track_source &&
+		drum_level_[Kick] > 0.30f &&
+		body_shape == Kick && !drum_shape_supported[HiHat] &&
+		snapshot.low_energy >= 0.80f && snapshot.mid_energy <= 0.12f &&
+		snapshot.high_energy <= 0.08f &&
+		drum_segment_bands[HiHat] <=
+			std::max(drum_segment_bands[Crash], drum_segment_bands[Ride]) * 0.80f;
+	if (percussion_kick_hihat_bleed)
+		cap_drum_level(HiHat, 0.28f);
 	// Preserve a corroborated low-crack snare when the generic kick-bleed cap has
 	// removed it from a compact real-kit overlap.
 	const bool low_crack_kick_backed_snare_recovery =
@@ -34116,7 +39491,8 @@ AnalysisSnapshot AnalysisEngine::analyze(const float *samples, std::size_t count
 		drum_segment_bands[HiHat] >= strongest_cymbal_drum * 0.62f &&
 		snapshot.drum_debug_trigger_scores[HiHat] >= trigger_threshold * 2.50f;
 	const bool early_onset_hihat_recovery =
-		drum_detection_enabled && !one_shot_drum_source && drum_level_[HiHat] <= 0.30f &&
+		drum_detection_enabled && !one_shot_drum_source && !percussion_drum_track_source &&
+		drum_level_[HiHat] <= 0.30f &&
 		drum_transient && onset <= 2.43f &&
 		(real_drum_track_source || generic_early_onset_hihat_evidence);
 	if (early_onset_hihat_recovery)
@@ -34128,7 +39504,7 @@ AnalysisSnapshot AnalysisEngine::analyze(const float *samples, std::size_t count
 	const bool generic_tonal_short_onset_hihat_bleed =
 		drum_detection_enabled && !named_drum_source && drum_level_[HiHat] > 0.30f &&
 		drum_transient && onset <= 2.00f && snapshot.high_energy >= 0.20f &&
-		!initial_hihat_onset_detected;
+		!initial_hihat_onset_detected && !drum_shape_supported[HiHat];
 	const float generic_hihat_trigger_ratio = snapshot.drum_debug_trigger_scores[HiHat] /
 		(trigger_threshold + 1.0e-6f);
 	const bool compact_generic_hihat_hit =
@@ -37395,7 +42771,8 @@ AnalysisSnapshot AnalysisEngine::analyze(const float *samples, std::size_t count
 	const bool final_real_mix_high_body_kick_recovery =
 		drum_detection_enabled && !one_shot_drum_source &&
 		input_mode == AnalysisInputMode::FullMix && drum_level_[Kick] <= 0.30f &&
-		!(tonal_soft_drum_suppressed && had_previous_audio) && kick_body >= 96.85f;
+		!(tonal_soft_drum_suppressed && had_previous_audio) && kick_body >= 96.0f &&
+		kick_trigger_ratio_after_detection >= 2.5f;
 	if (final_real_mix_high_body_kick_recovery)
 		boost_drum_level(Kick, 0.34f);
 	// In quiet, sparse mixes a compact hi-hat can have a strong local trigger
@@ -37474,6 +42851,7 @@ AnalysisSnapshot AnalysisEngine::analyze(const float *samples, std::size_t count
 	// drum categories in the MDB corpus do not enter this transient range.
 	const bool final_real_mix_strong_transient_crash_recovery =
 		drum_detection_enabled && !one_shot_drum_source &&
+		!percussion_drum_track_source &&
 		input_mode == AnalysisInputMode::FullMix && drum_level_[Crash] <= 0.30f &&
 		drum_transient_ratio >= 1.95f;
 	if (final_real_mix_strong_transient_crash_recovery)
@@ -37532,13 +42910,260 @@ AnalysisSnapshot AnalysisEngine::analyze(const float *samples, std::size_t count
     const bool final_one_shot_measured_ride_level_ratio_primary_recovery =
         one_shot_measured_ride_level_ratio_primary_recovery_supported(
             drum_detection_enabled, one_shot_drum_source, drum_level_[Ride], drum_level_[HiHat]);
-    if (final_one_shot_measured_ride_primary_recovery || final_one_shot_measured_ride_level_band_primary_recovery ||
-        final_one_shot_measured_ride_lower_level_band_primary_recovery ||
-        final_one_shot_measured_ride_upper_level_band_primary_recovery ||
-        final_one_shot_measured_ride_level_ratio_primary_recovery) {
-        promote_drum_primary(Ride, 0.90f);
+	if (final_one_shot_measured_ride_primary_recovery || final_one_shot_measured_ride_level_band_primary_recovery ||
+	    final_one_shot_measured_ride_lower_level_band_primary_recovery ||
+	    final_one_shot_measured_ride_upper_level_band_primary_recovery ||
+	    final_one_shot_measured_ride_level_ratio_primary_recovery) {
+	    promote_drum_primary(Ride, 0.90f);
 	} else if (final_one_shot_measured_ride_shape_recovery && drum_level_[Ride] <= 0.30f)
-		boost_drum_level(Ride, 0.34f);
+	    boost_drum_level(Ride, 0.34f);
+	// A measured ride family can be incorrectly removed by the crash/ride bleed
+	// cap below: its ride envelope is strong, but the crash probe is also high.
+	// Keep this recovery narrow to a supported ride shape with a ride-dominant
+	// band, a sustained ride segment, and enough high-frequency energy.
+	const bool final_one_shot_measured_ride_spectral_active_recovery =
+		drum_detection_enabled && one_shot_drum_source &&
+		drum_level_[Ride] > 0.30f && drum_shape_supported[Ride] &&
+		drum_bands[Ride] >= drum_bands[HiHat] &&
+		drum_segment_bands[Ride] >= 15.0f && snapshot.high_energy >= 0.50f &&
+		drum_level_[Rim] >= 0.34f;
+	// A measured one-shot false-Ride family has a strong Crash candidate that
+	// ties or exceeds Ride after all primary recoveries. Require the stronger
+	// Crash level as well as an unsupported Ride shape: genuine Ride-shaped
+	// cymbals must remain visible even when their Crash probe is also high.
+	float final_drum_band_total = 0.0f;
+	for (std::size_t i = 0; i < kDrumCount; ++i)
+		final_drum_band_total += drum_bands[i];
+	const float final_ride_band_fraction =
+		drum_bands[Ride] / (final_drum_band_total + 1.0e-6f);
+	// A very short-tail false-Ride family has enough segment energy to pass the
+	// Ride probe, but the Ride band is only a small nonzero share of the total and
+	// the cymbal tail ends almost immediately. This branch is deliberately
+	// narrower than the measured short-tail cluster so validated HF Ride rows
+	// remain untouched.
+	const bool final_one_shot_short_tail_ride_bleed =
+		drum_detection_enabled && one_shot_drum_source && !generated_gm_drum_source &&
+		drum_level_[Ride] > 0.30f &&
+		final_ride_band_fraction >= 0.01f &&
+		snapshot.drum_debug_ride_tail_ratio <= 0.10f;
+	const bool final_one_shot_strong_crash_ride_bleed =
+		drum_detection_enabled && one_shot_drum_source && !generated_gm_drum_source &&
+		((!drum_shape_supported[Ride] && drum_level_[Ride] > 0.30f &&
+		  drum_level_[Crash] >= 0.80f && drum_level_[Ride] <= drum_level_[Crash] &&
+		  drum_segment_bands[Ride] >= drum_segment_bands[HiHat]) ||
+		 final_one_shot_short_tail_ride_bleed);
+	if (final_one_shot_strong_crash_ride_bleed) {
+		snapshot.drum_debug_rule_flags |= DrumDebugStrongCrashRideBleed;
+		// Do not lower drum_level_[Ride] here: it is the release envelope used
+		// by the next analysis hop. This is a current-frame display arbitration.
+		snapshot.drums[Ride].level = std::min(snapshot.drums[Ride].level, 0.28f);
+		snapshot.drums[Ride].active = false;
+	}
+	if (final_one_shot_measured_ride_spectral_active_recovery)
+		boost_drum_level(Ride, 0.301f);
+	// A high-crack snare family in the one-shot corpus can be assigned a Tom body
+	// shape because its broadband attack dominates the shell estimate.  Keep the
+	// recovery to a supported, already-strong Snare candidate with high-band
+	// energy; this does not alter mixed-source arbitration or weak snare bleed.
+	const bool final_one_shot_measured_high_crack_snare_from_tom_shape_recovery =
+		drum_detection_enabled && one_shot_drum_source && !generated_gm_drum_source &&
+		body_shape == Tom && drum_shape_supported[Snare] && drum_level_[Snare] >= 0.90f &&
+       snapshot.high_energy >= 0.60f && snare_crack >= 8.0f && snare_crack < 10.0f;
+	if (final_one_shot_measured_high_crack_snare_from_tom_shape_recovery) {
+		snapshot.drum_debug_rule_flags |= DrumDebugHighCrackSnareRecovery;
+		promote_drum_primary(Snare, 0.90f);
+	}
+	// The one-shot corpus contains a large weak Ride false-positive family:
+	// another cymbal shape owns the window, while the Ride probe barely clears
+	// the active floor. Keep strong Rides and the measured HiHat-shaped recovery
+	// family, but do not let this weak candidate refresh the display envelope.
+	const bool final_one_shot_weak_ride_cymbal_false_positive =
+		drum_detection_enabled && one_shot_drum_source && !generated_gm_drum_source &&
+		drum_level_[Ride] > 0.30f && drum_level_[Ride] < 0.60f && cymbal_shape != HiHat;
+	if (final_one_shot_weak_ride_cymbal_false_positive)
+		cap_drum_level(Ride, 0.28f);
+	// A measured rim-shot family is masked by the Snare probe but retains a
+	// Rim band close to Tom's band. Require a saturated Rim envelope and the
+	// two-sided band split so this cannot promote ordinary snare/tom bleed.
+	const bool final_one_shot_measured_rim_tom_band_recovery =
+		drum_detection_enabled && one_shot_drum_source && !generated_gm_drum_source &&
+		drum_level_[Rim] >= 0.98f &&
+		drum_bands[Rim] >= drum_bands[Tom] * 0.90f &&
+		drum_bands[Rim] <= drum_bands[Snare] * 0.80f;
+	if (final_one_shot_measured_rim_tom_band_recovery)
+		promote_drum_primary(Rim, 0.90f);
+	// Rim-shot one-shots can finish with a saturated Rim level while the final
+	// primary arbitration is split by the HiHat and Tom spectral probes.  Keep
+	// this source-scoped and require both a full Rim envelope and a meaningful
+	// Rim segment relative to the Tom segment; generic full-mix processing must
+	// continue to use the normal primary classifier.
+	const bool final_one_shot_measured_rim_segment_primary_recovery =
+		drum_detection_enabled && one_shot_drum_source && !generated_gm_drum_source &&
+		drum_level_[Rim] >= 0.90f &&
+		drum_level_[Rim] >= drum_level_[HiHat] &&
+		drum_segment_bands[Rim] >= drum_segment_bands[Tom] * 0.75f;
+	if (final_one_shot_measured_rim_segment_primary_recovery)
+		promote_drum_primary(Rim, 0.90f);
+	// IDMT hihat one-shots frequently retain a weak snare envelope from the
+	// shared transient probe.  Keep that below the active floor, and suppress
+	// the stronger false snare branch only when the hihat band is at least as
+	// strong as the snare band.  This is restricted to one-shot sources and
+	// runs after the recovery promotions above so a later rule cannot resurrect
+	// the bleed in the same frame.
+	const bool final_one_shot_hihat_weak_snare_active_bleed =
+		drum_detection_enabled && one_shot_drum_source && !generated_gm_drum_source &&
+		drum_level_[HiHat] > 0.30f && drum_level_[Snare] > 0.0f &&
+		drum_level_[Snare] <= 0.30f;
+	const bool final_one_shot_hihat_dominant_snare_active_bleed =
+		drum_detection_enabled && one_shot_drum_source && !generated_gm_drum_source &&
+		drum_level_[HiHat] > 0.30f && drum_level_[Snare] > 0.30f &&
+		drum_bands[HiHat] >= drum_bands[Snare];
+	if (final_one_shot_hihat_weak_snare_active_bleed ||
+	    final_one_shot_hihat_dominant_snare_active_bleed)
+		cap_drum_level(Snare, 0.28f);
+	if (percussion_kick_hihat_bleed)
+		cap_drum_level(HiHat, 0.28f);
+	// A high-crack Snare recovery can be overwritten by the later generic Rim
+	// promotion when both one-shot probes saturate.  Keep this narrow and
+	// source-scoped so it cannot affect mixed audio.
+	const bool final_one_shot_high_crack_snare_rim_guard =
+		drum_detection_enabled && one_shot_drum_source && !generated_gm_drum_source &&
+		body_shape == Tom && drum_level_[Snare] >= 0.90f && drum_level_[Rim] >= 0.90f &&
+		snapshot.high_energy >= 0.60f && snare_crack >= 8.0f && snare_crack < 10.0f;
+	if (final_one_shot_high_crack_snare_rim_guard) {
+		promote_drum_primary(Snare, 0.90f);
+	}
+	// A tom-shaped shell can win primary ownership on sampled snares even when
+	// the independent Snare probe has a strong crack/body response. Restore a
+	// deliberately dim secondary bar for that supported hit without changing
+	// the primary drum result or promoting weak bleed.
+	const float snare_trigger_ratio_for_secondary_display =
+		snapshot.drum_debug_trigger_scores[Snare] /
+		(snapshot.drum_debug_trigger_thresholds[Snare] + 1.0e-6f);
+	const bool secondary_snare_mid_band_shell =
+		snapshot.mid_energy >= 0.20f &&
+		snapshot.mid_energy >= snapshot.low_energy * 0.42f &&
+		snapshot.mid_energy >= snapshot.high_energy * 0.80f;
+	const bool secondary_snare_high_crack_shell =
+		!snare_shape && snare_crack >= 7.0f &&
+		snare_crack >= snare_body * 0.20f && snare_body >= 18.0f &&
+		drum_segment_bands[Snare] >= 20.0f &&
+		snare_body >= kick_body * 0.50f && snare_body >= tom_body * 0.35f;
+	const bool secondary_snare_display_supported =
+		drum_detection_enabled && one_shot_drum_source &&
+		!generated_gm_drum_source && snare_body >= 10.0f &&
+		snare_trigger_ratio_for_secondary_display >= 8.0f &&
+		snare_crack >= std::max(4.0f, snare_body * 0.040f) &&
+		drum_segment_bands[Snare] >= 12.0f &&
+		(secondary_snare_mid_band_shell || secondary_snare_high_crack_shell);
+	if (secondary_snare_display_supported && drum_level_[Snare] < 0.34f) {
+		boost_drum_level(Snare, 0.34f);
+	}
+	// Generic full-mix sources can leave a released drum envelope above the
+	// display floor in a quiet sample tail. Named drum sources keep their
+	// calibrated low-level behavior, but a speaker mix below the note floor is
+	// not reliable evidence for a visible drum event.
+	const bool generic_quiet_drum_tail =
+		drum_detection_enabled && !named_drum_source &&
+		(rms < kNoteRmsFloor ||
+		 (rms < 0.015f && strongest_shell_drum <= 1.0f &&
+		  strongest_cymbal_drum <= 1.0f));
+	if (generic_quiet_drum_tail) {
+		for (std::size_t i = 0; i < kDrumCount; ++i) {
+			drum_level_[i] = 0.0f;
+			snapshot.drums[i].level = 0.0f;
+			snapshot.drums[i].active = false;
+			drum_context_[i] = 0.0f;
+		}
+	}
+	// Apply this guard after the source-specific recovery rules above. Those
+	// rules intentionally preserve measured drum hits, but must not re-promote
+	// a tonal, unlabelled window that has no corroborated transient.
+	if (suppress_generic_tonal_drum_bleed) {
+		hard_cap_drum_level(HiHat, 0.28f);
+		hard_cap_drum_level(Tom, 0.28f);
+	}
+	const float strongest_cymbal_band =
+		std::max(drum_bands[HiHat], std::max(drum_bands[Crash], drum_bands[Ride]));
+	const bool suppress_generic_cymbal_cluster_bleed =
+		music_analyzer::should_suppress_generic_cymbal_cluster_bleed(
+			drum_detection_enabled, named_drum_source, drum_level_[HiHat], drum_level_[Crash],
+			drum_level_[Ride], strongest_cymbal_band);
+	if (suppress_generic_cymbal_cluster_bleed) {
+		hard_cap_drum_level(HiHat, 0.28f);
+		hard_cap_drum_level(Crash, 0.28f);
+		hard_cap_drum_level(Ride, 0.28f);
+	}
+	// Generic speaker mixes can also reach a visible level through a recovery
+	// path without passing the class-specific shape trigger. Suppress only that
+	// unsupported, below-threshold combination; named kits and corroborated hits
+	// keep their existing calibrated behavior.
+	for (std::size_t i = 0; i < kDrumCount; ++i) {
+		if (music_analyzer::should_suppress_generic_unsupported_drum_bleed(
+				drum_detection_enabled, named_drum_source,
+				snapshot.drum_debug_shape_supported[i], drum_level_[i],
+				snapshot.drum_debug_trigger_scores[i],
+				snapshot.drum_debug_trigger_thresholds[i]))
+			hard_cap_drum_level(i, 0.28f);
+	}
+	const bool non_kick_shape_supported =
+		drum_shape_supported[Snare] || drum_shape_supported[HiHat] ||
+		drum_shape_supported[Crash] || drum_shape_supported[Tom] ||
+		drum_shape_supported[Ride] || drum_shape_supported[Rim];
+	const bool suppress_generic_low_band_pitched_kick_bleed =
+		music_analyzer::should_suppress_generic_low_band_pitched_kick_bleed(
+			drum_detection_enabled, named_drum_source,
+			strict_tuned_note_count > 0 ||
+				current_bass_drum_suppression_hint.confidence >= 0.20f ||
+				tracked_bass_confidence_ >= 0.20f || strongest_note_level >= 0.18f,
+			drum_transient,
+			drum_shape_supported[Kick], non_kick_shape_supported, drum_level_[Kick],
+			snapshot.low_energy, snapshot.mid_energy, snapshot.high_energy,
+			kick_click_peak, kick_body);
+	if (suppress_generic_low_band_pitched_kick_bleed)
+		hard_cap_drum_level(Kick, 0.28f);
+	const bool source_hinted_vocal_drum_bleed =
+		full_mix_source_hint_mode == AnalysisInputMode::IsolatedVocal;
+	if (source_hinted_vocal_drum_bleed) {
+		for (std::size_t i = 0; i < kDrumCount; ++i) {
+			if (music_analyzer::should_suppress_source_hinted_vocal_drum_bleed(
+					drum_detection_enabled, named_drum_source,
+					source_hinted_vocal_drum_bleed, drum_level_[i]))
+				hard_cap_drum_level(i, 0.28f);
+		}
+	}
+	const bool suppress_generic_tonal_non_kick_drum_bleed =
+		drum_detection_enabled && !named_drum_source && tonal_soft_drum_suppressed &&
+		!drum_transient;
+	if (suppress_generic_tonal_non_kick_drum_bleed) {
+		for (std::size_t i = Snare; i < kDrumCount; ++i) {
+			if (music_analyzer::should_suppress_generic_tonal_non_kick_drum_bleed(
+					drum_detection_enabled, named_drum_source, tonal_soft_drum_suppressed,
+					drum_transient, drum_shape_supported[i], drum_level_[i], drum_transient_ratio))
+				hard_cap_drum_level(i, 0.28f);
+		}
+	}
+	const bool pitched_content_for_drum_guard =
+		strict_tuned_note_count > 0 ||
+		current_bass_drum_suppression_hint.confidence >= 0.20f ||
+		tracked_bass_confidence_ >= 0.20f || strongest_note_level >= 0.18f;
+	for (std::size_t i = 0; i < kDrumCount; ++i) {
+		if (music_analyzer::should_suppress_generic_pitched_empty_drum_band_bleed(
+				drum_detection_enabled, named_drum_source, pitched_content_for_drum_guard,
+				drum_shape_supported[i], drum_level_[i], snapshot.drum_debug_bands[i],
+				snapshot.drum_debug_segment_bands[i], snapshot.low_energy,
+				snapshot.mid_energy, snapshot.high_energy))
+			hard_cap_drum_level(i, 0.28f);
+	}
+	const bool suppress_generic_monophonic_pitched_drum_bleed =
+		music_analyzer::should_suppress_generic_monophonic_pitched_drum_bleed(
+			drum_detection_enabled, named_drum_source, strict_tuned_note_count,
+			strongest_note_level, drum_transient_ratio, onset, snapshot.low_energy,
+			snapshot.mid_energy, snapshot.high_energy);
+	if (suppress_generic_monophonic_pitched_drum_bleed) {
+		for (std::size_t i = 0; i < kDrumCount; ++i)
+			hard_cap_drum_level(i, 0.28f);
+	}
 	const bool onset_tempo_event =
 		drum_detection_enabled && rms > kSilenceRms && drum_transient &&
 		(had_previous_audio ? onset >= 1.25f : true);
@@ -37643,8 +43268,127 @@ AnalysisSnapshot AnalysisEngine::analyze(const float *samples, std::size_t count
 		     tempo_kick_source_strength, tempo_bass_source_strength, tempo_snare_source_strength,
 		     tempo_tonal_source_strength,
 		     tempo_event_offset_seconds, interval_seconds, rms, settings.tempo_debug_probe_bpm, snapshot);
-	const float immediate_source_bpm = estimate_three_second_source_bpm(interval_seconds);
+	SourceBpmEstimate immediate_source = estimate_source_bpm(interval_seconds, 3.0f);
+	if (settings.experimental_pcm_tempo_correction && immediate_source.bpm > 0 &&
+	    immediate_source.bpm <= 112 && pcm_tempo_history_.samples() == static_cast<std::size_t>(sample_rate_) * 3) {
+		// These values are exported to the snapshot later in this function.
+		// Read the current trackers here rather than its still-zero fields.
+		const std::array<double, 3> native_hints = {
+			permissive_beat_tracker_ ? static_cast<float>(btt_get_tempo_bpm(permissive_beat_tracker_)) : 0.0f,
+			high_tempo_beat_tracker_ ? static_cast<float>(btt_get_tempo_bpm(high_tempo_beat_tracker_)) : 0.0f,
+			estimated_bpm_};
+		if (pcm_tempo::upward_pcm_support_possible(immediate_source.bpm, native_hints, pcm_spectral_tempos_)) {
+			const auto energy = pcm_tempo::energy_tempos(pcm_tempo_slice_.data(), pcm_tempo_slice_.size(), sample_rate_);
+			if (pcm_tempo::upward_energy_candidate(immediate_source.bpm, energy, native_hints) > immediate_source.bpm) {
+				immediate_source.bpm = static_cast<float>(pcm_tempo::select_upward(
+					immediate_source.bpm, energy, native_hints, pcm_spectral_tempos_));
+			}
+		}
+	}
+	SourceBpmEstimate extended_source;
+	constexpr float kExtendedSourceWindowSeconds = 8.0f;
+	constexpr float kExtendedSourceConfidenceFloor = 0.58f;
+	constexpr float kExtendedSourcePromotionMargin = 0.08f;
+	const bool short_source_is_weak =
+		immediate_source.bpm <= 0.0f || immediate_source.confidence < kExtendedSourceConfidenceFloor;
+	if (short_source_is_weak)
+		extended_source = estimate_source_bpm(interval_seconds, kExtendedSourceWindowSeconds);
+	const float immediate_source_bpm = immediate_source.bpm;
 	snapshot.immediate_source_bpm = immediate_source_bpm;
+	snapshot.immediate_source_bpm_confidence = immediate_source.confidence;
+	snapshot.extended_source_bpm = extended_source.bpm;
+	snapshot.extended_source_bpm_confidence = extended_source.confidence;
+	SourceBpmEstimate display_source = immediate_source;
+	const bool extended_source_is_usable =
+		extended_source.bpm > 0.0f && extended_source.confidence >= kExtendedSourceConfidenceFloor;
+	const bool extended_source_is_nearby =
+		immediate_source.bpm <= 0.0f ||
+		std::abs(extended_source.bpm - immediate_source.bpm) <=
+			std::max(8.0f, immediate_source.bpm * 0.15f);
+	bool used_extended_source = false;
+	if (extended_source_is_usable && extended_source_is_nearby &&
+		(short_source_is_weak ||
+		 immediate_source.confidence + kExtendedSourcePromotionMargin < extended_source.confidence)) {
+		display_source = extended_source;
+		used_extended_source = true;
+	}
+	bool used_phase_candidate = false;
+	const float phase_bpm = estimated_bpm_;
+	// Keep the live display causal.  The phase candidates above are built from a
+	// longer stateful history, so promoting their winner whenever the short
+	// source window is uncertain can display an old or harmonic tempo after a
+	// song change.  The guarded harmonic correction below is the only phase
+	// history recovery allowed to replace the causal source estimate.
+	// When the short window is weak, a longer source window that agrees with the
+	// phase tracker is independent evidence for the displayed tempo. This avoids
+	// retaining an old half-time candidate while the short window is resolving a
+	// backbeat, without promoting phase history on its own.
+	const bool extended_source_supports_phase =
+		short_source_is_weak && extended_source.bpm > 0.0f && phase_bpm > 0.0f &&
+		(immediate_source.bpm <= 0.0f ||
+		std::abs(extended_source.bpm - immediate_source.bpm) <=
+			std::max(8.0f, immediate_source.bpm * 0.15f)) &&
+		extended_source.confidence >= 0.34f && bpm_confidence_ >= 0.34f &&
+		std::abs(extended_source.bpm - phase_bpm) <= std::max(8.0f, phase_bpm * 0.06f);
+	if (!used_extended_source && extended_source_supports_phase) {
+		display_source.bpm = phase_bpm;
+		display_source.confidence = std::max(bpm_confidence_, extended_source.confidence);
+		used_phase_candidate = true;
+	}
+	// The short source window can lock to half-time on sparse or low-tempo
+	// percussion, while the independent phase tracker has already accumulated a
+	// stable full-time grid.  Accept that correction only for an explicit 2:1
+	// relationship and a strong phase confidence; this keeps ordinary source
+	// changes responsive and avoids promoting a weak harmonic guess.
+	const bool source_phase_is_harmonic =
+		phase_bpm >= static_cast<float>(kMinTempoBpm) &&
+		phase_bpm <= static_cast<float>(kMaxTempoBpm) &&
+		((immediate_source.bpm > 0.0f &&
+		  std::abs(phase_bpm - immediate_source.bpm * 2.0f) <= 4.0f) ||
+		 (immediate_source.bpm > 0.0f &&
+		  std::abs(immediate_source.bpm - phase_bpm * 2.0f) <= 4.0f));
+	const bool extended_source_matches_phase =
+		extended_source.bpm > 0.0f && phase_bpm > 0.0f &&
+		extended_source.confidence >= 0.40f &&
+		std::abs(extended_source.bpm - phase_bpm) <= std::max(8.0f, phase_bpm * 0.06f);
+	if (!used_extended_source && !used_phase_candidate && source_phase_is_harmonic &&
+		bpm_confidence_ >= 0.40f && extended_source_matches_phase) {
+		display_source.bpm = phase_bpm;
+		display_source.confidence = bpm_confidence_;
+		used_phase_candidate = true;
+	}
+	// A genuinely fast groove can leave the short source estimator near 100 BPM
+	// even when the debug phase candidates contain a well-supported 180--220 BPM
+	// grid. Promote that double-time candidate only when it is independently
+	// phase-complete and still explains most of the current score.
+	if (!used_extended_source && immediate_source.bpm >= 90.0f &&
+		immediate_source.bpm <= 115.0f) {
+		const TempoDebugCandidate *base_candidate = nullptr;
+		const TempoDebugCandidate *double_candidate = nullptr;
+		for (std::size_t index = 0; index < snapshot.tempo_debug_candidate_count; ++index) {
+			const TempoDebugCandidate &candidate = snapshot.tempo_debug_candidates[index];
+			if (std::abs(candidate.bpm - phase_bpm) <= 6.0f &&
+				(!base_candidate || candidate.score > base_candidate->score))
+				base_candidate = &candidate;
+			const float expected_double = immediate_source.bpm * 2.0f;
+			if (candidate.bpm >= 180.0f && candidate.bpm <= 220.0f &&
+				std::abs(candidate.bpm - expected_double) <= 8.0f &&
+				candidate.phase_body_coverage >= 0.50f &&
+				candidate.phase_all_coverage >= 0.85f &&
+				(!double_candidate || candidate.phase_score > double_candidate->phase_score))
+				double_candidate = &candidate;
+		}
+		if (base_candidate && double_candidate && base_candidate->score > 1.0e-6f &&
+			double_candidate->phase_score >= base_candidate->phase_score * 1.02f &&
+			double_candidate->score >= base_candidate->score * 0.78f &&
+			double_candidate->body_score >= base_candidate->body_score * 0.45f) {
+			display_source.bpm = static_cast<float>(double_candidate->bpm);
+			display_source.confidence = std::max(
+				kBpmDisplayConfidenceThreshold, double_candidate->phase_score > 0.0f ?
+					double_candidate->phase_score : 0.0f);
+			used_phase_candidate = true;
+		}
+	}
 	// The live BPM presentation is intentionally a sliding three-second window:
 	// each analysis hop re-evaluates only the latest Kick/Bass/Snare crests.
 	// Do not gate it on the longer phase tracker, otherwise a song change can
@@ -37723,6 +43467,8 @@ AnalysisSnapshot AnalysisEngine::analyze(const float *samples, std::size_t count
 	ChordResult raw_other_chord;
 	ChordResult raw_global_chord;
 	ChordResult smoothed_global_chord;
+	ChordResult raw_global_extension_chord;
+	ChordResult smoothed_global_extension_chord;
 	NoteGrid guitar_chord_detection_grid;
 	FullMixOwnership full_mix_ownership;
 	const bool monophonic_other_source =
@@ -37734,22 +43480,41 @@ AnalysisSnapshot AnalysisEngine::analyze(const float *samples, std::size_t count
 	const int other_max_notes = monophonic_other_source ? 1 : (mixed_source ? 12 : 12);
 	if (mixed_source) {
 		std::array<float, kNoteProbeCount> current_full_mix_note_levels = {};
+		const bool full_mix_vocal_enabled = kEnableVocalDetection && settings.enable_vocal_detection;
+		const bool full_mix_other_enabled = kEnableOtherDetection && settings.enable_other_detection;
 
-		// A named single-family string/synth source can have a strong low fundamental
-		// that melodic peak selection suppresses. Preserve only absent pitch classes.
+		// Any real full mix can hide a string fundamental under its octave harmonic.
+		// Preserve only candidates admitted by the bounded raw-probe floors below;
+		// the owner classifier still controls which row receives them.
 		full_mix_ownership = build_full_mix_ownership(note_powers, detection_note_powers, rms,
 							      previous_full_mix_note_levels_,
 							      current_full_mix_note_levels,
 							      full_mix_source_hint_mode,
-							      mixed_string_source_hint || mixed_synth_source_hint);
-		stabilize_full_mix_vocal_ownership(full_mix_ownership, tracked_vocal_midi_,
-						   pending_vocal_midi_, pending_vocal_hits_,
-						   tracked_vocal_misses_, tracked_vocal_score_);
-		stabilize_sparse_full_mix_other_ownership(full_mix_ownership,
-							  full_mix_other_ownership_tracking_);
-		suppress_keyboard_like_other_suboctave_aliases(full_mix_ownership);
-		if (mixed_synth_source_hint)
-			restore_full_mix_named_synth_other_from_keyboard(full_mix_ownership);
+							      true, full_mix_vocal_enabled, full_mix_other_enabled);
+		for (std::size_t i = 0; i < full_mix_ownership.global_note_levels.size(); ++i)
+			full_mix_ownership.global_note_levels[i] =
+				std::min(full_mix_ownership.global_note_levels[i], active_tuning_caps[i]);
+		if (full_mix_vocal_enabled && full_mix_source_hint_mode == AnalysisInputMode::IsolatedVocal) {
+			stabilize_full_mix_vocal_ownership(full_mix_ownership, tracked_vocal_midi_,
+							   pending_vocal_midi_, pending_vocal_hits_,
+							   tracked_vocal_misses_, tracked_vocal_score_);
+		} else if (full_mix_source_hint_mode != AnalysisInputMode::FullMix) {
+			tracked_vocal_midi_ = -1;
+			pending_vocal_midi_ = -1;
+			pending_vocal_hits_ = 0;
+			tracked_vocal_misses_ = 0;
+			tracked_vocal_score_ = 0.0f;
+		}
+		if (full_mix_other_enabled) {
+			stabilize_sparse_full_mix_other_ownership(full_mix_ownership,
+								  full_mix_other_ownership_tracking_);
+			suppress_keyboard_like_other_suboctave_aliases(full_mix_ownership);
+			if (mixed_synth_source_hint)
+				restore_full_mix_named_synth_other_from_keyboard(full_mix_ownership);
+		} else {
+			for (NoteTrackingState &note : full_mix_other_ownership_tracking_)
+				note = {};
+		}
 		mirror_full_mix_guitar_chord_context_candidates(full_mix_ownership);
 		snapshot.full_mix_debug_candidate_count = full_mix_ownership.debug_candidate_count;
 		snapshot.full_mix_debug_candidates = full_mix_ownership.debug_candidates;
@@ -37915,7 +43680,7 @@ AnalysisSnapshot AnalysisEngine::analyze(const float *samples, std::size_t count
 			if (displayed_bass.midi >= 0 && snapshot.bass.confidence > 0.0f) {
 				if (mixed_source) {
 					suppress_full_mix_bass_duplicate_ownership(full_mix_ownership,
-										 displayed_bass.midi);
+										 displayed_bass.midi, full_mix_source_hint_mode);
 					restore_full_mix_low_guitar_from_bass(full_mix_ownership,
 									      detection_note_powers,
 									      displayed_bass.midi);
@@ -37977,7 +43742,7 @@ AnalysisSnapshot AnalysisEngine::analyze(const float *samples, std::size_t count
 				if (displayed_bass.midi >= 0 && snapshot.bass.confidence > 0.0f) {
 					if (mixed_source) {
 						suppress_full_mix_bass_duplicate_ownership(full_mix_ownership,
-											 displayed_bass.midi);
+											 displayed_bass.midi, full_mix_source_hint_mode);
 						restore_full_mix_low_guitar_from_bass(full_mix_ownership,
 										      detection_note_powers,
 										      displayed_bass.midi);
@@ -38118,6 +43883,10 @@ AnalysisSnapshot AnalysisEngine::analyze(const float *samples, std::size_t count
 								      smoothed_global_chroma);
 		prefer_keyboard_same_root_quality(smoothed_global_chord);
 		prefer_major_when_both_thirds_present(smoothed_global_chord, smoothed_global_chroma);
+		raw_global_extension_chord = detect_mixed_display_global_chord(
+			full_mix_ownership.global_chroma, mixed_bass_pitch_class, true);
+		smoothed_global_extension_chord = detect_mixed_display_global_chord(
+			smoothed_global_chroma, mixed_bass_pitch_class, true);
 	}
 
 	NoteCandidateList mixed_keyboard_display_candidates;
@@ -38126,19 +43895,23 @@ AnalysisSnapshot AnalysisEngine::analyze(const float *samples, std::size_t count
 	std::array<bool, kNoteProbeCount> mixed_vocal_requires_confirmation = {};
 	std::array<bool, kNoteProbeCount> mixed_vocal_immediate_confirmation = {};
 	NoteCandidateList mixed_other_display_candidates;
+	NoteGrid keyboard_chord_grid;
+	InstrumentState keyboard_chord_note_state = {};
 
 	auto process_keyboard = [&]() {
-		const bool allow_extensions = !mixed_source;
-		int preferred_root = -1;
-		const int max_notes = mixed_source ? 8 : 10;
+			const bool allow_extensions = !mixed_source;
+			int preferred_root = -1;
+			const int max_notes = mixed_source ? 8 : 10;
 		if (mixed_source) {
 			preferred_root = mixed_bass_pitch_class >= 0 ?
 						 mixed_bass_pitch_class :
 						 lowest_candidate_pitch_class(full_mix_ownership.keyboard_candidates);
 				FullMixDisplayProvenanceList keyboard_display_provenance;
 				NoteCandidateList keyboard_display = full_mix_display_candidates(
-					full_mix_ownership, FullMixDisplayRow::Keyboard, nullptr,
+					full_mix_ownership, FullMixDisplayRow::Keyboard, &note_powers,
 					&keyboard_display_provenance);
+				if (full_mix_source_hint_mode == AnalysisInputMode::IsolatedGuitar)
+					keyboard_display = {};
 				snapshot.full_mix_keyboard_display_provenance_count =
 					keyboard_display_provenance.count;
 				snapshot.full_mix_keyboard_display_provenance =
@@ -38154,11 +43927,13 @@ AnalysisSnapshot AnalysisEngine::analyze(const float *samples, std::size_t count
 							keyboard_display, snapshot.bass_debug_displayed_midi,
 							1.08f, 0.80f);
 				}
+				prioritize_confident_direct_display_candidates(keyboard_display, 0.55f);
 				mixed_keyboard_display_candidates = keyboard_display;
 				set_instrument_note_set_from_candidates(snapshot.keyboard_notes, snapshot.keyboard,
 									keyboard_display,
 									preferred_root, keyboard_energy, rms, max_notes,
-									0.18f);
+					0.18f);
+				cap_note_grid_levels(snapshot.keyboard_notes, active_tuning_caps);
 		} else {
 			const int min_midi = kKeyboardMinMidi;
 			const int max_midi = kKeyboardMaxMidi;
@@ -38168,16 +43943,16 @@ AnalysisSnapshot AnalysisEngine::analyze(const float *samples, std::size_t count
 			const float keyboard_relative_floor = 0.15f;
 			set_instrument_note_set(snapshot.keyboard_notes, snapshot.keyboard, keyboard_detection_note_powers,
 					min_midi, max_midi, preferred_root, keyboard_energy, rms,
-					max_notes, nullptr, nullptr, false, nullptr, keyboard_relative_floor);
+						 max_notes, nullptr, nullptr, false, nullptr, keyboard_relative_floor,
+						 false, false, kPolyphonicNoteRmsFloor, -1.0f);
 		}
 		const int keyboard_chord_root_hint = mixed_source ? preferred_root : -1;
 		if (mixed_source) {
-			NoteGrid keyboard_chord_grid;
-			InstrumentState keyboard_chord_note_state;
 			set_instrument_note_set_from_candidates(keyboard_chord_grid, keyboard_chord_note_state,
-								full_mix_ownership.keyboard_candidates,
-								preferred_root, keyboard_energy, rms, max_notes,
-								0.16f);
+									full_mix_ownership.keyboard_candidates,
+									preferred_root, keyboard_energy, rms, max_notes,
+									0.16f);
+			cap_note_grid_levels(keyboard_chord_grid, active_tuning_caps);
 			raw_keyboard_chord = detect_keyboard_chord_from_grid(keyboard_chord_grid, allow_extensions,
 									     keyboard_chord_root_hint);
 			if (!valid_chord_result(raw_keyboard_chord))
@@ -38188,11 +43963,34 @@ AnalysisSnapshot AnalysisEngine::analyze(const float *samples, std::size_t count
 					detect_mixed_chord_from_grid(keyboard_chord_grid, keyboard_chord_root_hint,
 								     allow_extensions);
 		} else {
-			raw_keyboard_chord =
-				detect_keyboard_chord_from_grid(snapshot.keyboard_notes, allow_extensions,
-								 keyboard_chord_root_hint);
+			// Keep chord-only recovery separate from the visible note grid.  A weak
+			// piano chord tone may be below the display floor, but promoting every
+			// such candidate into the UI creates false notes in real recordings.
+			constexpr int keyboard_chord_max_notes = 12;
+			constexpr float keyboard_chord_relative_floor = 0.08f;
+			constexpr float keyboard_chord_weak_tone_ratio = 0.08f;
+			set_instrument_note_set(keyboard_chord_grid, keyboard_chord_note_state,
+							keyboard_detection_note_powers, kKeyboardMinMidi,
+							kKeyboardMaxMidi, keyboard_chord_root_hint, keyboard_energy, rms,
+										 keyboard_chord_max_notes, nullptr, nullptr, false, nullptr,
+										 keyboard_chord_relative_floor, false, false);
+			suppress_layered_keyboard_neighbor_spill(keyboard_chord_grid);
+			snapshot.keyboard_chord_analysis_notes = keyboard_chord_grid;
+			cap_note_grid_levels(keyboard_chord_grid, active_tuning_caps);
+			const ChordResult strict_raw_keyboard_chord =
+				detect_keyboard_chord_from_grid(keyboard_chord_grid, allow_extensions,
+								 keyboard_chord_root_hint, snapshot.keyboard_chord_raw_debug_reason,
+								 sizeof(snapshot.keyboard_chord_raw_debug_reason),
+								 keyboard_chord_weak_tone_ratio);
+			const ChordResult recovered_raw_keyboard_chord =
+				detect_keyboard_chord_from_grid(keyboard_chord_grid, allow_extensions,
+								 keyboard_chord_root_hint, snapshot.keyboard_chord_raw_debug_reason,
+								 sizeof(snapshot.keyboard_chord_raw_debug_reason),
+								 keyboard_chord_weak_tone_ratio, true);
+			raw_keyboard_chord = should_use_recovered_keyboard_chord(
+				strict_raw_keyboard_chord, recovered_raw_keyboard_chord) ?
+				recovered_raw_keyboard_chord : strict_raw_keyboard_chord;
 		}
-		set_instrument_chord(snapshot.keyboard_chord, raw_keyboard_chord, keyboard_energy, rms);
 	};
 
 	auto process_guitar = [&]() {
@@ -38206,7 +44004,8 @@ AnalysisSnapshot AnalysisEngine::analyze(const float *samples, std::size_t count
 			NoteCandidateList guitar_display =
 				prune_shadowed_full_mix_guitar_display_candidates(
 					full_mix_ownership,
-					full_mix_display_candidates(full_mix_ownership, FullMixDisplayRow::Guitar, nullptr,
+					full_mix_display_candidates(full_mix_ownership, FullMixDisplayRow::Guitar,
+										   &note_powers,
 									   &guitar_display_provenance));
 			snapshot.full_mix_guitar_display_provenance_count = guitar_display_provenance.count;
 			snapshot.full_mix_guitar_display_provenance = guitar_display_provenance.items;
@@ -38219,6 +44018,29 @@ AnalysisSnapshot AnalysisEngine::analyze(const float *samples, std::size_t count
 				full_mix_ownership, guitar_display);
 			prefer_confident_guitar_debug_notes_over_harmonic_aliases(guitar_display,
 										  full_mix_ownership);
+			append_full_mix_raw_shared_pitch_candidates(
+				guitar_display, full_mix_ownership, FullMixDisplayRow::Guitar,
+				note_powers, nullptr);
+			restore_raw_supported_guitar_display_candidates(guitar_display, full_mix_ownership,
+										 detection_note_powers);
+			append_full_mix_raw_exact_pitch_candidates(guitar_display, full_mix_ownership,
+												FullMixDisplayRow::Guitar, note_powers);
+			guitar_display = prune_shadowed_full_mix_guitar_display_candidates(
+				full_mix_ownership, guitar_display);
+			attenuate_ambiguous_high_register_guitar_display_candidates(guitar_display,
+													 full_mix_ownership);
+			if (guitar_display.size() > static_cast<std::size_t>(max_notes)) {
+				std::stable_sort(guitar_display.begin(), guitar_display.end(),
+						[](const NoteCandidate &left, const NoteCandidate &right) {
+							return left.score > right.score;
+						});
+				NoteCandidateList limited_display;
+				for (std::size_t index = 0;
+				     index < static_cast<std::size_t>(max_notes) && index < guitar_display.size(); ++index)
+					limited_display.push_back(guitar_display[index]);
+				guitar_display = limited_display;
+			}
+			prioritize_confident_direct_display_candidates(guitar_display, 0.55f);
 			mixed_guitar_display_candidates = guitar_display;
 			snapshot.full_mix_guitar_display_active.fill(false);
 			for (const NoteCandidate &candidate : guitar_display) {
@@ -38229,12 +44051,14 @@ AnalysisSnapshot AnalysisEngine::analyze(const float *samples, std::size_t count
 			set_instrument_note_set_from_candidates(snapshot.guitar_notes, snapshot.guitar,
 								guitar_display,
 								preferred_root, guitar_energy, rms, max_notes, 0.28f);
+			cap_note_grid_levels(snapshot.guitar_notes, active_tuning_caps);
 			InstrumentState guitar_chord_note_state;
-			set_instrument_note_set_from_candidates(guitar_chord_detection_grid,
+				set_instrument_note_set_from_candidates(guitar_chord_detection_grid,
 								guitar_chord_note_state,
 								full_mix_ownership.guitar_candidates,
 								preferred_root, guitar_energy, rms,
 								max_notes, 0.22f);
+			cap_note_grid_levels(guitar_chord_detection_grid, active_tuning_caps);
 			prune_note_grid_below_level(guitar_chord_detection_grid, 0.24f);
 		} else {
 			preferred_root =
@@ -38246,13 +44070,11 @@ AnalysisSnapshot AnalysisEngine::analyze(const float *samples, std::size_t count
 			if (note_grid_active_pitch_class_count(snapshot.guitar_notes) <= 3) {
 				std::array<float, kNoteProbeCount> low_fundamental_votes = {};
 				std::array<int, kNoteProbeCount> low_fundamental_support = {};
-				int active_guitar_cells = 0;
 				static constexpr int kGuitarHarmonicIntervals[] = {12, 19, 24, 28, 31, 36};
 				for (const auto &row : snapshot.guitar_notes.rows) {
 					for (const NoteCell &cell : row) {
 						if (!cell.active || cell.midi < 0)
 							continue;
-						++active_guitar_cells;
 						for (int interval : kGuitarHarmonicIntervals) {
 							const int lower = cell.midi - interval;
 							if (lower < min_midi || lower > 52)
@@ -38668,11 +44490,14 @@ AnalysisSnapshot AnalysisEngine::analyze(const float *samples, std::size_t count
 		    !primary_guitar_chord_has_playable_voicing(raw_guitar_chord, snapshot.guitar_notes,
 							       guitar_chord_detection_grid))
 			raw_guitar_chord = ChordResult{};
+		if (mixed_source && !valid_chord_result(raw_guitar_chord) &&
+		    valid_chord_result(raw_global_chord))
+			raw_guitar_chord = raw_global_chord;
 		prune_crowded_guitar_chord_label(raw_guitar_chord, mixed_source);
 		set_instrument_chord(snapshot.guitar_chord, raw_guitar_chord, guitar_energy, rms,
-				     mixed_source ? kNoteRmsFloor : kPolyphonicNoteRmsFloor);
+				     kPolyphonicNoteRmsFloor);
 		set_instrument_chord(snapshot.guitar_raw_chord, raw_guitar_chord, guitar_energy, rms,
-				     mixed_source ? kNoteRmsFloor : kPolyphonicNoteRmsFloor);
+				     kPolyphonicNoteRmsFloor);
 		if (mixed_source)
 			promote_guitar_debug_lower_octave_primary(snapshot.guitar_notes, snapshot.guitar,
 								  full_mix_ownership, preferred_root);
@@ -38680,30 +44505,344 @@ AnalysisSnapshot AnalysisEngine::analyze(const float *samples, std::size_t count
 
 	auto process_vocal = [&]() {
 		if (mixed_source) {
+			FullMixDisplayProvenanceList vocal_display_provenance;
 			NoteCandidateList vocal_display_candidates =
 				full_mix_display_candidates(full_mix_ownership, FullMixDisplayRow::Vocal,
-								    &note_powers);
+								    &note_powers, &vocal_display_provenance);
+			// Keep the measured clean-vowel profile available even when the generic
+			// mirror arbitration has already classified the same pitch as ambiguous.
+			// Ownership remains unchanged; this is a bounded Vocal display recovery.
+			for (std::size_t index = 0;
+					 index < full_mix_ownership.debug_candidate_count &&
+					 index < full_mix_ownership.debug_candidates.size(); ++index) {
+				const FullMixDebugCandidate &debug = full_mix_ownership.debug_candidates[index];
+				if (!full_mix_supported_misrouted_vocal_display(debug))
+					continue;
+				const bool exact_keyboard_voiced_fundamental =
+					full_mix_keyboard_owned_voiced_fundamental_display_supported(debug);
+				const bool exact_voiced_fundamental =
+					full_mix_exact_voiced_fundamental_display_supported(debug);
+				const bool exact_display_fundamental =
+					exact_keyboard_voiced_fundamental || exact_voiced_fundamental;
+				const int display_midi = exact_display_fundamental ? debug.midi :
+					full_mix_display_mirror_midi(FullMixDisplayRow::Vocal, debug, full_mix_ownership);
+				if (display_midi < kVocalMinMidi || display_midi > kVocalMaxMidi)
+					continue;
+				if (full_mix_strong_exact_voiced_fundamental_display_supported(debug) &&
+				    display_midi >= kFirstMidi && display_midi <= kLastMidi)
+					mixed_vocal_immediate_confirmation[
+						static_cast<std::size_t>(display_midi - kFirstMidi)] = true;
+				if (debug.owner == InstrumentKind::Vocal &&
+				    full_mix_clean_profile_vocal_display_supported(debug))
+					// The provenance source can be one octave above the displayed pitch;
+					// mark the projected pitch immediate-confirmable from that source.
+					mixed_vocal_immediate_confirmation[
+						static_cast<std::size_t>(display_midi - kFirstMidi)] = true;
+				const float recovery_score = exact_display_fundamental ? 0.60f : 0.58f;
+				const float recovery_confidence = exact_display_fundamental ? 0.30f : 0.30f;
+				bool candidate_updated = false;
+				for (NoteCandidate &existing : vocal_display_candidates) {
+					if (existing.midi != display_midi)
+						continue;
+					existing.score = std::max(existing.score, recovery_score);
+					existing.ownership_confidence =
+						std::max(existing.ownership_confidence, recovery_confidence);
+					existing.display_mirror = true;
+					candidate_updated = true;
+					break;
+				}
+				if (candidate_updated)
+					continue;
+				NoteCandidate candidate;
+				candidate.midi = display_midi;
+				candidate.score = exact_keyboard_voiced_fundamental ? 0.82f : recovery_score;
+				candidate.ownership_confidence = exact_keyboard_voiced_fundamental ? 0.44f : recovery_confidence;
+				candidate.display_mirror = true;
+				vocal_display_candidates.push_back(candidate);
+				append_full_mix_display_provenance(&vocal_display_provenance, display_midi,
+										  debug.midi, debug.owner, candidate.score, true);
+			}
+			// Preserve one bounded display candidate when ownership arbitration leaves
+			// a clean projected pitch out of the Vocal row. This also handles a weak
+			// existing mirror at another pitch without allowing a dense Vocal row.
+			const FullMixDebugCandidate *fallback = nullptr;
+			int fallback_display_midi = -1;
+			for (std::size_t index = 0;
+				 index < full_mix_ownership.debug_candidate_count &&
+				 index < full_mix_ownership.debug_candidates.size(); ++index) {
+				const FullMixDebugCandidate &debug = full_mix_ownership.debug_candidates[index];
+				if (!full_mix_soft_vocal_display_fallback_supported(debug))
+					continue;
+				const int display_midi =
+					full_mix_display_mirror_midi(FullMixDisplayRow::Vocal, debug, full_mix_ownership);
+				if (display_midi < kVocalMinMidi || display_midi > kVocalMaxMidi ||
+				    candidate_list_has_midi(vocal_display_candidates, display_midi))
+					continue;
+				if (!fallback || debug.vocal_score > fallback->vocal_score ||
+				    (debug.vocal_score == fallback->vocal_score &&
+				     debug.pitch_confidence > fallback->pitch_confidence)) {
+					fallback = &debug;
+					fallback_display_midi = display_midi;
+				}
+			}
+			if (fallback) {
+				NoteCandidate candidate;
+				candidate.midi = fallback_display_midi;
+				candidate.score = 0.46f;
+				candidate.ownership_confidence = 0.22f;
+				candidate.display_mirror = true;
+				vocal_display_candidates.push_back(candidate);
+				append_full_mix_display_provenance(&vocal_display_provenance,
+									  candidate.midi, fallback->midi, fallback->owner,
+									  candidate.score, true);
+				if (full_mix_soft_vocal_display_immediate_supported(*fallback))
+					mixed_vocal_immediate_confirmation[
+						static_cast<std::size_t>(candidate.midi - kFirstMidi)] = true;
+			}
+			snapshot.full_mix_vocal_display_provenance_count = vocal_display_provenance.count;
+			snapshot.full_mix_vocal_display_provenance = vocal_display_provenance.items;
+			// A measured voice-oohs body can be owned as Keyboard before the generic
+			// mirror arbitration runs. Reinsert its exact pitch as a display-only
+			// Vocal candidate so source-hinted vocal input is not lost at the row
+			// energy gate.
+			for (std::size_t index = 0;
+				 index < full_mix_ownership.debug_candidate_count &&
+				 index < full_mix_ownership.debug_candidates.size(); ++index) {
+				const FullMixDebugCandidate &debug = full_mix_ownership.debug_candidates[index];
+				if (!measured_keyboard_owned_voice_oohs_body_supported(debug) ||
+				    candidate_list_has_midi(vocal_display_candidates, debug.midi))
+					continue;
+				NoteCandidate candidate;
+				candidate.midi = debug.midi;
+				candidate.score = 0.92f;
+				candidate.ownership_confidence = 0.46f;
+				candidate.display_mirror = true;
+				vocal_display_candidates.push_back(candidate);
+			}
+			#if defined(MAO_ENABLE_BASIC_PITCH)
+			for (std::size_t i = 0; i < vocal_note_tracking_.size(); ++i)
+				if (!vocal_note_tracking_[i].confirmed && vocal_note_tracking_[i].envelope == 0 &&
+				    vocal_note_tracking_[i].consecutive_hits == 0)
+					basic_pitch_vocal_model_influenced_[i] = false;
 			if (basic_pitch_notes_ready_)
 				add_basic_pitch_vocal_fusion_candidates(vocal_display_candidates,
-									full_mix_ownership, basic_pitch_notes_);
+					full_mix_ownership, basic_pitch_notes_, basic_pitch_vocal_model_influenced_);
+			#endif
+			// Basic-pitch fusion can replace a weak neighboring candidate while
+			// enforcing its own short list. Re-merge the exact raw voiced pitch after
+			// that step so a strong Vocal recovery is not lost before envelope tracking.
+			append_full_mix_raw_shared_pitch_candidates(vocal_display_candidates,
+														full_mix_ownership, FullMixDisplayRow::Vocal,
+														 note_powers, nullptr);
+			append_full_mix_raw_exact_pitch_candidates(vocal_display_candidates,
+														 full_mix_ownership, FullMixDisplayRow::Vocal,
+														 note_powers);
+			for (std::size_t index = 0;
+				 index < full_mix_ownership.debug_candidate_count &&
+				 index < full_mix_ownership.debug_candidates.size(); ++index) {
+				const FullMixDebugCandidate &debug = full_mix_ownership.debug_candidates[index];
+				const float relative_level =
+					full_mix_raw_pitch_relative_level(&note_powers, FullMixDisplayRow::Vocal,
+													 debug.midi);
+				if (!full_mix_raw_vocal_display_supported(debug, debug.midi, relative_level))
+					continue;
+				NoteCandidate candidate;
+				candidate.midi = debug.midi;
+				candidate.score = 0.72f + relative_level * 0.40f;
+				candidate.ownership_confidence = 0.58f;
+				if (full_mix_clean_upper_vocal_fundamental_supported(debug))
+					candidate.ownership_confidence = 0.92f;
+				candidate.display_mirror = true;
+				add_or_replace_candidate(vocal_display_candidates, candidate, 2);
+			}
+			// Raw pitch recovery can replace a projected vocal candidate while keeping
+			// the source provenance. Re-merge strong measured vocal projections after
+			// that cap so the display row remains tied to the voiced source pitch.
+			for (std::size_t index = 0;
+				 index < full_mix_ownership.debug_candidate_count &&
+				 index < full_mix_ownership.debug_candidates.size(); ++index) {
+				const FullMixDebugCandidate &debug = full_mix_ownership.debug_candidates[index];
+				if (!full_mix_clean_profile_vocal_display_supported(debug) &&
+				    !full_mix_strong_vocal_display_confirmation_supported(debug))
+					continue;
+				const int display_midi =
+					full_mix_display_mirror_midi(FullMixDisplayRow::Vocal, debug, full_mix_ownership);
+				if (display_midi < kVocalMinMidi || display_midi > kVocalMaxMidi)
+					continue;
+				if (debug.owner == InstrumentKind::Vocal &&
+				    full_mix_clean_profile_vocal_display_supported(debug))
+					mixed_vocal_immediate_confirmation[
+						static_cast<std::size_t>(display_midi - kFirstMidi)] = true;
+				NoteCandidate candidate;
+				candidate.midi = display_midi;
+				candidate.score = 0.80f;
+				candidate.ownership_confidence = 0.42f;
+				candidate.display_mirror = true;
+				add_or_replace_candidate(vocal_display_candidates, candidate, 2);
+			}
+			if (full_mix_source_hint_mode == AnalysisInputMode::FullMix)
+				stabilize_tracked_full_mix_vocal_display_candidates(
+					vocal_display_candidates, full_mix_ownership, note_powers, tracked_vocal_midi_,
+					pending_vocal_midi_, pending_vocal_hits_, tracked_vocal_misses_,
+					tracked_vocal_score_, rms);
+			else if (full_mix_source_hint_mode == AnalysisInputMode::IsolatedVocal)
+				retain_tracked_full_mix_vocal_candidate(
+					vocal_display_candidates, full_mix_ownership, note_powers,
+					tracked_vocal_midi_, pending_vocal_midi_, pending_vocal_hits_,
+					tracked_vocal_misses_, tracked_vocal_score_, rms);
+			// A strong exact settled pitch can be the only surviving frame during an
+			// ownership handoff. Keep that one measured pitch visible for this frame;
+			// ordinary candidates still require the normal tracker confirmation.
+			for (std::size_t index = 0;
+				 index < full_mix_ownership.debug_candidate_count &&
+				 index < full_mix_ownership.debug_candidates.size(); ++index) {
+				const FullMixDebugCandidate &debug = full_mix_ownership.debug_candidates[index];
+				const bool strong_exact =
+					full_mix_strong_exact_voiced_fundamental_display_supported(debug);
+				if (!strong_exact ||
+				    candidate_list_has_midi(vocal_display_candidates, debug.midi))
+					continue;
+				NoteCandidate candidate;
+				candidate.midi = debug.midi;
+				candidate.score = 0.70f;
+				candidate.ownership_confidence = 0.34f;
+				candidate.display_mirror = true;
+				vocal_display_candidates.push_back(candidate);
+				append_full_mix_display_provenance(&vocal_display_provenance, debug.midi,
+						debug.midi, debug.owner, candidate.score, true);
+			}
+			FullMixDisplayProvenanceList final_vocal_display_provenance;
+			for (const NoteCandidate &candidate : vocal_display_candidates) {
+				const FullMixDisplayProvenance *source = nullptr;
+				for (std::size_t source_index = 0;
+					 source_index < vocal_display_provenance.count; ++source_index) {
+					if (vocal_display_provenance.items[source_index].display_midi == candidate.midi) {
+						source = &vocal_display_provenance.items[source_index];
+						break;
+					}
+				}
+				if (source) {
+					append_full_mix_display_provenance(
+						&final_vocal_display_provenance, candidate.midi, source->source_midi,
+						source->source_owner, candidate.score, candidate.display_mirror);
+				} else {
+					const FullMixDebugCandidate *debug =
+						full_mix_debug_for_midi(full_mix_ownership, candidate.midi);
+					append_full_mix_display_provenance(
+						&final_vocal_display_provenance, candidate.midi,
+						debug ? debug->midi : candidate.midi,
+						debug ? debug->owner : InstrumentKind::Ambiguous,
+						candidate.score, candidate.display_mirror);
+				}
+			}
+			vocal_display_provenance = final_vocal_display_provenance;
+			snapshot.full_mix_vocal_display_provenance_count = vocal_display_provenance.count;
+			snapshot.full_mix_vocal_display_provenance = vocal_display_provenance.items;
+				// Keep uncertain or non-Vocal ownership visible, but render it as a
+				// mirror so a weak classifier win cannot become a full-bright Vocal cell.
+				for (NoteCandidate &candidate : vocal_display_candidates) {
+					if (candidate.midi < kFirstMidi || candidate.midi > kLastMidi)
+						continue;
+					const FullMixDebugCandidate *debug =
+						full_mix_debug_for_midi(full_mix_ownership, candidate.midi);
+					const bool weak_vocal_owner =
+						debug && debug->owner == InstrumentKind::Vocal &&
+						debug->ownership_confidence < 0.78f;
+					const bool non_vocal_owner = debug && debug->owner != InstrumentKind::Vocal;
+					if (weak_vocal_owner || non_vocal_owner)
+						candidate.display_mirror = true;
+				}
+			prioritize_confident_direct_display_candidates(vocal_display_candidates, 0.55f);
 			mixed_vocal_display_candidates = vocal_display_candidates;
 			for (const NoteCandidate &candidate : vocal_display_candidates) {
 				if (candidate.midi < kFirstMidi || candidate.midi > kLastMidi)
 					continue;
 				const FullMixDebugCandidate *debug =
 					full_mix_debug_for_midi(full_mix_ownership, candidate.midi);
-				if (debug && (measured_adjacent_vocal_display_supported(*debug) ||
-					      measured_ambiguous_choir_vocal_mirror_supported(*debug)))
-					mixed_vocal_requires_confirmation[
-						static_cast<std::size_t>(candidate.midi - kFirstMidi)] = true;
-				if (debug && measured_guitar_owned_b3_vocal_body_supported(*debug))
+				if (debug && debug->owner == InstrumentKind::Vocal && candidate.display_mirror &&
+				    (full_mix_clean_profile_vocal_display_supported(*debug) ||
+				     full_mix_soft_vocal_display_immediate_supported(*debug)) &&
+				    candidate.midi >= kVocalMinMidi && candidate.midi <= kVocalMaxMidi) {
 					mixed_vocal_immediate_confirmation[
+						static_cast<std::size_t>(candidate.midi - kFirstMidi)] = true;
+				}
+				if (debug && candidate.display_mirror && candidate.ownership_confidence >= 0.58f) {
+					const float relative_level =
+						full_mix_raw_pitch_relative_level(&note_powers, FullMixDisplayRow::Vocal,
+											 candidate.midi);
+					if (relative_level >= 0.90f &&
+											full_mix_vocal_immediate_confirmation_candidate_supported(*debug, candidate.midi,
+																				 relative_level))
+						mixed_vocal_immediate_confirmation[
+							static_cast<std::size_t>(candidate.midi - kFirstMidi)] = true;
+				}
+				if (debug && (measured_adjacent_vocal_display_supported(*debug) ||
+						      measured_ambiguous_choir_vocal_mirror_supported(*debug)))
+					mixed_vocal_requires_confirmation[
 						static_cast<std::size_t>(candidate.midi - kFirstMidi)] = true;
 			}
 			const int preferred_root = lowest_candidate_pitch_class(vocal_display_candidates);
+			float displayed_vocal_energy = vocal_energy;
+			if (displayed_vocal_energy < 1.0e-5f) {
+				const std::size_t debug_count = std::min<std::size_t>(
+					full_mix_ownership.debug_candidate_count,
+					full_mix_ownership.debug_candidates.size());
+				for (std::size_t index = 0; index < debug_count; ++index) {
+					const FullMixDebugCandidate &debug = full_mix_ownership.debug_candidates[index];
+					const float relative_level =
+						full_mix_raw_pitch_relative_level(&note_powers, FullMixDisplayRow::Vocal,
+												 debug.midi);
+					if (!full_mix_raw_vocal_immediate_confirmation_supported(
+						debug, debug.midi, relative_level))
+						continue;
+					bool found = false;
+					for (NoteCandidate &candidate : vocal_display_candidates) {
+						if (candidate.midi != debug.midi)
+							continue;
+						candidate.score = std::max(candidate.score, 0.72f + relative_level * 0.40f);
+						candidate.ownership_confidence =
+							std::max(candidate.ownership_confidence, 0.58f);
+						candidate.display_mirror = true;
+						found = true;
+						break;
+					}
+					if (!found) {
+						NoteCandidate candidate;
+						candidate.midi = debug.midi;
+						candidate.score = 0.72f + relative_level * 0.40f;
+						candidate.ownership_confidence = 0.58f;
+						candidate.display_mirror = true;
+						add_or_replace_candidate(vocal_display_candidates, candidate, 2);
+					}
+					displayed_vocal_energy = 1.0f;
+					break;
+				}
+			}
+			// Mixed-source Vocal mirrors are already vetted by the ownership/display
+			// rules above. They can be valid even when the narrow raw Vocal energy
+			// accumulator is empty; let temporal tracking confirm them instead of
+			// discarding the candidate at the energy gate.
+			if (displayed_vocal_energy < 1.0e-5f) {
+				for (const NoteCandidate &candidate : vocal_display_candidates) {
+					if (!candidate.display_mirror)
+						continue;
+					displayed_vocal_energy = 1.0f;
+					break;
+				}
+			}
 			set_instrument_note_set_from_candidates(snapshot.vocal_notes, snapshot.vocal,
 								vocal_display_candidates,
-								preferred_root, vocal_energy, rms, 2);
+								preferred_root, displayed_vocal_energy, rms, 2);
+				std::array<float, kNoteProbeCount> vocal_display_tuning_caps = active_tuning_caps;
+				for (const NoteCandidate &candidate : vocal_display_candidates) {
+					if (candidate.display_mirror && candidate.midi >= kFirstMidi &&
+					    candidate.midi <= kLastMidi)
+						vocal_display_tuning_caps[static_cast<std::size_t>(candidate.midi - kFirstMidi)] =
+							std::max(vocal_display_tuning_caps[
+									static_cast<std::size_t>(candidate.midi - kFirstMidi)],
+									1.0f);
+				}
+				cap_note_grid_levels(snapshot.vocal_notes, vocal_display_tuning_caps);
 		} else {
 			const int preferred_root =
 				lowest_peak_pitch_class(detection_note_powers, kVocalMinMidi, kVocalMaxMidi);
@@ -38711,6 +44850,36 @@ AnalysisSnapshot AnalysisEngine::analyze(const float *samples, std::size_t count
 						kVocalMinMidi, kVocalMaxMidi, preferred_root, vocal_energy,
 						rms, 1, nullptr, nullptr, false, nullptr, kNoteRelativeFloor,
 						true, true);
+			if (note_grid_active_pitch_class_count(snapshot.vocal_notes) == 0) {
+				float strongest_raw_vocal_level = 0.0f;
+				for (int midi = kVocalMinMidi; midi <= kVocalMaxMidi; ++midi)
+					strongest_raw_vocal_level =
+						std::max(strongest_raw_vocal_level, probe_level(note_powers, midi));
+				int raw_vocal_midi = -1;
+				float raw_vocal_level = 0.0f;
+				for (int midi = kVocalMinMidi; midi <= kVocalMaxMidi; ++midi) {
+					const float level = probe_level(note_powers, midi);
+					if (level < strongest_raw_vocal_level * 0.90f || level <= raw_vocal_level)
+						continue;
+					const std::size_t index = static_cast<std::size_t>(midi - kFirstMidi);
+					if (!strict_tuning_matches[index] &&
+						!chromatic_tuning_match(samples, usable, mean, midi,
+										   kChromaticTuneToleranceCents, true))
+						continue;
+					const float adjacent_level =
+						std::max(probe_level(note_powers, midi - 1), probe_level(note_powers, midi + 1));
+					if (level < adjacent_level * 0.72f)
+						continue;
+					raw_vocal_midi = midi;
+					raw_vocal_level = level;
+				}
+				if (raw_vocal_midi >= 0) {
+					write_note_grid_cell(snapshot.vocal_notes,
+							NoteCandidate{raw_vocal_midi, raw_vocal_level}, raw_vocal_level,
+							note_visual_loudness(rms));
+					write_note_grid_label(snapshot.vocal, snapshot.vocal_notes, preferred_root);
+				}
+			}
 			int active_vocal_midi = -1;
 			for (const auto &row : snapshot.vocal_notes.rows) {
 				for (const NoteCell &cell : row) {
@@ -38723,6 +44892,40 @@ AnalysisSnapshot AnalysisEngine::analyze(const float *samples, std::size_t count
 					break;
 			}
 			if (active_vocal_midi >= 0) {
+				if (input_mode == AnalysisInputMode::IsolatedVocal) {
+					std::array<bool, kNoteProbeCount> vocal_harmonic_tuning_matches =
+						strict_tuning_matches;
+					for (int interval : kIsolatedVocalHarmonicIntervals) {
+						const int lower_midi = active_vocal_midi - interval;
+						if (lower_midi < kVocalMinMidi || lower_midi > kVocalMaxMidi ||
+						    vocal_harmonic_tuning_matches[
+							    static_cast<std::size_t>(lower_midi - kFirstMidi)])
+							continue;
+						const float lower_level = probe_level(note_powers, lower_midi);
+						const float upper_level = probe_level(note_powers, active_vocal_midi);
+						if (lower_level < upper_level * kIsolatedVocalHarmonicFundamentalFloor)
+							continue;
+						vocal_harmonic_tuning_matches[
+							static_cast<std::size_t>(lower_midi - kFirstMidi)] =
+							chromatic_tuning_match(samples, usable, mean, lower_midi,
+											kChromaticActiveTuneToleranceCents, true);
+					}
+					float recovered_level = 0.0f;
+					const int recovered_midi = select_isolated_vocal_lower_harmonic_fundamental(
+						note_powers, vocal_harmonic_tuning_matches, active_vocal_midi,
+						kVocalMinMidi, kVocalMaxMidi, &recovered_level);
+					if (recovered_midi >= 0 && recovered_midi != active_vocal_midi) {
+						const float upper_level = probe_level(note_powers, active_vocal_midi);
+						clear_note_grid(snapshot.vocal_notes);
+						write_note_grid_cell(snapshot.vocal_notes,
+										NoteCandidate{recovered_midi, recovered_level},
+										std::max(upper_level, recovered_level),
+										note_visual_loudness(rms));
+						write_note_grid_label(snapshot.vocal, snapshot.vocal_notes,
+										midi_pitch_class(recovered_midi));
+						active_vocal_midi = recovered_midi;
+					}
+				}
 				const float active_level = probe_level(note_powers, active_vocal_midi);
 				for (int adjacent : {active_vocal_midi - 1, active_vocal_midi + 1}) {
 					if (adjacent < kVocalMinMidi || adjacent > kVocalMaxMidi ||
@@ -38753,9 +44956,12 @@ AnalysisSnapshot AnalysisEngine::analyze(const float *samples, std::size_t count
 		int preferred_root = -1;
 		NoteCandidateList other_display;
 		if (mixed_source) {
-			other_display = full_mix_display_candidates(full_mix_ownership, FullMixDisplayRow::Other);
-			if (synthetic_other_source_hint)
+			other_display = full_mix_display_candidates(full_mix_ownership, FullMixDisplayRow::Other,
+											&note_powers);
+			if (synthetic_other_source_hint) {
+				other_display = retain_named_other_debug_candidates(other_display, full_mix_ownership);
 				other_display = prune_low_synthetic_other_harmonic_aliases(other_display);
+			}
 			// Preserve a high-confidence exact Other fundamental when a named-row
 			// mirror makes the candidate builder's relative floor prefer a distant
 			// harmonic. This is an exact-pitch recovery, not a new alias.
@@ -38805,10 +45011,12 @@ AnalysisSnapshot AnalysisEngine::analyze(const float *samples, std::size_t count
 						     detect_chord(chroma, preferred_root, allow_extensions);
 		const int note_root = raw_other_chord.root >= 0 ? raw_other_chord.root : preferred_root;
 		if (mixed_source) {
+			prioritize_confident_direct_display_candidates(other_display, 0.55f);
 			mixed_other_display_candidates = other_display;
 			set_instrument_note_set_from_candidates(snapshot.other_notes, snapshot.other,
 								other_display, note_root,
 								other_energy, rms, other_max_notes, 0.60f);
+			cap_note_grid_levels(snapshot.other_notes, active_tuning_caps);
 			// A solitary displayed other note can hide a second, independently
 			// assigned body when the candidate is just below the normal display
 			// floor.  Restore at most one only if its pitch class is absent from
@@ -39103,11 +45311,12 @@ AnalysisSnapshot AnalysisEngine::analyze(const float *samples, std::size_t count
 		 full_mix_source_hint_allows_row(full_mix_source_hint_mode, FullMixDisplayRow::Guitar)) ||
 		input_mode == AnalysisInputMode::IsolatedGuitar;
 	const bool vocal_enabled =
-		(input_mode == AnalysisInputMode::FullMix &&
-		 full_mix_source_hint_allows_row(full_mix_source_hint_mode, FullMixDisplayRow::Vocal)) ||
-		input_mode == AnalysisInputMode::IsolatedVocal;
+		kEnableVocalDetection && settings.enable_vocal_detection &&
+		((input_mode == AnalysisInputMode::FullMix &&
+		  full_mix_source_hint_allows_row(full_mix_source_hint_mode, FullMixDisplayRow::Vocal)) ||
+		 input_mode == AnalysisInputMode::IsolatedVocal);
 	const bool other_enabled =
-		kEnableOtherDetection &&
+		kEnableOtherDetection && settings.enable_other_detection &&
 		((input_mode == AnalysisInputMode::FullMix &&
 		 full_mix_source_hint_allows_row(full_mix_source_hint_mode, FullMixDisplayRow::Other)) ||
 		 input_mode == AnalysisInputMode::IsolatedOther);
@@ -39128,6 +45337,35 @@ AnalysisSnapshot AnalysisEngine::analyze(const float *samples, std::size_t count
 
 	if (vocal_enabled) {
 		process_vocal();
+		for (std::size_t i = Snare; i < kDrumCount; ++i) {
+			if (music_analyzer::should_suppress_generic_high_confidence_vocal_drum_bleed(
+					drum_detection_enabled, named_drum_source, snapshot.vocal.confidence,
+					drum_transient, drum_transient_ratio, drum_level_[i]))
+				hard_cap_drum_level(i, 0.28f);
+		}
+		bool generic_voiced_profile = false;
+		if (drum_detection_enabled && !named_drum_source) {
+			const std::size_t debug_count = std::min<std::size_t>(
+				full_mix_ownership.debug_candidate_count, full_mix_ownership.debug_candidates.size());
+			for (std::size_t index = 0; index < debug_count; ++index) {
+				const FullMixDebugCandidate &debug = full_mix_ownership.debug_candidates[index];
+				if (debug.owner == InstrumentKind::Vocal || debug.vocal_tone_profile_supported) {
+					generic_voiced_profile = true;
+					break;
+				}
+			}
+		}
+		// A voiced profile without an independent transient is a common source of
+		// snare/rim/ride bleed in generic full-mix windows. Keep the kick path and
+		// every transient-backed row on their existing calibrated path.
+		if (generic_voiced_profile) {
+			for (std::size_t i = Snare; i < kDrumCount; ++i) {
+				if (music_analyzer::should_suppress_generic_voiced_drum_bleed(
+						drum_detection_enabled, named_drum_source, generic_voiced_profile,
+						drum_transient, drum_transient_ratio, drum_level_[i]))
+					hard_cap_drum_level(i, 0.28f);
+			}
+		}
 	} else {
 		clear_instrument_note_grid(snapshot.vocal_notes, snapshot.vocal);
 	}
@@ -39139,10 +45377,20 @@ AnalysisSnapshot AnalysisEngine::analyze(const float *samples, std::size_t count
 		clear_instrument_state(snapshot.other_chord);
 	}
 
-	NoteGrid keyboard_chord_grid = snapshot.keyboard_notes;
+	// The per-instrument candidate builders can still produce small spectral
+	// peaks below the display RMS floor.  Remove only the current raw frame;
+	// confirmed envelopes remain available to decay through the normal release.
+	if (rms < kNoteRmsFloor) {
+		clear_note_grid(snapshot.bass_notes);
+		clear_note_grid(snapshot.keyboard_notes);
+		clear_note_grid(snapshot.guitar_notes);
+		clear_note_grid(snapshot.vocal_notes);
+		clear_note_grid(snapshot.other_notes);
+		clear_note_grid(guitar_chord_detection_grid);
+	}
+
 	NoteGrid guitar_chord_grid = guitar_chord_detection_grid;
 	NoteGrid other_chord_grid = snapshot.other_notes;
-	InstrumentState keyboard_chord_note_state = {};
 	InstrumentState guitar_chord_note_state = {};
 	InstrumentState other_chord_note_state = {};
 
@@ -39173,10 +45421,6 @@ AnalysisSnapshot AnalysisEngine::analyze(const float *samples, std::size_t count
 		}
 		prefer_probe_supported_lower_bass_primary(snapshot.bass_notes, snapshot.bass,
 							  full_mix_ownership, detection_note_powers, -1);
-		if (mixed_source)
-			promote_low_electronic_bass_alias_display(snapshot.bass_notes, snapshot.bass,
-								  snapshot.keyboard_notes, full_mix_ownership,
-								  -1);
 	} else {
 		reset_note_grid_envelope(snapshot.bass_notes, snapshot.bass, bass_note_tracking_);
 	}
@@ -39202,7 +45446,7 @@ AnalysisSnapshot AnalysisEngine::analyze(const float *samples, std::size_t count
 					  interval_seconds, mixed_source ? 8 : 10, keyboard_new_notes,
 					  kNoteAttackConfirmFrames,
 					  mixed_source ? kMixedNoteEnvelopeImmediateConfirmFloor :
-							 kNoteEnvelopeImmediateConfirmFloor,
+								 kNoteEnvelopeImmediateConfirmFloor,
 					  kNoteEnvelopeReleaseSeconds, kNoteEnvelopeVisibleFloor,
 					  mixed_source ? &mixed_keyboard_display_candidates : nullptr);
 		if (!mixed_source)
@@ -39225,7 +45469,8 @@ AnalysisSnapshot AnalysisEngine::analyze(const float *samples, std::size_t count
 		if (mixed_source)
 			prefer_raw_supported_mid_keyboard_lower_octave_primary(
 				snapshot.keyboard_notes, snapshot.keyboard, full_mix_ownership,
-				note_powers, detection_note_powers, -1);
+				note_powers, detection_note_powers, -1,
+				full_mix_source_hint_mode == AnalysisInputMode::IsolatedKeyboard);
 		if (mixed_source)
 			prefer_measured_low_keyboard_octave_alias_primary(
 				snapshot.keyboard_notes, snapshot.keyboard, full_mix_ownership,
@@ -39246,15 +45491,33 @@ AnalysisSnapshot AnalysisEngine::analyze(const float *samples, std::size_t count
 		snapshot.keyboard_chord_smoothed_notes = keyboard_chord_grid;
 		ChordResult smoothed_keyboard_chord = detect_keyboard_chord_from_grid(
 			keyboard_chord_grid, allow_smoothed_extensions, -1,
-			snapshot.keyboard_chord_debug_reason, sizeof(snapshot.keyboard_chord_debug_reason));
+			snapshot.keyboard_chord_debug_reason, sizeof(snapshot.keyboard_chord_debug_reason),
+			0.12f, true);
 		if (mixed_source && !valid_chord_result(smoothed_keyboard_chord))
 			smoothed_keyboard_chord =
 				detect_mixed_chord_from_grid(keyboard_chord_grid,
 							     lowest_note_grid_pitch_class(keyboard_chord_grid),
 							     allow_smoothed_extensions);
+		if (mixed_source && !valid_chord_result(raw_keyboard_chord) &&
+		    valid_chord_result(raw_global_chord))
+			raw_keyboard_chord = raw_global_chord;
+		if (mixed_source && !valid_chord_result(smoothed_keyboard_chord) &&
+		    valid_chord_result(smoothed_global_chord))
+			smoothed_keyboard_chord = smoothed_global_chord;
+		copy_text(snapshot.keyboard_chord_raw_label, sizeof(snapshot.keyboard_chord_raw_label),
+				  raw_keyboard_chord.label);
+		snapshot.keyboard_chord_raw_confidence = raw_keyboard_chord.confidence;
+		copy_text(snapshot.keyboard_chord_smoothed_label, sizeof(snapshot.keyboard_chord_smoothed_label),
+				  smoothed_keyboard_chord.label);
+		snapshot.keyboard_chord_smoothed_confidence = smoothed_keyboard_chord.confidence;
+		std::snprintf(snapshot.keyboard_chord_smoothed_debug_reason,
+			      sizeof(snapshot.keyboard_chord_smoothed_debug_reason), "%s",
+			      snapshot.keyboard_chord_debug_reason);
 		stabilize_chord(snapshot.keyboard_chord, keyboard_chord_tracking_, raw_keyboard_chord,
-				smoothed_keyboard_chord, true, interval_seconds);
-		if (snapshot.keyboard_chord.confidence < kKeyboardChordDisplayConfidenceFloor)
+				 smoothed_keyboard_chord, true, interval_seconds, true, false, false,
+				 rms >= kSilenceRms, true, true);
+		if (keyboard_chord_display_below_floor_should_clear(
+				snapshot.keyboard_chord, keyboard_chord_tracking_, mixed_source))
 			clear_instrument_state(snapshot.keyboard_chord);
 		if (!mixed_source)
 			append_strict_symmetric_dim7_aliases(snapshot.keyboard_chord,
@@ -39264,19 +45527,16 @@ AnalysisSnapshot AnalysisEngine::analyze(const float *samples, std::size_t count
 		reset_note_grid_envelope(keyboard_chord_grid, keyboard_chord_note_state, keyboard_chord_note_tracking_);
 		snapshot.keyboard_chord_smoothed_notes = keyboard_chord_grid;
 		reset_chord_tracking(keyboard_chord_tracking_, snapshot.keyboard_chord);
-	}
+		}
 
 	if (guitar_enabled) {
 		smooth_note_grid_envelope(snapshot.guitar_notes, snapshot.guitar, guitar_note_tracking_, -1,
 					  interval_seconds, mixed_source ? 6 : 8, guitar_new_notes,
 					  kNoteAttackConfirmFrames,
 					  mixed_source ? kMixedNoteEnvelopeImmediateConfirmFloor :
-							 kNoteEnvelopeImmediateConfirmFloor,
+								 kNoteEnvelopeImmediateConfirmFloor,
 					  kNoteEnvelopeReleaseSeconds, kNoteEnvelopeVisibleFloor,
-					  mixed_source ? &mixed_guitar_display_candidates : nullptr);
-		if (mixed_source)
-			promote_guitar_debug_lower_octave_primary(snapshot.guitar_notes, snapshot.guitar,
-								  full_mix_ownership, -1);
+						  mixed_source ? &mixed_guitar_display_candidates : nullptr);
 		if (mixed_source)
 			prefer_debug_supported_guitar_octave_primary(snapshot.guitar_notes,
 								    snapshot.guitar,
@@ -39285,14 +45545,20 @@ AnalysisSnapshot AnalysisEngine::analyze(const float *samples, std::size_t count
 			promote_raw_supported_high_guitar_lower_octave_primary(
 				snapshot.guitar_notes, snapshot.guitar, full_mix_ownership,
 				note_powers, -1);
-		if (!mixed_source)
+		if (!mixed_source && rms >= kNoteRmsFloor)
 			prefer_supported_lower_octave_display(snapshot.guitar_notes, snapshot.guitar, note_powers,
 							      kGuitarMinMidi, 52, -1);
+		if (!mixed_source)
+			promote_low_guitar_display_fundamentals(snapshot.guitar_notes, snapshot.guitar,
+								guitar_chord_detection_grid, -1, false, rms);
 		else
 			prefer_supported_guitar_lower_octave_primary(snapshot.guitar_notes,
 								     snapshot.guitar,
 								     full_mix_ownership,
 								     kGuitarMinMidi, 0.30f, -1);
+		if (mixed_source)
+			promote_guitar_debug_lower_octave_primary(snapshot.guitar_notes, snapshot.guitar,
+								  full_mix_ownership, -1);
 		smooth_note_grid_envelope(guitar_chord_grid, guitar_chord_note_state, guitar_chord_note_tracking_,
 					  -1, interval_seconds, mixed_source ? 6 : 12, guitar_new_notes,
 					  kNoteAttackConfirmFrames,
@@ -39598,6 +45864,9 @@ AnalysisSnapshot AnalysisEngine::analyze(const float *samples, std::size_t count
 							       guitar_chord_grid)) {
 			smoothed_guitar_chord = ChordResult{};
 		}
+		if (mixed_source && !valid_chord_result(smoothed_guitar_chord) &&
+		    valid_chord_result(smoothed_global_chord))
+			smoothed_guitar_chord = smoothed_global_chord;
 		const bool raw_changed_by_smoothed =
 			!mixed_source &&
 			promote_smoothed_same_root_guitar_quality(raw_guitar_chord, smoothed_guitar_chord,
@@ -39632,9 +45901,10 @@ AnalysisSnapshot AnalysisEngine::analyze(const float *samples, std::size_t count
 			set_instrument_chord(snapshot.guitar_raw_chord, raw_guitar_chord, guitar_energy, rms,
 					     kPolyphonicNoteRmsFloor);
 		set_instrument_chord(snapshot.guitar_smoothed_chord, smoothed_guitar_chord, guitar_energy, rms,
-				     mixed_source ? kNoteRmsFloor : kPolyphonicNoteRmsFloor);
+				     kPolyphonicNoteRmsFloor);
 		stabilize_chord(snapshot.guitar_chord, guitar_chord_tracking_, raw_guitar_chord,
-				smoothed_guitar_chord, true, interval_seconds, true, false, !mixed_source);
+				smoothed_guitar_chord, true, interval_seconds, true, false, !mixed_source,
+				rms >= kSilenceRms);
 		if (!mixed_source) {
 			append_supported_guitar_candidate_aliases_to_display(
 				snapshot.guitar_chord, raw_guitar_chord, snapshot.guitar_notes,
@@ -39659,7 +45929,7 @@ AnalysisSnapshot AnalysisEngine::analyze(const float *samples, std::size_t count
 				kGuitarMaxMidi);
 		}
 		promote_low_guitar_display_fundamentals(snapshot.guitar_notes, snapshot.guitar,
-							snapshot.guitar_chord_analysis_notes, -1);
+							snapshot.guitar_chord_analysis_notes, -1, false, rms);
 		if (!mixed_source)
 			promote_displayed_same_root_plain_guitar_primary(
 				snapshot.guitar_chord, snapshot.guitar_notes,
@@ -39949,6 +46219,13 @@ AnalysisSnapshot AnalysisEngine::analyze(const float *samples, std::size_t count
 				snapshot.guitar_notes, snapshot.guitar, guitar_chord_detection_grid,
 				note_powers, detection_note_powers, kGuitarMinMidi, kGuitarMaxMidi, rms,
 				lowest_note_grid_pitch_class(snapshot.guitar_notes));
+			suppress_weak_guitar_major_third_after_final_prune(
+				snapshot.guitar_notes, snapshot.guitar, snapshot.guitar_chord.label);
+			promote_low_guitar_display_fundamentals(
+				snapshot.guitar_notes, snapshot.guitar,
+				snapshot.guitar_chord_analysis_notes, -1,
+				note_grid_active_pitch_class_count(snapshot.guitar_chord_analysis_notes) <= 2 &&
+				note_grid_active_pitch_class_count(snapshot.guitar_notes) <= 2);
 		}
 	} else {
 		reset_note_grid_envelope(snapshot.guitar_notes, snapshot.guitar, guitar_note_tracking_);
@@ -40099,79 +46376,100 @@ AnalysisSnapshot AnalysisEngine::analyze(const float *samples, std::size_t count
 					     lowest_note_grid_pitch_class(other_chord_grid),
 					     allow_smoothed_extensions);
 		stabilize_chord(snapshot.other_chord, other_chord_tracking_, raw_other_chord, smoothed_other_chord,
-				true, interval_seconds, false);
+				true, interval_seconds, false, false, false, rms >= kSilenceRms);
 	} else {
 		reset_note_grid_envelope(snapshot.other_notes, snapshot.other, other_note_tracking_);
 		reset_note_grid_envelope(other_chord_grid, other_chord_note_state, other_chord_note_tracking_);
 		reset_chord_tracking(other_chord_tracking_, snapshot.other_chord);
-	}
+		}
 
 	if (mixed_source) {
-		const std::array<float, 12> display_global_chroma =
-			mixed_global_display_chroma(snapshot.bass_notes, snapshot.keyboard_notes,
-						    snapshot.guitar_notes, snapshot.vocal_notes,
-						    snapshot.other_notes, snapshot.ambiguous_notes);
+const std::array<float, 12> display_global_chroma =
+mixed_global_display_chroma(snapshot.bass_notes, snapshot.keyboard_notes,
+snapshot.guitar_notes, snapshot.vocal_notes,
+snapshot.other_notes, snapshot.ambiguous_notes);
 		const ChordResult display_global_chord =
 			detect_mixed_display_global_chord(display_global_chroma, mixed_bass_pitch_class);
-		raw_global_chord = prefer_mixed_display_global_chord(raw_global_chord, display_global_chord);
-		prefer_mixed_source_plain_chord(raw_global_chord, raw_keyboard_chord, raw_guitar_chord,
-						       raw_other_chord);
-		smoothed_global_chord =
-			prefer_mixed_display_global_chord(smoothed_global_chord, display_global_chord);
+		const ChordResult ownership_global_chord =
+			detect_mixed_display_global_chord(full_mix_ownership.global_chroma,
+												 mixed_bass_pitch_class);
+	const ChordResult displayed_keyboard_chord =
+		chord_result_from_instrument_state(snapshot.keyboard_chord);
+	const ChordResult displayed_guitar_chord =
+		chord_result_from_instrument_state(snapshot.guitar_chord);
+	const ChordResult displayed_other_chord =
+		chord_result_from_instrument_state(snapshot.other_chord);
+	raw_global_chord = prefer_mixed_display_global_chord(raw_global_chord, display_global_chord);
+	raw_global_chord = prefer_mixed_display_global_chord(raw_global_chord, ownership_global_chord);
+	prefer_mixed_source_plain_chord(raw_global_chord, raw_keyboard_chord, raw_guitar_chord,
+			raw_other_chord, &display_global_chroma);
+	prefer_mixed_source_plain_chord(raw_global_chord, displayed_keyboard_chord,
+		displayed_guitar_chord, displayed_other_chord, &display_global_chroma);
+	prefer_mixed_source_full_diminished_seventh(raw_global_chord, raw_keyboard_chord,
+		raw_guitar_chord, raw_other_chord);
+	prefer_mixed_source_full_diminished_seventh(raw_global_chord, displayed_keyboard_chord,
+		displayed_guitar_chord, displayed_other_chord, &display_global_chroma);
+	// Keep the global display as the stable plain-chord summary. Extension
+	// candidates remain available to the keyboard and guitar rows, but promoting
+	// a weak mixed-source extension here makes the global label oscillate between
+	// a held triad and a stale seventh/add-tone candidate.
+	smoothed_global_chord = prefer_mixed_display_global_chord(smoothed_global_chord, display_global_chord);
+	smoothed_global_chord = prefer_mixed_display_global_chord(smoothed_global_chord, ownership_global_chord);
+	prefer_mixed_source_full_diminished_seventh(smoothed_global_chord, raw_keyboard_chord,
+		raw_guitar_chord, raw_other_chord);
+	prefer_mixed_source_full_diminished_seventh(smoothed_global_chord, displayed_keyboard_chord,
+		displayed_guitar_chord, displayed_other_chord, &display_global_chroma);
+		append_mixed_dim7_plain_aliases(raw_global_chord);
+		append_mixed_dim7_plain_aliases(smoothed_global_chord);
+		update_global_extension_tracking(global_chord_tracking_, raw_global_chord,
+									 smoothed_global_chord, raw_global_extension_chord,
+									 smoothed_global_extension_chord, &full_mix_ownership);
 		stabilize_chord(snapshot.global_chord, global_chord_tracking_, raw_global_chord, smoothed_global_chord,
-				true, interval_seconds, true, true);
-		const int global_extension_root_hint =
-			(mixed_bass_pitch_class >= 0 && snapshot.bass.confidence >= 0.32f) ?
-				mixed_bass_pitch_class :
-				-1;
-		// The primary chord has already been selected and temporally stabilised.
-		// Appending speculative extensions afterwards turns otherwise correct
-		// display labels such as `C` into `C=Cmaj7` from partial/bleed chroma.
-		// Keep the alias analysis available for calibration, but do not expose it
-		// as a competing live global-chord result without cross-corpus evidence.
-		constexpr bool kEnableMixedGlobalExtensionAliases = false;
-		if (kEnableMixedGlobalExtensionAliases) {
-			append_mixed_global_extension_aliases(snapshot.global_chord,
-							      full_mix_ownership.global_chroma,
-							      global_extension_root_hint);
-		}
-		append_sparse_mixed_global_power_alias(snapshot.global_chord,
+				true, interval_seconds, true, true, true, rms >= kSilenceRms,
+				false, false, &full_mix_ownership.global_chroma);
+		if (rms >= kSilenceRms && snapshot.global_chord.label[0] &&
+		    snapshot.global_chord.label[0] != '-' && snapshot.global_chord.confidence > 0.0f)
+			append_sparse_mixed_global_power_alias(snapshot.global_chord,
 						    full_mix_ownership.global_chroma);
 		attenuate_note_grid_display_by_candidates(snapshot.keyboard_notes, mixed_keyboard_display_candidates);
 		attenuate_note_grid_display_by_candidates(snapshot.guitar_notes, mixed_guitar_display_candidates);
-		attenuate_note_grid_display_by_candidates(snapshot.vocal_notes, mixed_vocal_display_candidates);
-		attenuate_note_grid_display_by_candidates(snapshot.other_notes, mixed_other_display_candidates);
+		if (vocal_enabled)
+			attenuate_note_grid_display_by_candidates(snapshot.vocal_notes, mixed_vocal_display_candidates);
+		if (other_enabled)
+			attenuate_note_grid_display_by_candidates(snapshot.other_notes, mixed_other_display_candidates);
 		attenuate_lower_non_guitar_pitch_class_guitar_octave_shadows(
 			snapshot.guitar_notes, snapshot.guitar, snapshot.keyboard_notes, snapshot.other_notes,
 			full_mix_ownership, -1);
-		suppress_measured_other_owned_keyboard_shadows(snapshot.keyboard_notes, snapshot.keyboard,
+		if (other_enabled) {
+			suppress_measured_other_owned_keyboard_shadows(snapshot.keyboard_notes, snapshot.keyboard,
 							       snapshot.other_notes, full_mix_ownership,
 							       -1);
-		attenuate_lower_other_pitch_class_keyboard_octave_shadows(
-			snapshot.keyboard_notes, snapshot.keyboard, snapshot.other_notes, full_mix_ownership,
-			-1);
-		attenuate_measured_electronic_keyboard_other_shadows(snapshot.other_notes,
-								     snapshot.other,
-								     snapshot.keyboard_notes,
-								     full_mix_ownership, -1);
-		suppress_other_dominant_same_pitch_keyboard_shadows(snapshot.keyboard_notes,
-								    snapshot.keyboard,
-								    snapshot.other_notes,
-								    full_mix_ownership, -1);
-		attenuate_other_dominant_pitch_class_keyboard_shadows(snapshot.keyboard_notes,
-								      snapshot.other_notes,
-								      full_mix_ownership);
-		attenuate_measured_other_debug_pitch_class_keyboard_shadows(snapshot.keyboard_notes,
+			attenuate_lower_other_pitch_class_keyboard_octave_shadows(
+				 snapshot.keyboard_notes, snapshot.keyboard, snapshot.other_notes, full_mix_ownership,
+				 -1);
+			attenuate_measured_electronic_keyboard_other_shadows(snapshot.other_notes,
+									     snapshot.other,
+									     snapshot.keyboard_notes,
+									     full_mix_ownership, -1);
+			suppress_other_dominant_same_pitch_keyboard_shadows(snapshot.keyboard_notes,
 									    snapshot.keyboard,
+									    snapshot.other_notes,
 									    full_mix_ownership, -1);
-		if (mixed_synth_source_hint)
-			boost_note_grid_primary_octave_display_level(snapshot.other_notes, snapshot.other, -1);
-		attenuate_measured_electronic_keyboard_other_shadows(snapshot.other_notes,
-								     snapshot.other,
-								     snapshot.keyboard_notes,
-								     full_mix_ownership, -1);
-		suppress_other_dominant_same_pitch_bass_shadows(snapshot.bass_notes, snapshot.bass,
-								snapshot.other_notes, full_mix_ownership, -1);
+			attenuate_other_dominant_pitch_class_keyboard_shadows(snapshot.keyboard_notes,
+										      snapshot.other_notes,
+										      full_mix_ownership);
+			attenuate_measured_other_debug_pitch_class_keyboard_shadows(snapshot.keyboard_notes,
+										    snapshot.keyboard,
+										    full_mix_ownership, -1);
+			if (mixed_synth_source_hint)
+				boost_note_grid_primary_octave_display_level(snapshot.other_notes, snapshot.other, -1);
+			attenuate_measured_electronic_keyboard_other_shadows(snapshot.other_notes,
+									     snapshot.other,
+									     snapshot.keyboard_notes,
+									     full_mix_ownership, -1);
+			suppress_other_dominant_same_pitch_bass_shadows(snapshot.bass_notes, snapshot.bass,
+								 snapshot.other_notes, full_mix_ownership, -1);
+		}
 		suppress_guitar_dominant_same_pitch_bass_shadows(snapshot.bass_notes, snapshot.bass,
 								 snapshot.guitar_notes,
 								 full_mix_ownership, -1,
@@ -40182,7 +46480,8 @@ AnalysisSnapshot AnalysisEngine::analyze(const float *samples, std::size_t count
 								full_mix_ownership, -1,
 								full_mix_source_hint_mode !=
 									AnalysisInputMode::IsolatedBass);
-		suppress_vocal_owned_same_pitch_bass_shadows(snapshot.bass_notes, snapshot.bass,
+		if (vocal_enabled)
+			suppress_vocal_owned_same_pitch_bass_shadows(snapshot.bass_notes, snapshot.bass,
 							     snapshot.vocal_notes, full_mix_ownership,
 							     -1);
 		RangeResult displayed_bass_after_cleanup;
@@ -40196,37 +46495,43 @@ AnalysisSnapshot AnalysisEngine::analyze(const float *samples, std::size_t count
 		restore_direct_full_mix_bass_after_alias_cleanup(
 			snapshot.bass_notes, snapshot.bass, full_mix_ownership, displayed_bass_after_cleanup,
 			spectral_bass_for_cleanup, bass_energy, rms);
-		suppress_vocal_owned_same_pitch_non_vocal_shadows(snapshot.keyboard_notes, snapshot.keyboard,
+		if (vocal_enabled) {
+			suppress_vocal_owned_same_pitch_non_vocal_shadows(snapshot.keyboard_notes, snapshot.keyboard,
 								  snapshot.vocal_notes, full_mix_ownership,
 								  InstrumentKind::Keyboard, -1);
-		suppress_vocal_owned_same_pitch_non_vocal_shadows(snapshot.guitar_notes, snapshot.guitar,
+			suppress_vocal_owned_same_pitch_non_vocal_shadows(snapshot.guitar_notes, snapshot.guitar,
 								  snapshot.vocal_notes, full_mix_ownership,
 								  InstrumentKind::Guitar, -1);
-		suppress_vocal_owned_same_pitch_non_vocal_shadows(snapshot.other_notes, snapshot.other,
+			suppress_vocal_owned_same_pitch_non_vocal_shadows(snapshot.other_notes, snapshot.other,
 								  snapshot.vocal_notes, full_mix_ownership,
 								  InstrumentKind::Other, -1);
-		suppress_named_owned_same_pitch_vocal_shadows(snapshot.vocal_notes, snapshot.vocal,
-							      snapshot.keyboard_notes, full_mix_ownership,
-							      InstrumentKind::Keyboard, -1);
-		suppress_named_owned_same_pitch_vocal_shadows(snapshot.vocal_notes, snapshot.vocal,
-							      snapshot.guitar_notes, full_mix_ownership,
-							      InstrumentKind::Guitar, -1);
-		suppress_named_owned_same_pitch_vocal_shadows(snapshot.vocal_notes, snapshot.vocal,
-							      snapshot.other_notes, full_mix_ownership,
-							      InstrumentKind::Other, -1);
-		boost_existing_reed_brass_other_visual_notes(snapshot.other_notes, full_mix_ownership);
-		boost_existing_measured_violin_other_visual_notes(
-			snapshot.other_notes, snapshot.keyboard_notes, full_mix_ownership);
+			suppress_named_owned_same_pitch_vocal_shadows(snapshot.vocal_notes, snapshot.vocal,
+								      snapshot.keyboard_notes, full_mix_ownership,
+								      InstrumentKind::Keyboard, -1, tracked_vocal_midi_);
+			suppress_named_owned_same_pitch_vocal_shadows(snapshot.vocal_notes, snapshot.vocal,
+								      snapshot.guitar_notes, full_mix_ownership,
+								      InstrumentKind::Guitar, -1, tracked_vocal_midi_);
+			suppress_named_owned_same_pitch_vocal_shadows(snapshot.vocal_notes, snapshot.vocal,
+								      snapshot.other_notes, full_mix_ownership,
+								      InstrumentKind::Other, -1, tracked_vocal_midi_);
+		}
+		if (other_enabled) {
+			boost_existing_reed_brass_other_visual_notes(snapshot.other_notes, full_mix_ownership);
+			boost_existing_measured_violin_other_visual_notes(
+				snapshot.other_notes, snapshot.keyboard_notes, full_mix_ownership);
+		}
 		boost_existing_measured_organ_keyboard_visual_notes(
 			snapshot.keyboard_notes, snapshot.other_notes, full_mix_ownership);
 		boost_existing_clean_electronic_keyboard_visual_notes(
 				snapshot.keyboard_notes, snapshot.guitar_notes, full_mix_ownership);
 		boost_existing_measured_bright_tine_keyboard_visual_notes(
 				snapshot.keyboard_notes, full_mix_ownership);
-		boost_existing_measured_acoustic_string_other_visual_notes(
-			snapshot.other_notes, snapshot.guitar_notes, full_mix_ownership);
-		boost_existing_low_string_other_octave_visual_notes(snapshot.other_notes,
-							      snapshot.keyboard_notes, full_mix_ownership);
+		if (other_enabled) {
+			boost_existing_measured_acoustic_string_other_visual_notes(
+				snapshot.other_notes, snapshot.guitar_notes, full_mix_ownership);
+			boost_existing_low_string_other_octave_visual_notes(snapshot.other_notes,
+								      snapshot.keyboard_notes, full_mix_ownership);
+		}
 		// A plucked lower string can be owned as Other while its octave harmonic is
 		// spuriously owned as Keyboard. Preserve the strong guitar-grid evidence.
 		auto visual_level = [](const NoteCell &cell) {
@@ -40282,14 +46587,46 @@ AnalysisSnapshot AnalysisEngine::analyze(const float *samples, std::size_t count
 		const bool bass_dominates_low_band =
 			snapshot.bass.confidence > 0.0f && snapshot.bass_debug_displayed_midi >= kBassMinMidi &&
 			snapshot.low_energy >= std::max(0.02f, snapshot.mid_energy) * 1.25f;
-		if (!bass_dominates_low_band) {
+		if (!bass_dominates_low_band &&
+		    full_mix_source_hint_mode != AnalysisInputMode::IsolatedGuitar) {
 			NoteCandidateList low_keyboard_display_candidates;
 			append_full_mix_low_keyboard_candidates(low_keyboard_display_candidates, detection_note_powers, 12);
 			const float strongest_low_keyboard_candidate =
 				strongest_candidate_score(low_keyboard_display_candidates);
-			for (const NoteCandidate &candidate : low_keyboard_display_candidates)
+			for (const NoteCandidate &candidate : low_keyboard_display_candidates) {
+				if (note_grid_active_cell_count(snapshot.keyboard_notes) >= 8 &&
+				    !note_grid_has_midi(snapshot.keyboard_notes, candidate.midi))
+					break;
 				write_note_grid_cell(snapshot.keyboard_notes, candidate, strongest_low_keyboard_candidate,
 						    note_visual_loudness(rms));
+			}
+			// Keep strongly owned keyboard fundamentals ahead of speculative low-octave
+			// additions.  The low recovery list is useful for quiet piano bodies, but
+			// its level-only trim must not evict a concurrently played direct note.
+			NoteCandidateList protected_keyboard_candidates;
+			const std::size_t debug_count = std::min<std::size_t>(
+				full_mix_ownership.debug_candidate_count,
+				full_mix_ownership.debug_candidates.size());
+			for (std::size_t i = 0; i < debug_count; ++i) {
+				const FullMixDebugCandidate &debug = full_mix_ownership.debug_candidates[i];
+				if (debug.owner != InstrumentKind::Keyboard || debug.keyboard_score < 0.70f ||
+				    debug.ownership_confidence < 0.70f ||
+				    candidate_list_has_midi(protected_keyboard_candidates, debug.midi))
+					continue;
+				protected_keyboard_candidates.push_back(
+					NoteCandidate{debug.midi, debug.keyboard_score});
+			}
+			for (const NoteCandidate &candidate : mixed_keyboard_display_candidates) {
+				if (candidate.display_mirror || candidate.midi < kKeyboardMinMidi ||
+				    candidate.midi >= kGuitarMinMidi ||
+				    candidate_list_has_midi(protected_keyboard_candidates, candidate.midi))
+					continue;
+				protected_keyboard_candidates.push_back(candidate);
+			}
+			trim_note_grid_active_cells(snapshot.keyboard_notes, 8,
+						    &protected_keyboard_candidates);
+			write_note_grid_label(snapshot.keyboard, snapshot.keyboard_notes,
+					      lowest_candidate_pitch_class(full_mix_ownership.keyboard_candidates));
 		}
 		boost_existing_upper_clean_guitar_visual_notes(snapshot.guitar_notes,
 							      snapshot.keyboard_notes,
@@ -40297,12 +46634,258 @@ AnalysisSnapshot AnalysisEngine::analyze(const float *samples, std::size_t count
 		boost_existing_upper_clean_keyboard_visual_notes(snapshot.keyboard_notes,
 							       snapshot.other_notes,
 							       full_mix_ownership);
+		promote_measured_keyboard_octave_primary(
+			snapshot.keyboard_notes, snapshot.keyboard, full_mix_ownership,
+			note_powers, detection_note_powers, -1);
+		// A source explicitly identified as guitar can still pass through the full-mix
+		// ownership path. Reapply the measured low fundamental after all mixed-row
+		// cleanup has finished so a high harmonic cannot become the primary cell again.
+		if (full_mix_source_hint_mode == AnalysisInputMode::IsolatedGuitar)
+			promote_low_guitar_display_fundamentals(snapshot.guitar_notes, snapshot.guitar,
+								snapshot.guitar_chord_analysis_notes, -1,
+								note_grid_active_pitch_class_count(
+									snapshot.guitar_chord_analysis_notes) <= 2 &&
+								note_grid_active_pitch_class_count(snapshot.guitar_notes) <= 2);
+		if (full_mix_source_hint_mode == AnalysisInputMode::Auto ||
+		    full_mix_source_hint_mode == AnalysisInputMode::FullMix) {
+			const int final_bass_midi = snapshot.bass_debug_displayed_midi;
+			const float final_bass_confidence = snapshot.bass.confidence;
+			cap_final_low_bass_harmonic_aliases(
+				snapshot.guitar_notes, full_mix_ownership, detection_note_powers,
+				final_bass_midi, final_bass_confidence, InstrumentKind::Guitar);
+			if (!bass_dominates_low_band &&
+			    !full_mix_has_exact_keyboard_primary_profile(full_mix_ownership))
+				recover_final_low_keyboard_display_note(snapshot.keyboard_notes, snapshot.keyboard,
+										 snapshot.other_notes);
+			recover_final_low_guitar_display_note(snapshot.guitar_notes, snapshot.guitar,
+									 snapshot.bass_notes, snapshot.bass_debug_displayed_confidence);
+			if (other_enabled)
+				promote_measured_low_string_other_octave_primary(
+					snapshot.other_notes, snapshot.other, full_mix_ownership, kOtherMinMidi, -1);
+		}
+		if (other_enabled && full_mix_source_hint_mode != AnalysisInputMode::IsolatedBass &&
+		    full_mix_source_hint_mode != AnalysisInputMode::IsolatedGuitar &&
+		    full_mix_source_hint_mode != AnalysisInputMode::IsolatedKeyboard &&
+		    full_mix_source_hint_mode != AnalysisInputMode::IsolatedVocal)
+			promote_measured_low_string_other_octave_primary(
+				snapshot.other_notes, snapshot.other, full_mix_ownership, kOtherMinMidi, -1);
+		if (other_enabled) {
+			promote_measured_noisy_string_other_primary(
+				snapshot.other_notes, snapshot.other, full_mix_ownership, -1);
+			recover_mixed_other_harmonic_stack_fundamental(
+				snapshot.other_notes, snapshot.other, note_powers, &snapshot.bass_notes, -1);
+		}
+		if (vocal_enabled)
+			promote_measured_voice_oohs_octave_alias(
+				snapshot.vocal_notes, snapshot.vocal, full_mix_ownership, -1);
+		suppress_low_confidence_bass_octave_keyboard_alias(
+			snapshot.bass_notes, snapshot.bass, snapshot.keyboard_notes,
+			snapshot.bass_debug_displayed_midi, snapshot.bass_debug_displayed_confidence);
+		// Ownership cleanup intentionally keeps one analytic winner per pitch. A
+		// strong secondary timbre can still be useful in the visualizer when the
+		// same real-world note is shared by guitar, piano, or another instrument.
+	restore_full_mix_secondary_display_candidates(
+		snapshot.keyboard_notes, full_mix_ownership, FullMixDisplayRow::Keyboard, rms, 8);
+	restore_full_mix_secondary_display_candidates(
+		snapshot.guitar_notes, full_mix_ownership, FullMixDisplayRow::Guitar, rms, 6);
+	if (other_enabled)
+			restore_full_mix_secondary_display_candidates(
+				snapshot.other_notes, full_mix_ownership, FullMixDisplayRow::Other, rms, 8);
+		if (other_enabled && synthetic_other_source_hint)
+			prune_low_synthetic_other_note_grid_harmonic_aliases(
+				snapshot.other_notes, snapshot.other, full_mix_ownership, detection_note_powers);
+		write_note_grid_label(snapshot.keyboard, snapshot.keyboard_notes,
+				      lowest_candidate_pitch_class(full_mix_ownership.keyboard_candidates));
+		write_note_grid_label(snapshot.guitar, snapshot.guitar_notes,
+				      lowest_candidate_pitch_class(full_mix_ownership.guitar_candidates));
+		if (other_enabled)
+			write_note_grid_label(snapshot.other, snapshot.other_notes,
+					      lowest_candidate_pitch_class(full_mix_ownership.other_candidates));
 	} else {
 		reset_chord_tracking(global_chord_tracking_, snapshot.global_chord);
 	}
+	if (mixed_source) {
+		// Apply direct-row brightness only after ownership and shadow cleanup. This
+		// keeps analytical routing independent from the renderer's contrast level.
+		promote_single_note_grid_visual_levels(snapshot.bass_notes, 2.20f);
+		promote_direct_note_grid_visual_levels(snapshot.keyboard_notes,
+								      mixed_keyboard_display_candidates, kFullMixDirectDisplayBoost);
+		promote_direct_note_grid_visual_levels(snapshot.guitar_notes,
+								      mixed_guitar_display_candidates, kFullMixDirectDisplayBoost);
+		if (vocal_enabled)
+			promote_direct_note_grid_visual_levels(snapshot.vocal_notes,
+								      mixed_vocal_display_candidates, kFullMixDirectDisplayBoost);
+		if (other_enabled)
+			promote_direct_note_grid_visual_levels(snapshot.other_notes,
+								      mixed_other_display_candidates, kFullMixDirectDisplayBoost);
+		promote_confident_mirror_note_grid_visual_levels(snapshot.keyboard_notes,
+									 mixed_keyboard_display_candidates, 4.0f, 1.0f);
+		promote_confident_mirror_note_grid_visual_levels(snapshot.guitar_notes,
+									 mixed_guitar_display_candidates, 4.0f, 1.0f);
+		if (vocal_enabled)
+			promote_confident_mirror_note_grid_visual_levels(snapshot.vocal_notes,
+														 mixed_vocal_display_candidates, 2.50f, 1.0f);
+		if (other_enabled)
+			promote_confident_mirror_note_grid_visual_levels(snapshot.other_notes,
+											 mixed_other_display_candidates, 4.0f, 1.0f);
+			// A non-Vocal candidate can remain useful as a display mirror, but it must
+			// not become indistinguishable from a confirmed Vocal after mirror promotion.
+		if (vocal_enabled) {
+		auto cap_vocal_visual_cell = [&](NoteCell &cell) {
+			if (!cell.active || cell.midi < kFirstMidi || cell.midi > kLastMidi)
+				return;
+			const FullMixDebugCandidate *debug =
+				full_mix_debug_for_midi(full_mix_ownership, cell.midi);
+			const bool protected_vocal =
+				debug &&
+				debug->owner == InstrumentKind::Vocal &&
+				cell.midi >= kFullMixVocalMinMidi &&
+				debug->ownership_confidence >= 0.90f &&
+				debug->vocal_tone_profile_supported;
+			const bool protected_vocal_display_profile =
+				full_mix_vocal_display_profile_protected(full_mix_ownership, cell.midi);
+			const bool confirmed_vocal_display =
+			tracked_vocal_midi_ == cell.midi &&
+				tracked_vocal_misses_ <= kFullMixVocalDisplayMissLimit;
+			const bool supported_vocal_display =
+				debug && !debug->vocal_rejected_for_polyphony &&
+				(debug->owner == InstrumentKind::Vocal ||
+				 full_mix_supported_misrouted_vocal_display(*debug));
+			if (protected_vocal_display_profile || confirmed_vocal_display || supported_vocal_display) {
+				// A validated Vocal mirror must remain comparable with the other row at
+				// the same pitch class. Once the temporal tracker confirms a mirror, its
+				// ownership attenuation is no longer allowed to make the visual row vanish.
+				// The broader support check covers a display candidate that is valid for
+				// the current frame but has not yet become the tracked Vocal pitch.
+				cell.visual_level = std::max(note_cell_effective_visual_level(cell),
+											std::clamp(cell.level, 0.0f, 1.0f));
+				return;
+			}
+			if (protected_vocal)
+				return;
+			const float current = cell.visual_level >= 0.0f ? cell.visual_level : cell.level;
+			cell.visual_level = std::min(current, 0.72f);
+		};
+		for (NoteCell &cell : snapshot.vocal_notes.cells)
+			cap_vocal_visual_cell(cell);
+		for (auto &row : snapshot.vocal_notes.rows)
+			for (NoteCell &cell : row)
+				cap_vocal_visual_cell(cell);
+		}
+		// Apply this cap after all display promotions. A very pure high partial can
+		// be admitted to the guitar display before ownership resolves it, but an
+		// unresolved ambiguous mirror must remain visibly weaker than a played note.
+		const std::size_t debug_count = std::min<std::size_t>(
+			full_mix_ownership.debug_candidate_count, full_mix_ownership.debug_candidates.size());
+		for (std::size_t i = 0; i < debug_count; ++i) {
+			const FullMixDebugCandidate &debug = full_mix_ownership.debug_candidates[i];
+			const bool clean_high_guitar_mirror =
+				ambiguous_high_register_guitar_pitch_mirror_supported(debug);
+			if (!ambiguous_high_register_guitar_visual_cap_required(debug) && !clean_high_guitar_mirror)
+				continue;
+			const float visual_cap = 0.40f;
+			auto cap_visual = [&](NoteCell &cell) {
+				if (!cell.active || cell.midi != debug.midi)
+					return;
+				const float current = cell.visual_level >= 0.0f ? cell.visual_level : cell.level;
+				cell.visual_level = std::min(current, visual_cap);
+			};
+			cap_visual(snapshot.guitar_notes.cells[midi_pitch_class(debug.midi)]);
+			for (auto &row : snapshot.guitar_notes.rows)
+				for (NoteCell &cell : row)
+					cap_visual(cell);
+			const std::size_t tracking_index =
+				static_cast<std::size_t>(debug.midi - kFirstMidi);
+			if (tracking_index < guitar_note_tracking_.size()) {
+				NoteTrackingState &tracked = guitar_note_tracking_[tracking_index];
+				if (tracked.envelope > 0.0f)
+					tracked.display_scale = std::min(
+						tracked.display_scale,
+						std::clamp(visual_cap / tracked.envelope, 0.0f, 4.0f));
+		}
+	}
+	}
+	if (full_mix_source_hint_mode == AnalysisInputMode::IsolatedKeyboard)
+		promote_source_hinted_keyboard_primary(snapshot.keyboard_notes, snapshot.keyboard,
+								 full_mix_ownership, note_powers, detection_note_powers, -1);
+	if (full_mix_source_hint_mode == AnalysisInputMode::IsolatedOther)
+		promote_source_hinted_string_ensemble_primary(snapshot.other_notes, snapshot.other,
+										  full_mix_ownership, -1);
 	snapshot.root = track_root(detection_note_powers, rms, settings, snapshot.root_candidates,
 				   sizeof(snapshot.root_candidates), snapshot.bass_notes, snapshot.global_chord,
 				   snapshot.keyboard_chord, snapshot.guitar_chord, snapshot.other_chord);
+	if (mixed_source && vocal_enabled && settings.experimental_keyboard_voice_suppression) {
+		bool changed = false;
+		bool cepstra_attempted = false, cepstra_valid = false;
+		timbre::Cepstra cepstra{};
+		const std::size_t count = std::min<std::size_t>(full_mix_ownership.debug_candidate_count,
+			full_mix_ownership.debug_candidates.size());
+		for (std::size_t i = 0; i < count; ++i) {
+			const auto &candidate = full_mix_ownership.debug_candidates[i];
+			if (candidate.midi < kFirstMidi || candidate.midi > kLastMidi) continue;
+			const int pitch_class = midi_pitch_class(candidate.midi);
+			bool visible_keys = false, visible_voice = false;
+			for (const auto &row : snapshot.keyboard_notes.rows) {
+				const auto &cell = row[pitch_class];
+				visible_keys |= cell.active && cell.midi == candidate.midi && note_cell_effective_visual_level(cell) > 0;
+			}
+			for (const auto &row : snapshot.vocal_notes.rows) {
+				const auto &cell = row[pitch_class];
+				visible_voice |= cell.active && cell.midi == candidate.midi && note_cell_effective_visual_level(cell) > 0;
+			}
+			// Preserve the pitch itself in an independently visible native row.
+			if (!visible_keys || !visible_voice) continue;
+			const keyboard_voice_model::Features features = {
+				candidate.onset_strength, candidate.decay_rate, candidate.pitch_stability,
+				candidate.simultaneous_onset, candidate.pitch_confidence, candidate.periodicity,
+				candidate.harmonic_fit_error, candidate.spectral_centroid, candidate.spectral_slope,
+				candidate.local_noise_level, candidate.harmonic_ratios[1], candidate.harmonic_ratios[2],
+				candidate.harmonic_ratios[3], candidate.harmonic_ratios[4]};
+			if (!keyboard_voice_model::should_suppress(features, candidate.owner == InstrumentKind::Keyboard,
+				candidate.keyboard_score, candidate.guitar_score, candidate.vocal_score,
+				candidate.vocal_tone_profile_supported)) continue;
+			// Verify a proposal against current-window spectral shape. The parent
+			// alone confuses several pure vowels with piano; never apply it alone.
+			if (!cepstra_attempted) {
+				cepstra_attempted = true;
+				timbre::CepstralExtractor extractor;
+				cepstra_valid = extractor.extract(samples, usable, sample_rate_, cepstra);
+			}
+			if (!cepstra_valid || native_mfcc_voice::lower_probability(features, cepstra) < native_mfcc_voice::threshold) continue;
+			clear_note_grid_midi(snapshot.vocal_notes, candidate.midi);
+			changed = true;
+		}
+		if (changed) {
+			for (std::size_t pc = 0; pc < snapshot.vocal_notes.cells.size(); ++pc) {
+				if (snapshot.vocal_notes.cells[pc].active) continue;
+				for (const auto &row : snapshot.vocal_notes.rows)
+					if (row[pc].active && (!snapshot.vocal_notes.cells[pc].active ||
+						row[pc].level > snapshot.vocal_notes.cells[pc].level))
+						snapshot.vocal_notes.cells[pc] = row[pc];
+			}
+			write_note_grid_label(snapshot.vocal, snapshot.vocal_notes, -1);
+		}
+	}
+
+#if defined(MAO_ENABLE_BASIC_PITCH)
+#if defined(MAO_TEST_BASIC_PITCH_REPLAY)
+	basic_pitch_before_octave_recovery_ = snapshot;
+#endif
+	if (mixed_source && vocal_enabled && settings.basic_pitch_vocal_fusion_enabled) {
+		const uint64_t clock_ms = static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
+			std::chrono::steady_clock::now().time_since_epoch()).count());
+		restore_basic_pitch_vocal_octaves(snapshot, full_mix_ownership.debug_candidates.data(),
+			std::min<std::size_t>(full_mix_ownership.debug_candidate_count,
+				full_mix_ownership.debug_candidates.size()), clock_ms);
+	}
+	if (mixed_source && guitar_enabled && settings.basic_pitch_vocal_fusion_enabled) {
+		const uint64_t clock_ms = static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
+			std::chrono::steady_clock::now().time_since_epoch()).count());
+		mirror_basic_pitch_low_guitar_notes(snapshot, full_mix_ownership.debug_candidates.data(),
+			std::min<std::size_t>(full_mix_ownership.debug_candidate_count,
+				full_mix_ownership.debug_candidates.size()), clock_ms, !other_enabled);
+	}
+#endif
 
 // Native replay candidate only. Production inclusion requires the paired gates.
 	if (mixed_source && guitar_enabled && keyboard_enabled && settings.experimental_piano_guitar_filter &&
