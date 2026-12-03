@@ -10,6 +10,7 @@ import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.RectF;
 import android.media.AudioAttributes;
+import android.media.AudioDeviceCallback;
 import android.media.AudioDeviceInfo;
 import android.media.AudioFormat;
 import android.media.AudioManager;
@@ -21,6 +22,7 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Debug;
 import android.os.Process;
+import android.os.SystemClock;
 import android.util.Log;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
@@ -36,8 +38,12 @@ public final class MainActivity extends Activity {
     private static final long ACTIVE_FRAME_DELAY_MS = 50;
     private static final long IDLE_FRAME_DELAY_MS = 250;
     private static final long CAPTURE_LOG_INTERVAL_NANOS = 1_000_000_000L;
+    private static final long AUDIO_ROUTE_RESTART_DEBOUNCE_NANOS = 250_000_000L;
+    private static final long AUDIO_RESTART_DELAY_MS = 250L;
     private static final String EXTRA_DEBUG_MANUAL_ROOT =
             "dev.benalu.musicanalyzer.DEBUG_MANUAL_ROOT";
+    private static final String EXTRA_DEBUG_AUPHY_COMMAND =
+            "dev.benalu.musicanalyzer.DEBUG_AUPHY_COMMAND";
 
     private AnalyzerView analyzerView;
     private ExternalDeviceManager externalDevices;
@@ -52,7 +58,28 @@ public final class MainActivity extends Activity {
     private final ArrayList<InputChoice> inputChoices = new ArrayList<>();
     private int inputChoiceIndex;
     private int selectedInputDeviceId = Integer.MIN_VALUE;
+    private int preferredInputDeviceId = Integer.MIN_VALUE;
+    private String preferredInputDeviceLabel = "";
     private volatile String selectedInputLabel = "ANDROID";
+    private volatile boolean audioRouteChangeRequested;
+    private volatile long audioRouteRequestNanos;
+    private volatile boolean destroyed;
+    private boolean audioDeviceCallbackRegistered;
+    private final AudioDeviceCallback audioDeviceCallback = new AudioDeviceCallback() {
+        @Override
+        public void onAudioDevicesAdded(AudioDeviceInfo[] addedDevices) {
+            if (containsInputDevice(addedDevices)) {
+                requestAudioRouteRestart();
+            }
+        }
+
+        @Override
+        public void onAudioDevicesRemoved(AudioDeviceInfo[] removedDevices) {
+            if (containsInputDevice(removedDevices)) {
+                requestAudioRouteRestart();
+            }
+        }
+    };
 
     @Override
     protected void onCreate(Bundle state) {
@@ -65,6 +92,7 @@ public final class MainActivity extends Activity {
         lastMetricsNanos = lastAnalysisNanos;
         lastProcessCpuMillis = Process.getElapsedCpuTime();
         refreshInputDevices(true);
+        registerAudioDeviceCallback();
         analyzerView = new AnalyzerView(this, width, height);
         analyzerView.setKeepScreenOn(true);
         analyzerView.setFocusable(true);
@@ -84,6 +112,7 @@ public final class MainActivity extends Activity {
         externalDevices = new ExternalDeviceManager(this, nativeHandle, () -> analyzerView.invalidate());
         externalDevices.start();
         applyDebugManualRootIntent(getIntent());
+        applyDebugAuphyCommandIntent(getIntent());
 
         if (hasPermission(Manifest.permission.RECORD_AUDIO)) {
             startAudio();
@@ -96,6 +125,7 @@ public final class MainActivity extends Activity {
         super.onNewIntent(intent);
         setIntent(intent);
         applyDebugManualRootIntent(intent);
+        applyDebugAuphyCommandIntent(intent);
     }
 
     private void applyDebugManualRootIntent(Intent intent) {
@@ -115,6 +145,19 @@ public final class MainActivity extends Activity {
             if (analyzerView != null) {
                 analyzerView.invalidate();
             }
+        }
+    }
+
+    private void applyDebugAuphyCommandIntent(Intent intent) {
+        if (!BuildConfig.DEBUG || intent == null || externalDevices == null
+                || !intent.hasExtra(EXTRA_DEBUG_AUPHY_COMMAND)) {
+            return;
+        }
+        String specification = intent.getStringExtra(EXTRA_DEBUG_AUPHY_COMMAND);
+        // An Activity recreation must not replay a hardware command.
+        intent.removeExtra(EXTRA_DEBUG_AUPHY_COMMAND);
+        if (!externalDevices.sendAuphyDebugCommand(specification)) {
+            Log.w(TAG, "AUPHY debug command was not accepted; see MusicAnalyzerAUPHY log");
         }
     }
 
@@ -170,7 +213,25 @@ public final class MainActivity extends Activity {
     }
 
     @Override
+    protected void onPause() {
+        stopAudio();
+        super.onPause();
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (!destroyed && nativeHandle != 0 && hasPermission(Manifest.permission.RECORD_AUDIO)) {
+            startAudio();
+        }
+    }
+
+    @Override
     protected void onDestroy() {
+        destroyed = true;
+        audioRouteChangeRequested = false;
+        audioRouteRequestNanos = 0L;
+        unregisterAudioDeviceCallback();
         stopAudio();
         if (externalDevices != null) {
             externalDevices.close();
@@ -184,7 +245,7 @@ public final class MainActivity extends Activity {
     }
 
     private void startAudio() {
-        if (running) {
+        if (running || destroyed) {
             return;
         }
         running = true;
@@ -202,6 +263,53 @@ public final class MainActivity extends Activity {
             }
             audioThread = null;
         }
+    }
+
+    private static boolean containsInputDevice(AudioDeviceInfo[] devices) {
+        if (devices == null) {
+            return false;
+        }
+        for (AudioDeviceInfo device : devices) {
+            if (device != null && device.isSource()) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private void requestAudioRouteRestart() {
+        if (destroyed) {
+            return;
+        }
+        long now = System.nanoTime();
+        long previous = audioRouteRequestNanos;
+        if (audioRouteChangeRequested || now - previous < AUDIO_ROUTE_RESTART_DEBOUNCE_NANOS) {
+            return;
+        }
+        audioRouteRequestNanos = now;
+        audioRouteChangeRequested = true;
+    }
+
+    private void registerAudioDeviceCallback() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) {
+            return;
+        }
+        AudioManager audioManager = getSystemService(AudioManager.class);
+        if (audioManager != null && !audioDeviceCallbackRegistered) {
+            audioManager.registerAudioDeviceCallback(audioDeviceCallback, null);
+            audioDeviceCallbackRegistered = true;
+        }
+    }
+
+    private void unregisterAudioDeviceCallback() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M || !audioDeviceCallbackRegistered) {
+            return;
+        }
+        AudioManager audioManager = getSystemService(AudioManager.class);
+        if (audioManager != null) {
+            audioManager.unregisterAudioDeviceCallback(audioDeviceCallback);
+        }
+        audioDeviceCallbackRegistered = false;
     }
 
     private static float clampPercent(float value) {
@@ -303,6 +411,25 @@ public final class MainActivity extends Activity {
         };
     }
 
+    private static boolean isUsbInput(InputChoice inputChoice) {
+        if (inputChoice == null || inputChoice.device == null) {
+            return false;
+        }
+        int type = inputChoice.device.getType();
+        return type == AudioDeviceInfo.TYPE_USB_DEVICE || type == AudioDeviceInfo.TYPE_USB_HEADSET;
+    }
+
+    private static int[] captureSources(InputChoice inputChoice) {
+        if (isUsbInput(inputChoice)) {
+            return new int[] {
+                MediaRecorder.AudioSource.DEFAULT,
+                MediaRecorder.AudioSource.UNPROCESSED,
+                MediaRecorder.AudioSource.MIC
+            };
+        }
+        return captureSources();
+    }
+
     private static final class InputChoice {
         final AudioDeviceInfo device;
         final int deviceId;
@@ -318,10 +445,12 @@ public final class MainActivity extends Activity {
     private static final class RecorderSelection {
         final AudioRecord recorder;
         final int source;
+        final boolean floatEncoding;
 
-        RecorderSelection(AudioRecord recorder, int source) {
+        RecorderSelection(AudioRecord recorder, int source, boolean floatEncoding) {
             this.recorder = recorder;
             this.source = source;
+            this.floatEncoding = floatEncoding;
         }
     }
 
@@ -402,11 +531,21 @@ public final class MainActivity extends Activity {
         ArrayList<InputChoice> discovered = discoverInputChoices();
         synchronized (inputLock) {
             int nextIndex = 0;
-            if (keepCurrentDevice) {
+            int targetDeviceId = keepCurrentDevice ? preferredInputDeviceId : selectedInputDeviceId;
+            if (targetDeviceId != Integer.MIN_VALUE) {
                 for (int i = 0; i < discovered.size(); ++i) {
-                    if (discovered.get(i).deviceId == selectedInputDeviceId) {
+                    if (discovered.get(i).deviceId == targetDeviceId) {
                         nextIndex = i;
                         break;
+                    }
+                }
+                if (nextIndex == 0 && !discovered.isEmpty() && discovered.get(0).deviceId != targetDeviceId
+                        && keepCurrentDevice && !preferredInputDeviceLabel.isEmpty()) {
+                    for (int i = 0; i < discovered.size(); ++i) {
+                        if (discovered.get(i).label.equals(preferredInputDeviceLabel)) {
+                            nextIndex = i;
+                            break;
+                        }
                     }
                 }
             } else if (inputChoiceIndex < discovered.size()) {
@@ -438,6 +577,9 @@ public final class MainActivity extends Activity {
             }
             inputChoiceIndex = (inputChoiceIndex + 1) % inputChoices.size();
             updateSelectedInputLabelLocked();
+            InputChoice selected = inputChoices.get(inputChoiceIndex);
+            preferredInputDeviceId = selected.deviceId;
+            preferredInputDeviceLabel = selected.device == null ? "" : selected.label;
         }
         updateNativeSourceName();
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
@@ -446,28 +588,44 @@ public final class MainActivity extends Activity {
         }
     }
 
-    private RecorderSelection createAudioRecord(int minBuffer, int bufferFrames, InputChoice inputChoice) {
-        int bufferBytes = Math.max(minBuffer, bufferFrames * 4);
-        for (int source : captureSources()) {
-            try {
-                AudioRecord recorder = new AudioRecord(
-                        source,
+    private RecorderSelection createAudioRecord(int bufferFrames, InputChoice inputChoice) {
+        for (int source : captureSources(inputChoice)) {
+            for (int encoding : new int[] {
+                    AudioFormat.ENCODING_PCM_FLOAT,
+                    AudioFormat.ENCODING_PCM_16BIT
+            }) {
+                int bytesPerSample = encoding == AudioFormat.ENCODING_PCM_FLOAT ? 4 : 2;
+                int minBuffer = AudioRecord.getMinBufferSize(
                         SAMPLE_RATE,
                         AudioFormat.CHANNEL_IN_MONO,
-                        AudioFormat.ENCODING_PCM_FLOAT,
-                        bufferBytes);
-                if (recorder.getState() == AudioRecord.STATE_INITIALIZED) {
-                    if (inputChoice.device != null && !recorder.setPreferredDevice(inputChoice.device)) {
-                        recorder.release();
-                        continue;
-                    }
-                    if (BuildConfig.DEBUG) {
-                        Log.i(TAG, "using AudioRecord source " + source + " input=" + selectedInputLabel);
-                    }
-                    return new RecorderSelection(recorder, source);
+                        encoding);
+                if (minBuffer <= 0) {
+                    continue;
                 }
-                recorder.release();
-            } catch (IllegalArgumentException | UnsupportedOperationException | SecurityException ignored) {
+                int bufferBytes = Math.max(minBuffer, bufferFrames * bytesPerSample);
+                try {
+                    AudioRecord recorder = new AudioRecord(
+                            source,
+                            SAMPLE_RATE,
+                            AudioFormat.CHANNEL_IN_MONO,
+                            encoding,
+                            bufferBytes);
+                    if (recorder.getState() == AudioRecord.STATE_INITIALIZED) {
+                        if (inputChoice.device != null && !recorder.setPreferredDevice(inputChoice.device)) {
+                            recorder.release();
+                            continue;
+                        }
+                        if (BuildConfig.DEBUG) {
+                            String encodingName = encoding == AudioFormat.ENCODING_PCM_FLOAT ? "PCM_FLOAT" : "PCM16";
+                            Log.i(TAG, "using AudioRecord source " + source + " encoding=" + encodingName
+                                    + " input=" + selectedInputLabel);
+                        }
+                        return new RecorderSelection(recorder, source,
+                                encoding == AudioFormat.ENCODING_PCM_FLOAT);
+                    }
+                    recorder.release();
+                } catch (IllegalArgumentException | UnsupportedOperationException | SecurityException ignored) {
+                }
             }
         }
         return null;
@@ -565,50 +723,96 @@ public final class MainActivity extends Activity {
         Log.i(TAG, "capture source=" + source + " frames=" + count + " rms=" + rms + " peak=" + peak);
     }
 
-    private void captureAudio() {
-        Process.setThreadPriority(Process.THREAD_PRIORITY_AUDIO);
-        int minBuffer = AudioRecord.getMinBufferSize(
-                SAMPLE_RATE,
-                AudioFormat.CHANNEL_IN_MONO,
-                AudioFormat.ENCODING_PCM_FLOAT);
-        if (minBuffer <= 0) {
-            return;
-        }
-        int bufferFrames = Math.max(1024, minBuffer / 4);
+    private boolean runAudioCaptureSession(int bufferFrames, float[] samples, short[] pcmSamples) {
         AudioRecord recorder = null;
         int recorderSource = MediaRecorder.AudioSource.DEFAULT;
         AudioTrack monitor = null;
+        boolean restartAudio = false;
         try {
             InputChoice inputChoice = selectedInputChoice();
-            RecorderSelection selection = createAudioRecord(minBuffer, bufferFrames, inputChoice);
+            RecorderSelection selection = createAudioRecord(bufferFrames, inputChoice);
             if (selection == null) {
-                running = false;
-                return;
+                Log.w(TAG, "AudioRecord is unavailable; retrying the selected input");
+                audioRouteChangeRequested = true;
+                return true;
             }
             recorder = selection.recorder;
             recorderSource = selection.source;
             monitor = createMonitorTrack(bufferFrames);
-            recorder.startRecording();
-            float[] samples = new float[bufferFrames];
-            while (running) {
-                int count = recorder.read(samples, 0, samples.length, AudioRecord.READ_BLOCKING);
-                if (count > 0 && nativeHandle != 0) {
-                    logCaptureLevel(samples, count, recorderSource);
-                    boolean changed = MusicAnalyzerNative.nativePushSamples(nativeHandle, samples, count);
-                    if (changed) {
-                        lastAnalysisNanos = System.nanoTime();
-                        if (externalDevices != null) {
-                            externalDevices.onAnalyzerChanged();
+            try {
+                recorder.startRecording();
+            } catch (RuntimeException error) {
+                Log.w(TAG, "AudioRecord could not start; retrying the input route", error);
+                restartAudio = true;
+            }
+
+            if (!restartAudio) {
+                while (running && !audioRouteChangeRequested) {
+                    int count;
+                    try {
+                        if (selection.floatEncoding) {
+                            count = recorder.read(samples, 0, samples.length, AudioRecord.READ_BLOCKING);
+                        } else {
+                            count = recorder.read(pcmSamples, 0, pcmSamples.length, AudioRecord.READ_BLOCKING);
+                            if (count > 0) {
+                                for (int i = 0; i < count; ++i) {
+                                    samples[i] = pcmSamples[i] / 32768.0f;
+                                }
+                            }
                         }
-                        analyzerView.postInvalidateOnAnimation();
+                    } catch (RuntimeException error) {
+                        Log.w(TAG, "AudioRecord read failed; retrying the input route", error);
+                        restartAudio = true;
+                        break;
+                    }
+                    if (count == AudioRecord.ERROR_DEAD_OBJECT || count < 0) {
+                        Log.w(TAG, "AudioRecord returned error " + count + "; retrying the input route");
+                        audioRouteChangeRequested = true;
+                        restartAudio = true;
+                        break;
+                    }
+                    if (count > 0 && nativeHandle != 0) {
+                        logCaptureLevel(samples, count, recorderSource);
+                        boolean changed = MusicAnalyzerNative.nativePushSamples(nativeHandle, samples, count);
+                        if (changed) {
+                            lastAnalysisNanos = System.nanoTime();
+                            if (externalDevices != null) {
+                                externalDevices.onAnalyzerChanged();
+                            }
+                            analyzerView.postInvalidateOnAnimation();
+                        }
+                    }
+                    if (count > 0 && monitor != null) {
+                        try {
+                            int written = monitor.write(samples, 0, count, AudioTrack.WRITE_NON_BLOCKING);
+                            if (written < 0) {
+                                Log.w(TAG, "AudioTrack monitor returned error " + written + "; continuing without passthrough");
+                                try {
+                                    monitor.stop();
+                                } catch (IllegalStateException ignored) {
+                                }
+                                monitor.release();
+                                monitor = null;
+                            }
+                        } catch (RuntimeException error) {
+                            Log.w(TAG, "AudioTrack monitor stopped; continuing capture", error);
+                            try {
+                                monitor.stop();
+                            } catch (IllegalStateException ignored) {
+                            }
+                            monitor.release();
+                            monitor = null;
+                        }
                     }
                 }
-                if (count > 0 && monitor != null) {
-                    monitor.write(samples, 0, count, AudioTrack.WRITE_NON_BLOCKING);
-                }
+                restartAudio = running && (restartAudio || audioRouteChangeRequested);
             }
-        } catch (SecurityException ignored) {
+        } catch (SecurityException error) {
+            Log.e(TAG, "AudioRecord permission was lost", error);
             running = false;
+        } catch (RuntimeException error) {
+            Log.w(TAG, "Audio capture session failed; retrying the input route", error);
+            restartAudio = true;
         } finally {
             if (monitor != null) {
                 try {
@@ -618,9 +822,36 @@ public final class MainActivity extends Activity {
                 monitor.release();
             }
             if (recorder != null) {
-                recorder.stop();
+                try {
+                    recorder.stop();
+                } catch (IllegalStateException ignored) {
+                }
                 recorder.release();
             }
+        }
+        return restartAudio && running && !destroyed;
+    }
+
+    private void captureAudio() {
+        Process.setThreadPriority(Process.THREAD_PRIORITY_AUDIO);
+        while (running && !destroyed) {
+            int bufferFrames = Math.max(1024, SAMPLE_RATE / 10);
+            float[] samples = new float[bufferFrames];
+            short[] pcmSamples = new short[bufferFrames];
+            boolean restartAudio = runAudioCaptureSession(bufferFrames, samples, pcmSamples);
+            if (!restartAudio) {
+                break;
+            }
+            if (audioRouteChangeRequested) {
+                audioRouteChangeRequested = false;
+                runOnUiThread(() -> {
+                    if (!destroyed) {
+                        refreshInputDevices(true);
+                        updateNativeSourceName();
+                    }
+                });
+            }
+            SystemClock.sleep(AUDIO_RESTART_DELAY_MS);
         }
     }
 
@@ -628,6 +859,7 @@ public final class MainActivity extends Activity {
         // The native renderer presents AUPHY first, while ExternalDeviceManager
         // keeps its long-standing AUPHY state at index 4.
         private static final int[] DEVICE_INDEX_BY_LABEL_POSITION = {4, 0, 1, 2, 3};
+        private static final int ROOT_MODE_TOUCH_TARGET = 6;
         private final Bitmap bitmap;
         private final Paint paint = new Paint(Paint.FILTER_BITMAP_FLAG);
         private final RectF destination = new RectF();
@@ -679,6 +911,11 @@ public final class MainActivity extends Activity {
                     if (releasedTarget == target) {
                         if (target == 0) {
                             cycleInputDevice();
+                        } else if (target == ROOT_MODE_TOUCH_TARGET) {
+                            boolean modeChanged = MusicAnalyzerNative.nativeApplyControlAction(nativeHandle, 2, 0);
+                            if (modeChanged && externalDevices != null) {
+                                externalDevices.onAnalyzerChanged();
+                            }
                         } else if (externalDevices != null) {
                             int deviceIndex = deviceIndexForTouchTarget(target);
                             if (deviceIndex >= 0) {

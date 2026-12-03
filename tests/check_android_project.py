@@ -285,6 +285,11 @@ def main():
             "deviceIndexForTouchTarget(target)" in activity and
             "toggleDeviceAutoconnect(deviceIndex)" in activity,
             "Android AUPHY-first status strip must map taps back to device indices")
+    require("kRootModeTouchTarget = 6" in bridge and
+            "return kRootModeTouchTarget" in bridge and
+            "ROOT_MODE_TOUCH_TARGET = 6" in activity and
+            "nativeApplyControlAction(nativeHandle, 2, 0)" in activity,
+            "Android MAN/AUTO label must toggle the shared root-control mode")
     require("BLUETOOTH_SCAN" in activity and "BLUETOOTH_CONNECT" in activity,
             "Android activity must request runtime BLE permissions")
     require("readAppCpuPercent" in activity and "Math.min(999.0f" not in activity,
@@ -302,14 +307,28 @@ def main():
             "fretZealot.sendPacket" in external_devices and
             "connectBle(fretZealot" not in external_devices,
             "Android BLE manager must delegate Fret Zealot connection and output to the SDK")
-    require("basic_pitch_onnx_decoder.cpp" in native_cmake and
-            "basic_pitch_onnx_runtime.cpp" in native_cmake and
-            "basic_pitch_onnx_worker.cpp" in native_cmake and
-            "basic_pitch_pcm_history.cpp" in native_cmake,
-            "Android native build must link the analyzer's Basic Pitch support units")
+    require("basic_pitch_onnx_decoder.cpp" not in native_cmake and
+            "basic_pitch_onnx_runtime.cpp" not in native_cmake and
+            "basic_pitch_onnx_worker.cpp" not in native_cmake and
+            "basic_pitch_pcm_history.cpp" not in native_cmake,
+            "Android default build must compile out the optional Basic Pitch support units")
     require("ONNX Runtime is unavailable in this Android build" in
             read_makefile(ROOT / "src" / "basic_pitch_onnx_runtime.cpp", encoding="utf-8"),
             "Android must compile the Basic Pitch runtime adapter without desktop ONNX headers")
+    require("AudioDeviceCallback" in activity and
+            "registerAudioDeviceCallback" in activity and
+            "unregisterAudioDeviceCallback" in activity and
+            "AudioRecord.ERROR_DEAD_OBJECT" in activity,
+            "Android audio capture must recover from input-device route changes")
+    require("state->input_buffer.resize(static_cast<std::size_t>(read_len))" not in bridge and
+            "state->decimated_buffer.resize(max_decimated)" not in bridge,
+            "Android JNI audio callback must not allocate when input block sizes fluctuate")
+    require("lastFretZealotPacket" in external_devices and
+            "pendingFretZealotPacket" in external_devices and
+            "FRET_ZEALOT_AUTO_ROOT_STABLE_MILLIS" in external_devices and
+            "FRET_ZEALOT_FRAME_IDLE_RETRY_MILLIS" in external_devices and
+            "refreshOutputs(true)" in external_devices,
+            "Fret Zealot must preserve the latest scale across reconnect and settle AUTO roots")
     require("AuphySct86ProController" in external_devices and
             "isAuphySct86ProName" in external_devices and
             "auphySct86Pro.connect(result.getDevice())" in external_devices and
@@ -320,13 +339,41 @@ def main():
     require("0000fff0-0000-1000-8000-00805f9b34fb" in auphy_sct86pro_controller and
             "0000fff3-0000-1000-8000-00805f9b34fb" in auphy_sct86pro_controller and
             "0000fff4-0000-1000-8000-00805f9b34fb" in auphy_sct86pro_controller and
-            "COMMAND_BATCH_BEGIN" in auphy_sct86pro_controller and
-            "COMMAND_BATCH_DATA" in auphy_sct86pro_controller and
-            "COMMAND_BATCH_END" in auphy_sct86pro_controller and
-            "MAX_LEDS_PER_PACKET = 59" in auphy_sct86pro_controller and
+            "COMMAND_BATCH_DATA = 0x16" in auphy_sct86pro_controller and
+            "COMMAND_GROUP_MAP = 0x19" in auphy_sct86pro_controller and
+            "COMMAND_BATCH_BEGIN = 0x1c" in auphy_sct86pro_controller and
+            "COMMAND_BATCH_END = 0x1d" in auphy_sct86pro_controller and
+            "params[0] = 0x01;" in auphy_sct86pro_controller and
+            "params[1] = (byte) count;" in auphy_sct86pro_controller and
+            "enqueueCommand(COMMAND_BATCH_BEGIN, new byte[] {0x01});" in
+            auphy_sct86pro_controller and
+            "enqueueCommand(COMMAND_BATCH_DATA, params);" in auphy_sct86pro_controller and
+            "enqueueCommand(COMMAND_BATCH_END, new byte[0]);" in auphy_sct86pro_controller and
             "COMMAND_QUERY_LED_CONFIG" in auphy_sct86pro_controller and
             "value[0] & 0xff) != 0xcc" in auphy_sct86pro_controller,
-            "AUPHY must use the FretSpark notification and batched learning-LED protocol")
+            "AUPHY must render root notes through the captured one-packet sparse batch")
+    require("AUPHY frame queued" in auphy_sct86pro_controller and
+            "AUPHY write accepted" in auphy_sct86pro_controller and
+            "AUPHY MTU callback" in auphy_sct86pro_controller and
+            "AUPHY notification" in auphy_sct86pro_controller,
+            "AUPHY transport must log its handshake, frames, and device responses for hardware diagnosis")
+    require("PROPERTY_WRITE_NO_RESPONSE) != 0" in auphy_sct86pro_controller and
+            "boolean withoutResponse = supportsWithoutResponse;" in auphy_sct86pro_controller,
+            "AUPHY must match the vendor's no-response static-frame transport")
+    require("AUPHY output refresh" in external_devices and
+            "litPixels=" in auphy_sct86pro_controller,
+            "AUPHY diagnostics must distinguish a missing root refresh from an all-black scale frame")
+    require("SINGLE_NOTE_SCALE_FRAMES" not in auphy_sct86pro_controller and
+            "MAX_LEDS_PER_PACKET = 59" not in auphy_sct86pro_controller,
+            "AUPHY must not retain the disproven oversized or single-note renderer experiments")
+    require("enqueueCommand(COMMAND_QUERY_VERSION, new byte[0]);" in auphy_sct86pro_controller and
+            "enqueueCommand(COMMAND_QUERY_LED_CONFIG, new byte[0]);" in auphy_sct86pro_controller and
+            "enqueueCommand(COMMAND_GROUP_MAP, new byte[0]);" not in auphy_sct86pro_controller and
+            "listener.onReady();" in auphy_sct86pro_controller,
+            "AUPHY startup must not enter the legacy firmware's persistent blank group channel")
+    require("private byte[] completeFrame(byte[] litPixels)" not in auphy_sct86pro_controller and
+            "byte[] pixels = selectedPixels;" in auphy_sct86pro_controller,
+            "AUPHY must use the vendor's selected-cell group frame rather than an invalid full-board batch")
     require("FRET_ZEALOT_AUTO_ROOT_STABLE_MILLIS = 1250" in external_devices and
             "nativeIsAutomaticRootMode" in external_devices and
             "sendStableFretZealotPacket" in external_devices and
@@ -390,7 +437,7 @@ def main():
             "Fret Zealot frame deltas must wait for transport acknowledgement before committing")
     require("LEGACY_CHUNK_SETTLE_MILLIS = 20L" in fret_zealot_sdk and
             "writeChunkBytes <= LEGACY_CHUNK_BYTES" in fret_zealot_sdk and
-            "mainHandler.postDelayed(this::sendNextChunk, settleMillis)" in fret_zealot_sdk,
+            "mainHandler.postDelayed(sendNextChunkTask, settleMillis)" in fret_zealot_sdk,
             "First-generation Fret Zealot packets must be paced for its LED processor")
     require("LEGACY_BATCH_SETTLE_MILLIS = 750L" in fret_zealot_sdk_controller and
             "finishScaleFrameBatch(completed, batchId)" in fret_zealot_sdk_controller and

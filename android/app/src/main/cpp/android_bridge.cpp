@@ -91,9 +91,8 @@ void push_input_samples(AndroidAnalyzer *state, const float *samples, std::size_
 		return;
 	}
 
-	const std::size_t max_decimated = count / state->decimation_factor + 1;
-	if (state->decimated_buffer.size() < max_decimated)
-		state->decimated_buffer.resize(max_decimated);
+	if (state->decimated_buffer.empty())
+		return;
 
 	std::size_t out_count = 0;
 	for (std::size_t i = 0; i < count; ++i) {
@@ -105,6 +104,10 @@ void push_input_samples(AndroidAnalyzer *state, const float *samples, std::size_
 			state->decimation_sum / static_cast<float>(state->decimation_factor);
 		state->decimation_sum = 0.0f;
 		state->decimation_count = 0;
+		if (out_count == state->decimated_buffer.size()) {
+			push_audio_samples(state, state->decimated_buffer.data(), out_count);
+			out_count = 0;
+		}
 	}
 	if (out_count > 0)
 		push_audio_samples(state, state->decimated_buffer.data(), out_count);
@@ -211,6 +214,8 @@ int rendered_text_width(const char *text, int scale)
 	return text ? static_cast<int>(std::strlen(text)) * scale * 6 : 0;
 }
 
+constexpr int kRootModeTouchTarget = 6;
+
 int analyzer_touch_target(const mao::VisualizerRenderer &renderer, const mao::AnalysisSnapshot &snapshot,
 			  const mao::ExternalControlDisplay &control, int x, int y)
 {
@@ -241,7 +246,7 @@ int analyzer_touch_target(const mao::VisualizerRenderer &renderer, const mao::An
 	static constexpr std::array<const char *, 12> kRootNames = {
 		"C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B",
 	};
-	static constexpr std::array<const char *, 5> kDeviceNames = {"LJ", "FZ", "APC", "MV", "AU"};
+	static constexpr std::array<const char *, 5> kDeviceNames = {"AU", "LJ", "FZ", "APC", "MV"};
 	char mode_root[24] = {};
 	const int root = std::clamp(control.effective_root, 0, 11);
 	std::snprintf(mode_root, sizeof(mode_root), "%s %s%s",
@@ -251,7 +256,11 @@ int analyzer_touch_target(const mao::VisualizerRenderer &renderer, const mao::An
 	for (const char *device_name : kDeviceNames)
 		control_width += rendered_text_width(" ", 2) + rendered_text_width(device_name, 2) +
 				 rendered_text_width("+", 2);
-	int device_x = std::max(28, bpm_x - 14 - control_width) + rendered_text_width(mode_root, 2);
+	const int mode_x = std::max(28, bpm_x - 14 - control_width);
+	const int mode_right = mode_x + rendered_text_width(mode_root, 2);
+	if (x >= mode_x - 4 && x <= mode_right + 4)
+		return kRootModeTouchTarget;
+	int device_x = mode_right;
 	for (std::size_t i = 0; i < kDeviceNames.size(); ++i) {
 		device_x += rendered_text_width(" ", 2);
 		const int device_right = device_x + rendered_text_width(kDeviceNames[i], 2) +
@@ -277,6 +286,8 @@ Java_dev_benalu_musicanalyzer_MusicAnalyzerNative_nativeCreate(JNIEnv *, jclass,
 		state->settings.sample_rate = state->input_sample_rate / state->decimation_factor;
 	}
 	state->settings.input_mode = mao::AnalysisInputMode::FullMix;
+	state->settings.enable_vocal_detection = false;
+	state->settings.enable_other_detection = false;
 	state->settings.analysis_interval_seconds = 0.10f;
 	state->settings.analysis_window_seconds = static_cast<float>(mao::kDefaultAnalysisWindowMs) / 1000.0f;
 	const float interval_seconds = std::max(0.001f, state->settings.analysis_interval_seconds);
@@ -286,6 +297,7 @@ Java_dev_benalu_musicanalyzer_MusicAnalyzerNative_nativeCreate(JNIEnv *, jclass,
 		std::max<uint32_t>(1, static_cast<uint32_t>(std::ceil(kAndroidIdleAnalysisSeconds / interval_seconds)));
 	state->renderer.layout_mode =
 		bass_guitar ? mao::VisualizerLayoutMode::BassGuitar : mao::VisualizerLayoutMode::Complete;
+	state->renderer.show_vocal_row = false;
 	const uint32_t render_width =
 		width > 0 ? static_cast<uint32_t>(width) :
 			    (bass_guitar ? mao::kBassGuitarVisualizerWidth : mao::kDefaultVisualizerWidth);
@@ -335,11 +347,16 @@ Java_dev_benalu_musicanalyzer_MusicAnalyzerNative_nativePushSamples(JNIEnv *env,
 
 	const jsize array_len = env->GetArrayLength(input);
 	const jsize read_len = std::min<jsize>(array_len, length);
-	if (state->input_buffer.size() < static_cast<std::size_t>(read_len))
-		state->input_buffer.resize(static_cast<std::size_t>(read_len));
-	env->GetFloatArrayRegion(input, 0, read_len, state->input_buffer.data());
-
-	push_input_samples(state, state->input_buffer.data(), static_cast<std::size_t>(read_len));
+	if (state->input_buffer.empty())
+		return JNI_FALSE;
+	jsize offset = 0;
+	const jsize capacity = static_cast<jsize>(state->input_buffer.size());
+	while (offset < read_len) {
+		const jsize chunk = std::min<jsize>(capacity, read_len - offset);
+		env->GetFloatArrayRegion(input, offset, chunk, state->input_buffer.data());
+		push_input_samples(state, state->input_buffer.data(), static_cast<std::size_t>(chunk));
+		offset += chunk;
+	}
 	return analyze_if_ready(state) ? JNI_TRUE : JNI_FALSE;
 }
 

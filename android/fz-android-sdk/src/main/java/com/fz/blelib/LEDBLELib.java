@@ -39,6 +39,9 @@ public final class LEDBLELib {
     // packet format and does not need this conservative pace.
     private static final long LEGACY_CHUNK_SETTLE_MILLIS = 20L;
     private static final long MODERN_CHUNK_SETTLE_MILLIS = 1L;
+    private static final long WRITE_TIMEOUT_MILLIS = 750L;
+    private static final long WRITE_RETRY_DELAY_MILLIS = 50L;
+    private static final int MAX_WRITE_ATTEMPTS = 3;
 
     public static final int FadeNotActive = 0;
     public static final int FadeInShort = 1;
@@ -59,6 +62,8 @@ public final class LEDBLELib {
     private final BluetoothAdapter bluetoothAdapter;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private final ArrayList<Byte> commandBuffer = new ArrayList<>();
+    private final Runnable sendNextChunkTask = this::sendNextChunk;
+    private final Runnable writeTimeout = this::onWriteTimeout;
 
     private BluetoothAdapter.LeScanCallback scanCallback;
     private boolean scanning;
@@ -80,8 +85,10 @@ public final class LEDBLELib {
     private byte[] pendingPayload;
     private Runnable activePayloadCompleteCallback;
     private Runnable pendingPayloadCompleteCallback;
+    private int activeChunkOffset;
     private int activeOffset;
     private int activeChunkBytes;
+    private int activeWriteAttempts;
     private long activePayloadStartedAtMillis;
     private boolean writeInFlight;
     private int writeChunkBytes = LEGACY_CHUNK_BYTES;
@@ -336,7 +343,9 @@ public final class LEDBLELib {
         activePayloadCompleteCallback = pendingPayloadCompleteCallback;
         pendingPayload = null;
         pendingPayloadCompleteCallback = null;
+        activeChunkOffset = 0;
         activeOffset = 0;
+        activeWriteAttempts = 0;
         activePayloadStartedAtMillis = SystemClock.elapsedRealtime();
         sendNextChunk();
     }
@@ -363,43 +372,77 @@ public final class LEDBLELib {
         int sourceBytes = sourceEnd - activeOffset;
         byte[] chunk = new byte[sourceBytes];
         System.arraycopy(activePayload, activeOffset, chunk, 0, sourceBytes);
+        activeChunkOffset = activeOffset;
+        activeChunkBytes = chunk.length;
+        activeOffset = sourceEnd;
+        ++activeWriteAttempts;
+        writeInFlight = true;
+        mainHandler.postDelayed(writeTimeout, WRITE_TIMEOUT_MILLIS);
         BluetoothLeService service = bluetoothLeService;
         if (service == null || ledCharacteristic == null
                 || !service.writeCharacteristic(ledCharacteristic, chunk)) {
-            Log.w(TAG, "Fret Zealot SDK rejected LED write");
-            clearWrites();
-            notifyDisconnected();
+            retryActiveChunkOrDisconnect("write rejected");
             return;
         }
-        activeChunkBytes = chunk.length;
-        activeOffset = sourceEnd;
-        writeInFlight = true;
     }
 
     private void onWriteComplete(int status) {
+        if (!writeInFlight) {
+            return;
+        }
         writeInFlight = false;
+        mainHandler.removeCallbacks(writeTimeout);
         if (status != BluetoothGatt.GATT_SUCCESS) {
             String characteristic = ledCharacteristic == null
                     ? "none" : ledCharacteristic.getUuid().toString();
             Log.w(TAG, "Fret Zealot LED write failed: status=" + status
                     + " uuid=" + characteristic + " bytes=" + activeChunkBytes);
-            clearWrites();
-            notifyDisconnected();
+            retryActiveChunkOrDisconnect("status=" + status);
             return;
         }
+        activeWriteAttempts = 0;
         long settleMillis = writeChunkBytes <= LEGACY_CHUNK_BYTES
                 ? LEGACY_CHUNK_SETTLE_MILLIS : MODERN_CHUNK_SETTLE_MILLIS;
-        mainHandler.postDelayed(this::sendNextChunk, settleMillis);
+        mainHandler.postDelayed(sendNextChunkTask, settleMillis);
+    }
+
+    private void onWriteTimeout() {
+        if (!writeInFlight) {
+            return;
+        }
+        writeInFlight = false;
+        Log.w(TAG, "Fret Zealot LED write timed out: bytes=" + activeChunkBytes);
+        clearWrites();
+        notifyDisconnected();
+    }
+
+    private void retryActiveChunkOrDisconnect(String reason) {
+        mainHandler.removeCallbacks(writeTimeout);
+        writeInFlight = false;
+        if (activePayload != null && activeWriteAttempts < MAX_WRITE_ATTEMPTS
+                && bluetoothLeService != null && ledCharacteristic != null) {
+            activeOffset = activeChunkOffset;
+            Log.w(TAG, "Retrying Fret Zealot LED write: " + reason
+                    + " attempt=" + (activeWriteAttempts + 1));
+            mainHandler.postDelayed(sendNextChunkTask, WRITE_RETRY_DELAY_MILLIS);
+            return;
+        }
+        clearWrites();
+        notifyDisconnected();
     }
 
     private void clearWrites() {
+        mainHandler.removeCallbacks(sendNextChunkTask);
+        mainHandler.removeCallbacks(writeTimeout);
         commandBuffer.clear();
         activePayload = null;
         pendingPayload = null;
         activePayloadCompleteCallback = null;
         pendingPayloadCompleteCallback = null;
+        activeChunkOffset = 0;
         activeOffset = 0;
         activeChunkBytes = 0;
+        activeWriteAttempts = 0;
         writeInFlight = false;
     }
 

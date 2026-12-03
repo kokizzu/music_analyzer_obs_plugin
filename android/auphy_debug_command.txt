@@ -1,0 +1,8 @@
+# E30: set global HSL to green, then run the proven mode-1 breathing effect.
+# Expected discriminator: green breathing means 0x04 controls effect hue.
+19
+18
+22:00
+15:000000000000
+04:007803e80000
+06:0001

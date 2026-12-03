@@ -22,4 +22,16 @@ if [ -z "$auphy_log" ]; then
   echo "No AUPHY lifecycle log is retained. Enable AU in the app and power the SCT-86PRO so it advertises, then run this target again."
   exit 0
 fi
-printf '%s\n' "$auphy_log"
+mapfile -t log_lines <<< "$auphy_log"
+first_line=$(( ${#log_lines[@]} - 160 ))
+if [ "$first_line" -lt 0 ]; then
+  first_line=0
+fi
+for ((line = first_line; line < ${#log_lines[@]}; ++line)); do
+  current_line="${log_lines[line]}"
+  case "$current_line" in
+    *MusicAnalyzerAUPHY*|*"Device state 4"*|*sct-86pro*)
+      printf '%s\n' "$current_line"
+      ;;
+  esac
+done

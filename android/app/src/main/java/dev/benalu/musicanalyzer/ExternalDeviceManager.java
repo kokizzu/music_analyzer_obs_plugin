@@ -80,6 +80,7 @@ final class ExternalDeviceManager implements Closeable {
     private final BleTarget liteJam = new BleTarget(DEVICE_LITEJAM, false);
     private final FretZealotSdkController fretZealot;
     private final AuphySct86ProController auphySct86Pro;
+    private boolean auphyDebugOverride;
     private final boolean[] deviceAutoconnect = {false, true, true, false, false};
     private final boolean[] mvavePressed = new boolean[4];
     private final long[] mvavePressedAt = new long[4];
@@ -207,6 +208,7 @@ final class ExternalDeviceManager implements Closeable {
                 // Do not turn a stable update into a queued frame. A legacy
                 // board can visibly retain only a prefix if a replacement
                 // starts before its previous target/clear pass has settled.
+                // Once a complete frame is visible, the next root can replace it.
                 retryFretZealotAutoReconciliation();
                 return;
             }
@@ -282,6 +284,23 @@ final class ExternalDeviceManager implements Closeable {
             return;
         }
         setDeviceAutoconnect(device, !deviceAutoconnect[device]);
+    }
+
+    boolean sendAuphyDebugCommand(String specification) {
+        if ("AUTO".equalsIgnoreCase(specification)) {
+            auphySct86Pro.cancelPendingDebugCommand();
+            auphyDebugOverride = false;
+            Log.i(TAG, "AUPHY runtime debug override disabled; restoring analyzer output");
+            refreshOutputs(true);
+            return true;
+        }
+        if (!auphySct86Pro.sendDebugCommand(specification)) {
+            return false;
+        }
+        auphyDebugOverride = true;
+        setDeviceAutoconnect(DEVICE_AUPHY_SCT_86PRO, true);
+        Log.i(TAG, "AUPHY runtime debug override enabled; use AUTO to restore analyzer output");
+        return true;
     }
 
     private void setDeviceAutoconnect(int device, boolean enabled) {
@@ -906,7 +925,9 @@ final class ExternalDeviceManager implements Closeable {
             queuePacket(liteJam, MusicAnalyzerNative.nativeGetLiteJamPacket(nativeHandle));
         }
         refreshFretZealotOutput(force);
-        if (auphySct86Pro.isReady()) {
+        if (auphySct86Pro.isReady() && !auphyDebugOverride) {
+            Log.d(TAG, "AUPHY output refresh: revision=" + revision + " force=" + force
+                    + " auto=" + MusicAnalyzerNative.nativeIsAutomaticRootMode(nativeHandle));
             auphySct86Pro.sendScalePixels(
                     MusicAnalyzerNative.nativeGetAuphyScalePixels(nativeHandle, auphySct86Pro.maxFret()));
         }
@@ -967,7 +988,11 @@ final class ExternalDeviceManager implements Closeable {
     }
 
     private void scheduleStableFretZealotPacket(byte[] packet, boolean initialScale) {
-        boolean preserveInitialDeadline = fretZealotAutoInitialScalePending && !initialScale;
+        boolean preserveInitialDeadline = false;
+        if (fretZealotAutoInitialScalePending) {
+            // Preserve the first connection timer while replacing its payload.
+            preserveInitialDeadline = !initialScale;
+        }
         boolean changed = !Arrays.equals(packet, pendingFretZealotPacket);
         pendingFretZealotPacket = Arrays.copyOf(packet, packet.length);
         if (preserveInitialDeadline) {
