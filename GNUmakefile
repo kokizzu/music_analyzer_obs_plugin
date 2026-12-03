@@ -4,6 +4,7 @@
 include Makefile
 include windows.mk
 include make/standalone_runtime.mk
+include make/followup_configuration.mk
 
 AUDACIOUS_TITLE_OBJ := $(BUILD_DIR)/audacious_title.o
 AUDACIOUS_OVERLAY_OBJ := $(BUILD_DIR)/audacious_overlay.o
