@@ -25,8 +25,17 @@ class MakefileSourceTests(unittest.TestCase):
             (sections / 'rules-02.mk').write_text(first)
             (sections / 'rules-01.mk').write_text(second)
             path = root / 'Makefile'
-            path.write_text('# Ordered Makefile sections\ninclude make/sections/rules-02.mk\ninclude make/sections/rules-01.mk\n')
-            self.assertEqual(read_makefile(path), first + second)
+            path.write_text(
+                '# Ordered Makefile sections\n'
+                'include before-sections.mk\n'
+                'include make/sections/rules-02.mk\n'
+                'include make/sections/rules-01.mk\n'
+                'include after-sections.mk\n'
+            )
+            self.assertEqual(
+                read_makefile(path),
+                'include before-sections.mk\n' + first + second + 'include after-sections.mk\n',
+            )
 
 
 if __name__ == '__main__':

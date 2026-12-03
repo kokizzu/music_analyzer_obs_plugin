@@ -6,7 +6,9 @@ import re
 def read_makefile(path, *args, **kwargs):
     path = Path(path)
     text = path.read_text(*args, **kwargs)
-    if path.name != 'Makefile' or '# Ordered Makefile sections' not in text:
+    if path.name != 'Makefile' or not re.search(r'^# (?:Ordered Makefile sections|Workflow Makefile modules)', text, re.M):
         return text
-    sections = re.findall(r'^include (make/sections/[^\s]+)$', text, re.M)
-    return ''.join((path.parent / section).read_text(*args, **kwargs) for section in sections)
+    text = re.sub(r'^# (?:Ordered Makefile sections|Workflow Makefile modules)[^\n]*\n', '', text, count=1, flags=re.M)
+    text = re.sub(r'^# See make/README\.md\..*\n', '', text, count=1, flags=re.M)
+    include = re.compile(r'^include (make/sections/[^\s]+)\n?', re.M)
+    return include.sub(lambda match: (path.parent / match.group(1)).read_text(*args, **kwargs), text)
