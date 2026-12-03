@@ -605,8 +605,8 @@ void draw_note_cell(VisualizerRenderer *visualizer, int x, int y, int w, int h, 
 	const Color border{58, 68, 82, 220};
 	const Color active_color = octave_color_from_midi(cell.midi, accent);
 	const float level = display_highlight_level(note_cell_render_level(cell));
-	const Color bg = cell.active ? blend_color(idle_bg, active_color, level * 0.42f) : idle_bg;
-	const Color stroke = cell.active ? blend_color(border, active_color, level * 0.82f) : border;
+	const Color bg = cell.active ? blend_color(idle_bg, active_color, level) : idle_bg;
+	const Color stroke = cell.active ? blend_color(border, active_color, level) : border;
 
 	fill_rect(visualizer, x, y, w, h, bg);
 	fill_rect(visualizer, x, y, w, 1, stroke);
@@ -1408,10 +1408,10 @@ void draw_root_and_bpm(VisualizerRenderer *visualizer, const AnalysisSnapshot &s
 		};
 		const auto state_suffix = [](DeviceConnectionState state) {
 			switch (state) {
-			case DeviceConnectionState::Connected:
-				return "+";
-			case DeviceConnectionState::Searching:
-				return "?";
+		case DeviceConnectionState::Connected:
+			return "+";
+		case DeviceConnectionState::Searching:
+			return "~";
 			case DeviceConnectionState::Connecting:
 				return "~";
 			case DeviceConnectionState::Error:
@@ -1467,10 +1467,10 @@ void draw_waiting_status(VisualizerRenderer *visualizer, const AnalysisSnapshot 
 void render_complete_pixels(VisualizerRenderer *visualizer, const AnalysisSnapshot &snapshot, float snapshot_age)
 {
 	constexpr int y_shift = kCompleteContentShiftY;
-	// Reclaim quiet space after VOCAL for the denser keyboard area, then use it
-	// below the fretboard so ROOT has a clear visual boundary from GUITAR.
-	constexpr int kKeyboardAfterVocalOffset = -36;
-	constexpr int kRootAfterGuitarGutter = 62;
+	// Keep the keyboard close to the last visible note row, then leave a small
+	// gutter below the fretboard so ROOT has a clear visual boundary.
+	constexpr int kKeyboardAfterRowsOffset = 8;
+	constexpr int kRootAfterGuitarGutter = 8;
 	draw_visualizer_header(visualizer, snapshot, snapshot_age, nullptr, y_shift);
 	draw_drum_row(visualizer, snapshot, 96 + y_shift, 88 + y_shift);
 
@@ -1482,28 +1482,22 @@ void render_complete_pixels(VisualizerRenderer *visualizer, const AnalysisSnapsh
 	draw_note_column_headers(visualizer, layout, 144 + y_shift);
 	int row_y = 164 + y_shift;
 	row_y = draw_instrument_rows(visualizer, layout, row_y, "BASS", snapshot.bass_notes, nullptr,
-				     visualizer->stable_labels[StableBass].label,
-				     Color{255, 59, 48, 245}, 1, true);
-	row_y += 6;
-	row_y = draw_instrument_rows(visualizer, layout, row_y, "VOCAL", snapshot.vocal_notes, nullptr,
-				     visualizer->stable_labels[StableVocal].label,
-				     Color{10, 132, 255, 245}, kMatrixRowCount, true);
-	// OTHERS is retained as dormant implementation code, but it is not a useful
-	// live display.  Keep this separate from the detector flag so diagnostics can
-	// never accidentally restore the row or its unreliable labels to OBS.
-	if (kEnableOtherRendering && visualizer->show_other_row) {
+					     visualizer->stable_labels[StableBass].label,
+					     Color{255, 59, 48, 245}, 1, true);
+	if (visualizer->show_vocal_row) {
 		row_y += 6;
-		row_y = draw_instrument_rows(visualizer, layout, row_y, "OTHERS", snapshot.other_notes, nullptr, nullptr,
-						     Color{191, 90, 242, 245}, kMatrixRowCount);
+		row_y = draw_instrument_rows(visualizer, layout, row_y, "VOCAL", snapshot.vocal_notes, nullptr,
+					     visualizer->stable_labels[StableVocal].label,
+					     Color{10, 132, 255, 245}, kMatrixRowCount, true);
 	}
-	// The keyboard chord belongs to its own section: after VOCAL and before
-	// KEYS, in the same summary column that carries the compact KEY values.
+	// The keyboard chord belongs to its own section after the visible note rows,
+	// in the same summary column that carries the compact KEY values.
 	draw_text(visualizer, layout.chord_x, row_y, "CHORD", 2, kLabelColor);
 	const int degree_root_pitch_class = pitch_class_from_note_label(snapshot.root.label);
-	row_y = draw_piano_keyboard(visualizer, layout, row_y + kKeyboardAfterVocalOffset, snapshot.keyboard_notes,
+	row_y = draw_piano_keyboard(visualizer, layout, row_y + kKeyboardAfterRowsOffset, snapshot.keyboard_notes,
 				    snapshot.keyboard_chord,
 				    visualizer->stable_labels[StableKeyboard].label, degree_root_pitch_class);
-	row_y = draw_guitar_fretboard(visualizer, layout, row_y + 4, snapshot.guitar_notes, snapshot.guitar_chord,
+	row_y = draw_guitar_fretboard(visualizer, layout, row_y - 8, snapshot.guitar_notes, snapshot.guitar_chord,
 				      visualizer->stable_labels[StableGuitar].label, degree_root_pitch_class);
 
 	const int root_y = std::min(row_y + kRootAfterGuitarGutter,
@@ -1559,14 +1553,21 @@ void render_pixels(VisualizerRenderer *visualizer, const AnalysisSnapshot &snaps
 bool advance_drum_history(VisualizerRenderer *visualizer, float seconds)
 {
 	bool has_history = false;
+	bool changed = false;
 	for (auto &history : visualizer->drum_history) {
+		if (!history.empty() && seconds != 0.0f)
+			changed = true;
 		for (DrumBar &bar : history)
 			bar.age += seconds;
+		const std::size_t previous_size = history.size();
 		history.erase(std::remove_if(history.begin(), history.end(),
 					     [](const DrumBar &bar) { return bar.age > 1.0f; }),
 			      history.end());
+		changed = changed || previous_size != history.size();
 		has_history = has_history || !history.empty();
 	}
+	if (changed)
+		visualizer->render_dirty = true;
 	return has_history;
 }
 
@@ -1588,6 +1589,7 @@ bool append_drum_hits(VisualizerRenderer *visualizer, const AnalysisSnapshot &sn
 			for (DrumBar &bar : history) {
 				if (bar.sequence == candidate_sequence) {
 					bar.is_peak = true;
+					visualizer->render_dirty = true;
 					break;
 				}
 			}
@@ -1620,6 +1622,8 @@ bool append_drum_hits(VisualizerRenderer *visualizer, const AnalysisSnapshot &sn
 			history.erase(history.begin());
 		appended = true;
 	}
+	if (appended)
+		visualizer->render_dirty = true;
 	return appended;
 }
 
@@ -1684,6 +1688,7 @@ void resize_visualizer(VisualizerRenderer *visualizer, uint32_t width, uint32_t 
 	visualizer->pixels.resize(static_cast<std::size_t>(visualizer->width) * visualizer->height * 4);
 	for (auto &history : visualizer->drum_history)
 		history.reserve(64);
+	visualizer->render_dirty = true;
 }
 
 void render_visualizer(VisualizerRenderer *visualizer, const AnalysisSnapshot &snapshot, float snapshot_age)
@@ -1692,7 +1697,19 @@ void render_visualizer(VisualizerRenderer *visualizer, const AnalysisSnapshot &s
 		return;
 	if (visualizer->pixels.size() != static_cast<std::size_t>(visualizer->width) * visualizer->height * 4)
 		resize_visualizer(visualizer, visualizer->width, visualizer->height);
+	const float clamped_age = std::clamp(snapshot_age, 0.0f, 99.9f);
+	const int age_tenths = static_cast<int>(std::lround(clamped_age * 10.0f));
+	const bool snapshot_changed = !visualizer->has_rendered ||
+		(snapshot.sequence != visualizer->rendered_snapshot_sequence);
+	if (!visualizer->render_dirty && !snapshot_changed &&
+	    age_tenths == visualizer->rendered_age_tenths)
+		return;
 	render_pixels(visualizer, snapshot, snapshot_age);
+	visualizer->render_dirty = false;
+	visualizer->has_rendered = true;
+	visualizer->rendered_snapshot_sequence = snapshot.sequence;
+	visualizer->rendered_age_tenths = age_tenths;
+	++visualizer->render_count;
 }
 
 bool advance_visualizer_drum_history(VisualizerRenderer *visualizer, float seconds)

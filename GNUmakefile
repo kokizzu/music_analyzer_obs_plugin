@@ -10,6 +10,7 @@ UNICODE_TITLE_RENDERER_OBJ := $(BUILD_DIR)/unicode_title_renderer.o
 AUDACIOUS_OBJS := $(AUDACIOUS_TITLE_OBJ) $(AUDACIOUS_OVERLAY_OBJ) $(UNICODE_TITLE_RENDERER_OBJ)
 AUDACIOUS_TITLE_TEST_BIN := $(BUILD_DIR)/audacious_title_tests
 UNICODE_TITLE_TEST_BIN := $(BUILD_DIR)/unicode_title_renderer_tests
+AUDACIOUS_OVERLAY_PIXEL_TEST_BIN := $(BUILD_DIR)/audacious_overlay_pixel_tests
 DL_LIBS ?= -ldl
 
 # The original Makefile's prerequisite list is expanded before this file can
@@ -21,23 +22,29 @@ $(BUILD_DIR)/music-analyzer-obs.so: OBS_LIBS += $(DL_LIBS)
 
 # Redirect only plugin.cpp's analyzer-render calls. OBS source registration and
 # final texture drawing retain the repository's original, known-good behavior.
-$(BUILD_DIR)/plugin.o: GNUmakefile src/audacious_plugin_redirect.hpp src/audacious_overlay.hpp
+$(BUILD_DIR)/plugin.o: GNUmakefile src/audacious_plugin_redirect.hpp src/audacious_overlay.hpp src/runtime_ini.hpp
 $(BUILD_DIR)/plugin.o: CXXFLAGS += -include src/audacious_plugin_redirect.hpp
 
 $(AUDACIOUS_TITLE_OBJ): src/audacious_title.cpp src/audacious_title.hpp GNUmakefile | $(BUILD_DIR)
 	$(CXX) $(CXXFLAGS) $(OBS_CFLAGS) $(LOCAL_SIMDE_CFLAGS) -I$(OBS_INCLUDEDIR)/obs -Isrc -c $< -o $@
 
-$(AUDACIOUS_OVERLAY_OBJ): src/audacious_overlay.cpp src/audacious_overlay.hpp src/audacious_poll_schedule.hpp src/audacious_title.hpp src/unicode_title_renderer.hpp src/visualizer_renderer.hpp GNUmakefile | $(BUILD_DIR)
+$(AUDACIOUS_OVERLAY_OBJ): src/audacious_overlay.cpp src/audacious_overlay.hpp src/audacious_poll_schedule.hpp src/audacious_title.hpp src/audacious_title_state.hpp src/unicode_title_renderer.hpp src/visualizer_renderer.hpp GNUmakefile | $(BUILD_DIR)
 	$(CXX) $(CXXFLAGS) $(OBS_CFLAGS) $(LOCAL_SIMDE_CFLAGS) -I$(OBS_INCLUDEDIR)/obs -Isrc -c $< -o $@
 
 $(UNICODE_TITLE_RENDERER_OBJ): src/unicode_title_renderer.cpp src/unicode_title_renderer.hpp src/visualizer_renderer.hpp GNUmakefile | $(BUILD_DIR)
 	$(CXX) $(CXXFLAGS) $(OBS_CFLAGS) $(LOCAL_SIMDE_CFLAGS) -I$(OBS_INCLUDEDIR)/obs -Isrc -c $< -o $@
 
-$(AUDACIOUS_TITLE_TEST_BIN): tests/audacious_title.cpp src/audacious_poll_schedule.hpp src/audacious_title.cpp src/audacious_title.hpp GNUmakefile | $(BUILD_DIR)
+$(AUDACIOUS_TITLE_TEST_BIN): tests/audacious_title.cpp src/audacious_poll_schedule.hpp src/audacious_title.cpp src/audacious_title.hpp src/audacious_title_state.hpp GNUmakefile | $(BUILD_DIR)
 	$(CXX) $(CXXFLAGS) -Isrc tests/audacious_title.cpp src/audacious_title.cpp -o $@
 
 $(UNICODE_TITLE_TEST_BIN): tests/unicode_title_renderer.cpp src/unicode_title_renderer.cpp src/unicode_title_renderer.hpp src/visualizer_renderer.hpp GNUmakefile | $(BUILD_DIR)
 	$(CXX) $(CXXFLAGS) -Isrc tests/unicode_title_renderer.cpp src/unicode_title_renderer.cpp $(DL_LIBS) -o $@
+
+$(BUILD_DIR)/audacious_overlay_pixels.o: tests/audacious_overlay_pixels.cpp src/audacious_overlay.hpp src/visualizer_renderer.hpp | $(BUILD_DIR)
+	$(CXX) $(CXXFLAGS) -Isrc -Itests -c $< -o $@
+
+$(AUDACIOUS_OVERLAY_PIXEL_TEST_BIN): $(BUILD_DIR)/audacious_overlay_pixels.o $(ANALYZER_TEST_OBJ) $(AUDACIOUS_OBJS) $(RENDERER_OBJ) $(BUILD_DIR)/fret_control.o
+	$(CXX) -o $@ $^ $(DL_LIBS) -lm -pthread
 
 .PHONY: test-audacious-title test-audacious-unicode
 test-audacious-title: $(AUDACIOUS_TITLE_TEST_BIN)
@@ -45,6 +52,12 @@ test-audacious-title: $(AUDACIOUS_TITLE_TEST_BIN)
 
 test-audacious-unicode: $(UNICODE_TITLE_TEST_BIN)
 	$(UNICODE_TITLE_TEST_BIN)
+
+.PHONY: audacious-overlay-pixel-check
+audacious-overlay-pixel-check: $(AUDACIOUS_OVERLAY_PIXEL_TEST_BIN)
+	$(AUDACIOUS_OVERLAY_PIXEL_TEST_BIN)
+
+test-audacious-title: audacious-overlay-pixel-check
 
 test: test-audacious-title test-audacious-unicode
 .PHONY: list-windows-targets
@@ -112,3 +125,30 @@ review-windows-hardware-diff:
 	python3 scripts/review_windows_hardware_diff.py
 inspect-windows-deployment:
 	python3 scripts/inspect_windows_deployment.py
+
+# Keep the original renderer's internal formatting, sustain and drum regressions
+# alongside the public pixel/layout checks without linking the renderer twice.
+VISUALIZER_RENDERER_INTERNAL_TEST_BIN := $(BUILD_DIR)/visualizer_renderer_internal_tests
+VISUALIZER_LAYOUT_RENDER_CHECK_BIN := $(BUILD_DIR)/visualizer_layout_render_contract
+
+$(BUILD_DIR)/visualizer_renderer_internal_tests.o: tests/visualizer_renderer_internal.cpp src/visualizer_renderer.cpp src/visualizer_renderer.hpp src/analyzer.hpp src/fret_control.hpp | $(BUILD_DIR)
+	$(CXX) $(CXXFLAGS) -Isrc -Itests -c $< -o $@
+
+$(VISUALIZER_RENDERER_INTERNAL_TEST_BIN): $(BUILD_DIR)/visualizer_renderer_internal_tests.o $(ANALYZER_TEST_OBJ) $(BUILD_DIR)/fret_control.o
+	$(CXX) -o $@ $^ -lm
+
+$(BUILD_DIR)/visualizer_layout_render_contract.o: tests/visualizer_layout_regression.cpp src/visualizer_renderer.hpp src/analyzer.hpp | $(BUILD_DIR)
+	$(CXX) $(CXXFLAGS) -Isrc -Itests -c $< -o $@
+
+$(VISUALIZER_LAYOUT_RENDER_CHECK_BIN): $(BUILD_DIR)/visualizer_layout_render_contract.o $(ANALYZER_TEST_OBJ) $(RENDERER_OBJ) $(BUILD_DIR)/fret_control.o
+	$(CXX) -o $@ $^ -lm
+
+.PHONY: test-visualizer-renderer-internal
+test-visualizer-renderer-internal: $(VISUALIZER_RENDERER_INTERNAL_TEST_BIN)
+	$(VISUALIZER_RENDERER_INTERNAL_TEST_BIN)
+
+.PHONY: visualizer-layout-render-check
+visualizer-layout-render-check: $(VISUALIZER_LAYOUT_RENDER_CHECK_BIN)
+	$(VISUALIZER_LAYOUT_RENDER_CHECK_BIN)
+
+test-visualizer-renderer: test-visualizer-renderer-internal visualizer-layout-render-check

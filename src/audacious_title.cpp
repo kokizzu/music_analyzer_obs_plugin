@@ -194,12 +194,13 @@ bool audacious_process_running()
 #endif
 }
 
-std::string best_audacious_wmctrl_title(const std::string &output)
+std::string main_audacious_wmctrl_title(const std::string &output,
+	const std::function<std::string(const std::string &)> &window_properties)
 {
 	std::istringstream lines(output);
 	std::string line;
-	std::string best_title;
-	int best_score = -1;
+	std::string main_title;
+	unsigned matches = 0;
 
 	while (std::getline(lines, line)) {
 		std::istringstream fields(line);
@@ -209,7 +210,11 @@ std::string best_audacious_wmctrl_title(const std::string &output)
 		std::string host;
 		if (!(fields >> window_id >> desktop >> window_class >> host))
 			continue;
-		if (lower_ascii(window_class).find("audacious") == std::string::npos)
+		if (lower_ascii(window_class) != "audacious.audacious")
+			continue;
+		// Only a validated numeric XID may be passed to the property command.
+		if (window_id.size() < 3 || window_id.compare(0, 2, "0x") != 0 ||
+		    !std::all_of(window_id.begin() + 2, window_id.end(), [](unsigned char c) { return std::isxdigit(c); }))
 			continue;
 
 		std::string title;
@@ -218,42 +223,27 @@ std::string best_audacious_wmctrl_title(const std::string &output)
 		if (title.empty())
 			continue;
 
-		const std::string lowered = lower_ascii(title);
-		int score = 0;
-		if (title.find(" - ") != std::string::npos)
-			score += 20;
-		if (lowered != "audacious")
-			score += 10;
-		if (lowered.find("preferences") == std::string::npos && lowered.find("equalizer") == std::string::npos &&
-		    lowered.find("playlist manager") == std::string::npos)
-			score += 5;
-		score += static_cast<int>(std::min<std::size_t>(title.size(), 200) / 20);
-		if (score > best_score) {
-			best_score = score;
-			best_title = title;
-		}
+		const auto properties = window_properties(window_id);
+		std::istringstream property_lines(properties);
+		std::string property;
+		bool main_role = false;
+		while (std::getline(property_lines, property))
+			if (trim(property) == "WM_WINDOW_ROLE(STRING) = \"mainwindow\"") main_role = true;
+		if (!main_role) continue;
+		main_title = title;
+		++matches;
 	}
 
-	return best_title;
-}
-
-std::string basename_from_uri_or_path(std::string value)
-{
-	value = trim(value);
-	const std::size_t query = value.find_first_of("?#");
-	if (query != std::string::npos)
-		value.resize(query);
-	const std::size_t slash = value.find_last_of("/\\");
-	if (slash != std::string::npos)
-		value.erase(0, slash + 1);
-	return value;
+	// Ambiguity is not a reason to pick whichever title happens to be longer.
+	return matches == 1 ? main_title : std::string{};
 }
 
 } // namespace
 
-std::string find_audacious_window_title(const std::string &wmctrl_output)
+std::string find_audacious_main_window_title(const std::string &wmctrl_output,
+	const std::function<std::string(const std::string &)> &window_properties)
 {
-	return best_audacious_wmctrl_title(wmctrl_output);
+	return main_audacious_wmctrl_title(wmctrl_output, window_properties);
 }
 
 std::string extract_audacious_song_title(const std::string &titlebar)
@@ -296,6 +286,20 @@ std::string extract_audacious_song_title(const std::string &titlebar)
 		song = title;
 	}
 
+	// Audacious appends the duration to the main window title. Keep only
+	// the title before the first valid (MM:SS), then apply existing cleanup.
+	for (std::size_t open = song.find('('); open != std::string::npos; open = song.find('(', open + 1)) {
+		const auto close = song.find(')', open + 1);
+		if (close == std::string::npos) break;
+		const auto time = song.substr(open + 1, close - open - 1);
+		const auto colon = time.find(':');
+		if (colon == std::string::npos || colon < 1 || colon + 3 != time.size()) continue;
+		const auto digit = [](unsigned char c) { return c >= '0' && c <= '9'; };
+		if (!std::all_of(time.begin(), time.begin() + colon, digit) ||
+		    !digit(time[colon + 1]) || !digit(time[colon + 2]) || time[colon + 1] > '5') continue;
+		song.resize(open);
+		break;
+	}
 	return visualizer_safe_utf8(strip_audacious_presentation_qualifiers(trim(song)));
 }
 
@@ -325,22 +329,16 @@ AudaciousNowPlaying read_audacious_now_playing()
 	if (!now_playing.running)
 		return now_playing;
 
-	const CommandResult windows = run_command("wmctrl -lx 2>/dev/null");
-	now_playing.window_title = best_audacious_wmctrl_title(windows.output);
-
-	std::string formatted_title = now_playing.window_title;
-	if (formatted_title.empty() || lower_ascii(trim(formatted_title)) == "audacious") {
-		const CommandResult audtool_title = run_command("audtool current-song 2>/dev/null");
-		if (audtool_title.exit_code == 0)
-			formatted_title = trim(audtool_title.output);
-	}
-
-	now_playing.song_title = extract_audacious_song_title(formatted_title);
-	if (now_playing.song_title.empty()) {
-		const CommandResult filename = run_command("audtool current-song-filename 2>/dev/null");
-		if (filename.exit_code == 0)
-			now_playing.song_title = visualizer_safe_utf8(basename_from_uri_or_path(filename.output));
-	}
+	const auto windows = run_command("timeout 2s wmctrl -lx");
+	if (windows.exit_code != 0) return now_playing;
+	now_playing.window_title = find_audacious_main_window_title(windows.output, [](const std::string &id) {
+		const std::string command = "timeout 2s xprop -id " + id + " WM_WINDOW_ROLE";
+		const auto properties = run_command(command.c_str());
+		return properties.exit_code == 0 ? properties.output : std::string{};
+	});
+	// The main window title is the sole authority. Keep the established title
+	// cleanup, but never substitute song metadata, filenames, or another window.
+	now_playing.song_title = clean_audacious_title(extract_audacious_song_title(now_playing.window_title));
 #else
 	now_playing.running = false;
 #endif

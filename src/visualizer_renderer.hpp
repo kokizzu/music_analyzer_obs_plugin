@@ -10,10 +10,12 @@
 
 namespace mao {
 
-// The Complete view keeps its content compact: its narrower summary column
-// and aligned ROOT/BPM row fit inside this 840x480 canvas without empty tails.
+// The Complete view omits the optional vocal matrix row by default, so its
+// normal canvas is shorter while still fitting the keyboard, guitar, ROOT,
+// and BPM rows.
 constexpr uint32_t kDefaultVisualizerWidth = 840;
-constexpr uint32_t kDefaultVisualizerHeight = 480;
+constexpr uint32_t kDefaultVisualizerHeight = 440;
+constexpr uint32_t kVisualizerHeightWithVocalRow = 480;
 constexpr uint32_t kBassGuitarVisualizerWidth = 960;
 constexpr uint32_t kBassGuitarVisualizerHeight = 420;
 
@@ -48,10 +50,9 @@ struct VisualizerRenderer {
 	uint32_t height = kDefaultVisualizerHeight;
 	uint8_t background_opacity = 112;
 	VisualizerLayoutMode layout_mode = VisualizerLayoutMode::Complete;
-	// OTHERS is intentionally dormant: it is neither detected nor rendered in
-	// the live visualizers.  Keep this local fallback false as well as the
-	// global rendering gate, so a new renderer cannot reserve space for it.
-	bool show_other_row = false;
+	// Vocal analysis and its matrix are diagnostic opt-ins because the row makes
+	// the complete panel taller and is not useful in the default display.
+	bool show_vocal_row = false;
 	uint64_t drum_history_sequence = 0;
 	std::array<std::vector<DrumBar>, kDrumCount> drum_history = {};
 	// A white accent is applied only when a lower bar confirms that the
@@ -64,6 +65,11 @@ struct VisualizerRenderer {
 	std::array<StableDisplayState, 5> stable_labels = {};
 	ExternalControlDisplay external_control = {};
 	std::vector<uint8_t> pixels;
+	bool render_dirty = true;
+	bool has_rendered = false;
+	uint64_t rendered_snapshot_sequence = 0;
+	int rendered_age_tenths = -1;
+	uint64_t render_count = 0;
 };
 
 void resize_visualizer(VisualizerRenderer *visualizer, uint32_t width, uint32_t height);

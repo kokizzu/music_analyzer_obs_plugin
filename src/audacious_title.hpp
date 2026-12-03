@@ -2,6 +2,7 @@
 
 #include <cctype>
 #include <cstddef>
+#include <functional>
 #include <string>
 
 namespace mao {
@@ -185,7 +186,8 @@ inline std::string clean_audacious_title(std::string title)
 	return title;
 }
 
-std::string find_audacious_window_title(const std::string &wmctrl_output);
+std::string find_audacious_main_window_title(const std::string &wmctrl_output,
+    const std::function<std::string(const std::string &)> &window_properties);
 std::string extract_audacious_song_title(const std::string &titlebar);
 std::string make_scrolling_title(const std::string &title, std::size_t width, std::size_t offset);
 AudaciousNowPlaying read_audacious_now_playing();

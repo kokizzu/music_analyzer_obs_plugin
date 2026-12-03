@@ -1,24 +1,72 @@
 #include "audacious_poll_schedule.hpp"
 #include "audacious_title.hpp"
+#include "audacious_title_state.hpp"
 
 #include <cassert>
 #include <iostream>
 #include <string>
 
-int main()
+int main(int argc, char **argv)
 {
+	if (argc == 2 && std::string(argv[1]) == "--live") {
+		const auto playing = mao::read_audacious_now_playing();
+		std::cout << "Main window title: " << playing.window_title << '\n'
+		          << "Overlay title: " << playing.song_title << '\n';
+		return playing.window_title.empty() ? 1 : 0;
+	}
+	mao::AudaciousTitleState state;
+	mao::AudaciousNowPlaying song;
+	song.running = true;
+	song.song_title = "Song A";
+	assert(!state.update(song));
+	assert(state.update(song));
+	mao::AudaciousNowPlaying gap;
+	gap.running = true;
+	assert(!state.update(gap));
+	assert(!state.update(song));
+	assert(state.current.song_title == "Song A");
+	song.song_title = "Transient metadata";
+	assert(!state.update(song));
+	assert(state.current.song_title == "Song A");
+	song.song_title = "Song B";
+	assert(!state.update(song));
+	assert(state.update(song));
+	assert(!state.update(song)); // stable title must not restart scrolling
+	assert(!state.update(gap));
+	assert(!state.update(gap));
+	assert(state.update(gap)); // genuinely unavailable eventually clears
+	assert(state.current.song_title.empty());
 	using mao::clean_audacious_title;
 	using mao::audacious_title_poll_wait;
 	using mao::extract_audacious_song_title;
-	using mao::find_audacious_window_title;
+	using mao::find_audacious_main_window_title;
 	using mao::make_scrolling_title;
 
 	const std::string wmctrl_output =
 		"0x03a00007  0 audacious.Audacious host Artist - Album - Song title\n"
 		"0x03a00008  0 audacious.Audacious host Audacious Preferences\n";
-	assert(find_audacious_window_title(wmctrl_output) == "Artist - Album - Song title");
+	const auto properties = [](const std::string &id) {
+		return id == "0x03a00007" ? "WM_WINDOW_ROLE(STRING) = \"mainwindow\"\n" :
+			"WM_WINDOW_ROLE(STRING) = \"preferences\"\n";
+	};
+	assert(find_audacious_main_window_title(wmctrl_output, properties) == "Artist - Album - Song title");
+	const std::string auxiliary_first =
+		"0x03a00008 0 audacious.Audacious host Very Long - Auxiliary - Window Title That Must Never Win\n";
+	assert(find_audacious_main_window_title(auxiliary_first + wmctrl_output, properties) == "Artist - Album - Song title");
+	assert(find_audacious_main_window_title(auxiliary_first, properties).empty());
+	assert(find_audacious_main_window_title(wmctrl_output, [](const std::string &) { return std::string{}; }).empty());
+	assert(find_audacious_main_window_title(wmctrl_output, [](const std::string &) {
+		return "WM_WINDOW_ROLE(STRING) = \"mainwindow\"\n";
+	}).empty()); // multiple main windows must not be guessed
+	assert(find_audacious_main_window_title("0xBAD;cmd 0 audacious.Audacious host Bad\n", properties).empty());
 
 	assert(extract_audacious_song_title("Artist - Album - Song title") == "Song title");
+	assert(extract_audacious_song_title("Videos - AI - AmbassadorsOfChrist1 (03:36) - Audacious") == "AmbassadorsOfChrist1");
+	assert(extract_audacious_song_title("Artist - Album - Song - Part Two (Live) (04:12) - Audacious") == "Song - Part Two");
+	assert(extract_audacious_song_title("Artist - Album - Song (Official Music Video) [abc123] (03:36) - Audacious") == "Song [abc123]");
+	assert(extract_audacious_song_title("Artist - Album - Song (Pop-Punk Cover) (12:05) - Audacious") == "Song (Pop-Punk Cover)");
+	assert(extract_audacious_song_title("Artist - Album - Song (123:45) - Audacious") == "Song");
+	assert(extract_audacious_song_title("Artist - Album - Song (12:99) - Audacious") == "Song (12:99)");
 	assert(extract_audacious_song_title("Artist - Album - Song - Live - Audacious") == "Song - Live");
 	assert(extract_audacious_song_title("Artist - filename.flac") == "filename.flac");
 	assert(extract_audacious_song_title("Audacious - filename.mp3") == "filename.mp3");
