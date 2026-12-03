@@ -493,8 +493,8 @@ std::vector<uint8_t> build_fret_zealot_major_scale_packet(int root_pitch_class)
 			const int led_index = musical_fret - 1;
 			packet.push_back(static_cast<uint8_t>((led_index << 4) | scale_nibble(color.red)));
 			packet.push_back(static_cast<uint8_t>((scale_nibble(color.green) << 4) | scale_nibble(color.blue)));
-			// The Fret Zealot SDK numbers physical pixels high-E to low-E,
-			// while analyzer tuning is stored low-E to high-E.
+			// The packet mask uses bit 1 for high-E through bit 6 for low-E,
+			// so reverse the analyzer's low-to-high standard tuning order.
 			const int fret_zealot_pixel = 5 - static_cast<int>(string);
 			packet.push_back(static_cast<uint8_t>(1u << (fret_zealot_pixel + 1)));
 		}

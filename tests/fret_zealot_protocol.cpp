@@ -32,6 +32,20 @@ int main()
 		}
 	}
 
+	bool low_e_c8_mask_found = false;
+	bool high_e_c8_mask_found = false;
+	for (std::size_t offset = 4; offset + 3 < packet.size(); offset += 4) {
+		const bool c_at_fret_8 = packet[offset + 1] == 0x74 && packet[offset + 2] == 0x00;
+		if (!c_at_fret_8)
+			continue;
+		low_e_c8_mask_found = low_e_c8_mask_found || packet[offset + 3] == 0x40;
+		high_e_c8_mask_found = high_e_c8_mask_found || packet[offset + 3] == 0x02;
+	}
+	if (!low_e_c8_mask_found || !high_e_c8_mask_found) {
+		std::fprintf(stderr, "fret_zealot_protocol: C8 is not mapped to low-E bit 6 and high-E bit 1\n");
+		return 1;
+	}
+
 	std::puts("fret_zealot_protocol: ok");
 	return 0;
 }
