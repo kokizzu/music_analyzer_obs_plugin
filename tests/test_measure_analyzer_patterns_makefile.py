@@ -1904,10 +1904,15 @@ def main() -> int:
         "detector sample regression loop must include synthetic temporal/chord/analyzer cases"
     )
     assert re.search(
-        r"^test-bpm-regression: test-analyzer-cases test-egmd-fixture test-bpm-moving-window-contract$",
+        r"^test-bpm-regression: test-backbeat-tempo test-bpm-moving-window-contract test-live-bpm-selection test-tempo-candidate-gate test-pcm-tempo-score-cache test-bpm-display-stability test-analyze-egmd-tempo$",
         makefile,
         re.MULTILINE,
-    ), "BPM regression target must cover synthetic tempo cases and generated E-GMD tempo fixtures"
+    ), "BPM regression target must cover focused offline tempo, candidate, score, and display checks"
+    assert re.search(
+        r"^verify-analyzer: test-bpm-regression$",
+        makefile,
+        re.MULTILINE,
+    ), "analyzer verification must use the focused offline BPM regression set"
     for target in [
         "test-real-note-samples-parallel",
         "test-guitar-fretboard-note-samples-parallel",

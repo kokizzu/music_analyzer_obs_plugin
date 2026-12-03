@@ -114,3 +114,5 @@ include make/sections/chords-011.mk
 include make/sections/corpora-020.mk
 include make/sections/corpora-021.mk
 include make/sections/maintenance-003.mk
+include make/sections/tempo-008.mk
+include make/sections/analyzer-017.mk

@@ -1,0 +1,16 @@
+.PHONY: test-bpm-moving-window-contract test-live-bpm-selection test-bpm-display-stability test-bpm-regression
+
+test-bpm-moving-window-contract: tests/test_bpm_moving_window_contract.py src/analyzer.cpp src/analyzer.hpp
+	$(PYTHON) tests/test_bpm_moving_window_contract.py
+
+test-live-bpm-selection: tests/test_live_bpm_selection.py src/analyzer.cpp
+	$(PYTHON) tests/test_live_bpm_selection.py
+
+$(BUILD_DIR)/bpm_display_stability_tests: tests/bpm_display_stability.cpp src/bpm_display_stability.hpp | $(BUILD_DIR)
+	$(CXX) $(CXXFLAGS) -Isrc -Itests $< -o $@
+
+test-bpm-display-stability: $(BUILD_DIR)/bpm_display_stability_tests
+	$(BUILD_DIR)/bpm_display_stability_tests
+
+# These deterministic checks need no corpus, network access, or downloaded model.
+test-bpm-regression: test-backbeat-tempo test-bpm-moving-window-contract test-live-bpm-selection test-tempo-candidate-gate test-pcm-tempo-score-cache test-bpm-display-stability test-analyze-egmd-tempo

@@ -98,12 +98,6 @@ test-analyzer-maestro: $(BUILD_DIR)/analyzer_maestro scripts/run_with_duration.s
 test-analyzer-egmd: $(BUILD_DIR)/analyzer_egmd scripts/run_with_duration.sh
 	$(RUN_WITH_DURATION) analyzer_egmd $(BUILD_DIR)/analyzer_egmd
 
-.PHONY: test-bpm-moving-window-contract test-bpm-regression
-test-bpm-moving-window-contract:
-	$(PYTHON) tests/test_bpm_moving_window_contract.py
-
-test-bpm-regression: test-analyzer-cases test-egmd-fixture test-bpm-moving-window-contract
-
 .PHONY: start-agpt-guitar-preparation
 start-agpt-guitar-preparation: scripts/start_agpt_guitar_prepare.sh scripts/prepare_agpt_guitar_samples.py
 	$(SHELL) scripts/start_agpt_guitar_prepare.sh "$(CURDIR)/scripts/prepare_agpt_guitar_samples.py" "$(AGPT_GUITAR_EXTRACTED_DIR)" "$(AGPT_GUITAR_SAMPLE_DIR)" "$(AGPT_GUITAR_SAMPLE_LIMIT)" "$(AGPT_GUITAR_MIN_GUITAR)" "ffmpeg"
