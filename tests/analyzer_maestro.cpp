@@ -1,6 +1,5 @@
 #include "analyzer.hpp"
 #include "analyzer_test_utils.hpp"
-#include "source_tempo_diagnostics.hpp"
 
 #include <algorithm>
 #include <array>
@@ -1192,11 +1191,6 @@ bool measure_maestro_tempo(const Recording &recording, double max_seconds, float
 		snapshot = engine.analyze(buffer.data(), buffer.size(), settings, "MAESTRO piano tempo", 0);
 	}
 
-	if (const char *capture = std::getenv("MUSIC_ANALYZER_SOURCE_BPM_CAPTURE_TSV")) {
-		if (*capture)
-			mao::SourceTempoDiagnostics::capture(engine, capture, recording.id, expected,
-				settings.analysis_interval_seconds, snapshot.immediate_source_bpm);
-	}
 	++stats.measured;
 	if (snapshot.estimated_bpm <= 0.0f || snapshot.bpm_confidence < confidence_floor) {
 		++stats.no_estimate;
@@ -1819,6 +1813,7 @@ int main()
 	const int min_chord_precision_percent =
 		resolve_percent_env("MUSIC_ANALYZER_MAESTRO_MIN_CHORD_PRECISION_PERCENT", 85);
 	const int min_chord_checks = resolve_positive_int_env("MUSIC_ANALYZER_MAESTRO_MIN_CHORD_CHECKS", 5);
+	const int max_recordings = resolve_nonnegative_int_env("MUSIC_ANALYZER_MAESTRO_MAX_RECORDINGS", 0);
 	const int shard_count = resolve_positive_int_env("MUSIC_ANALYZER_MAESTRO_SHARD_COUNT", 1);
 	const int shard_index = resolve_nonnegative_int_env("MUSIC_ANALYZER_MAESTRO_SHARD_INDEX", 0);
 	if (shard_index >= shard_count) {
@@ -1878,6 +1873,8 @@ int main()
 		    chord_state_audit_sequences >= chord_state_audit_max_sequences)
 			break;
 		const std::size_t current_recording_ordinal = recording_ordinal++;
+		if (max_recordings > 0 && current_recording_ordinal >= static_cast<std::size_t>(max_recordings))
+			break;
 		if (shard_count > 1 &&
 		    current_recording_ordinal % static_cast<std::size_t>(shard_count) !=
 			    static_cast<std::size_t>(shard_index))

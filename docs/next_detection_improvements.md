@@ -155,3 +155,15 @@ targets that require the older unpublished corpus harness remain local. Public
 unit tests need no audio corpus; research screens require the corresponding
 existing local data and NumPy environment. Chord/drum/timbre promotion remains
 unfinished; this report does not claim five successful detection improvements.
+
+# Real audio BPM baseline (2026-12-03)
+
+`make measure-bpm-audio-fixtures` runs the offline MAESTRO harness on the local Ballroom and GTZAN-Rhythm tempo fixtures. It bounds the scan to the first 20 sorted recordings, measures up to five labeled tempo recordings per fixture, uses a three-second window, and keeps the production display confidence floor.
+
+The baseline was 0/5 within 8 BPM for Ballroom and 0/5 for GTZAN-Rhythm; all ten estimates were suppressed as low confidence. A diagnostic run at a 0% confidence floor yielded 0/5 and 1/5 respectively, with mean absolute errors of 73.28 and 44.20 BPM. Lowering the display confidence floor alone is rejected and should not be retried without new evidence or a scoring change. That setting was reverted.
+
+There is not yet a defensible pass-rate floor for an accuracy regression gate. Treat the fixture command as a measurement report until the detector improves and a representative passing baseline is established.
+
+The MAESTRO harness also referenced `source_tempo_diagnostics.hpp`, which is absent from this checkout. Its optional capture call was removed so the labeled-audio harness can build. Do not rely on `MUSIC_ANALYZER_SOURCE_BPM_CAPTURE_TSV` in the current tree.
+
+The native smoke and internal analyzer suites now build in `build/analyzer-offline` without ONNX runtime objects or the Basic Pitch download probe. The smoke passed, and the internal suite passed all 1,029 checks.
