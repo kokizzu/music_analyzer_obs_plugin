@@ -51,6 +51,9 @@ def main() -> int:
         if f'obs_data_set_default_bool(settings, "{flag.split()[0]}", false)' not in plugin:
             failures.append(f"OBS default is missing {flag}")
 
+    if "experimental_pcm_tempo_correction = false" not in analyzer_header:
+        failures.append("unvalidated PCM tempo correction must remain disabled by default")
+
     for flag in ("enable_vocal_detection", "enable_other_detection"):
         if f"bool {flag} = false" not in standalone:
             failures.append(f"standalone default is missing {flag}")

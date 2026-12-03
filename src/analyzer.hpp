@@ -156,9 +156,9 @@ struct AnalysisSettings {
 	int tempo_debug_probe_bpm = 0;
 	bool experimental_piano_guitar_filter = false;
 	bool native_piano_duplicate_consensus = true;
-	// Verified causal three-second PCM agreement corrects supported half-tempo
-	// estimates. Retain the original field name for callers' explicit opt-out.
-	bool experimental_pcm_tempo_correction = true;
+	// Experimental causal three-second PCM agreement can correct supported
+	// half-tempo estimates; keep it opt-in until rolling validation is stable.
+	bool experimental_pcm_tempo_correction = false;
 	// Conservative native Voice-bleed trial. Kept off until paired integrated
 	// corpus checks establish preservation of correct native Voice cells.
 	bool experimental_keyboard_voice_suppression = false;
