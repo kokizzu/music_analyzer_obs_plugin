@@ -1,4 +1,5 @@
 #include "analyzer.hpp"
+#include "runtime_ini.hpp"
 #ifdef MAO_STANDALONE_BASS_GUITAR
 #include "app_icon_bass_guitar_rgba.hpp"
 #else
@@ -41,6 +42,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <fcntl.h>
+#include <string>
 #if defined(_WIN32)
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -52,7 +54,6 @@
 #else
 #include <poll.h>
 #include <csignal>
-#include <string>
 #include <sys/resource.h>
 #include <sys/types.h>
 #include <sys/wait.h>
@@ -62,6 +63,14 @@
 #include <vector>
 #include "windows_hardware_control.hpp"
 #include "windows_loopback.hpp"
+#include "windows_input_capture.hpp"
+
+namespace mao {
+struct SourceTempoDiagnostics {
+	static std::size_t pcm_count(const AnalysisEngine &engine) { return engine.pcm_tempo_history_.samples(); }
+	static std::size_t cached_pcm_count(const AnalysisEngine &engine) { return engine.pcm_spectral_cache_.pcm.size(); }
+};
+}
 
 namespace {
 
@@ -69,12 +78,12 @@ constexpr float kPi = 3.14159265358979323846f;
 constexpr const char *kFfmpegLogLevel = "quiet";
 constexpr float kStandaloneSilenceRms = 0.0025f;
 constexpr float kStandaloneSilenceDrainSeconds = 2.2f;
+constexpr uint32_t kStandaloneActiveLoopDelayMs = 2;
+constexpr uint32_t kStandaloneIdleLoopDelayMs = 12;
 constexpr float kStandaloneIdleAnalysisSeconds = 1.0f;
 constexpr float kStandaloneIdleFrameSeconds = 0.5f;
 constexpr float kRuntimeMetricsIntervalSeconds = 1.0f;
 
-#ifndef MAO_STANDALONE_BASS_GUITAR
-#define MAO_STANDALONE_BASS_GUITAR 0
 #if defined(_WIN32)
 void open_windows_diagnostic_log()
 {
@@ -115,6 +124,8 @@ void open_windows_diagnostic_log()
 }
 #endif
 
+#ifndef MAO_STANDALONE_BASS_GUITAR
+#define MAO_STANDALONE_BASS_GUITAR 0
 #endif
 
 #if MAO_STANDALONE_BASS_GUITAR
@@ -162,6 +173,10 @@ struct Options {
 	bool hold_on_eof = false;
 	bool list_devices = false;
 	bool self_test = false;
+	bool basic_pitch = false;
+	bool basic_pitch_self_test = false;
+	std::string basic_pitch_runtime;
+	std::string basic_pitch_model;
 	bool show_version = false;
 	bool prefer_output_monitor = true;
 	bool legacy_window = false;
@@ -283,6 +298,8 @@ void print_usage(const char *argv0)
 			     "       [--fps fps] [--sample-rate hz] [--sensitivity percent]\n"
 			     "       [--legacy-window] [--enable-vocal-detection] [--enable-other-detection]\n"
 			     "       [--show-vocal-row] [--no-hardware] [--midi-output name]\n"
+			     "       [--basic-pitch] [--basic-pitch-self-test]\n"
+			     "       [--basic-pitch-runtime path] [--basic-pitch-model path]\n"
 			     "       [--litejam-device name] [--fret-zealot-device name] [--midi-protocol auto|apc|mpc-notes]\n"
 			     "       [--hardware-root note]\n"
 			     "       [--list-hardware] [--hardware-only] [--require-midi]\n"
@@ -344,6 +361,18 @@ bool parse_layout(const char *text, mao::VisualizerLayoutMode *out)
 	return false;
 }
 
+std::map<std::string, bool *> runtime_boolean_options(Options &options)
+{
+	return {{"debug_audio", &options.debug_audio}, {"legacy_window", &options.legacy_window},
+		{"basic_pitch", &options.basic_pitch},
+		{"enable_vocal_detection", &options.enable_vocal_detection},
+		{"enable_other_detection", &options.enable_other_detection}, {"show_vocal_row", &options.show_vocal_row},
+		{"enable_hardware_control", &options.enable_hardware_control}, {"hold", &options.hold_on_eof},
+		{"prefer_output_monitor", &options.prefer_output_monitor},
+		{"require_midi", &options.require_midi}, {"require_litejam", &options.require_litejam},
+		{"require_fret_zealot", &options.require_fret_zealot}};
+}
+
 bool parse_options(int argc, char **argv, Options *options)
 {
 	if (!options)
@@ -351,6 +380,18 @@ bool parse_options(int argc, char **argv, Options *options)
 
 	for (int i = 1; i < argc; ++i) {
 		const std::string arg = argv[i];
+		const auto equal = arg.find('=');
+		if (arg.compare(0, 2, "--") == 0 && equal != std::string::npos) {
+			auto key = arg.substr(2, equal - 2);
+			std::replace(key.begin(), key.end(), '-', '_');
+			auto flags = runtime_boolean_options(*options);
+			const auto found = flags.find(key);
+			if (found == flags.end() || !mao::ini_bool(arg.substr(equal + 1), *found->second)) {
+				std::fprintf(stderr, "invalid boolean option: %s\n", arg.c_str());
+				return false;
+			}
+			continue;
+		}
 		auto need_value = [&](const char *name) -> const char * {
 			if (i + 1 >= argc) {
 				std::fprintf(stderr, "%s requires a value\n", name);
@@ -430,6 +471,8 @@ bool parse_options(int argc, char **argv, Options *options)
 			options->prefer_output_monitor = false;
 		} else if (arg == "--debug-audio") {
 			options->debug_audio = true;
+		} else if (arg == "--no-debug-audio") {
+			options->debug_audio = false;
 		} else if (arg == "--legacy-window") {
 			options->legacy_window = true;
 		} else if (arg == "--enable-vocal-detection") {
@@ -480,6 +523,18 @@ bool parse_options(int argc, char **argv, Options *options)
 			options->require_fret_zealot = true;
 		} else if (arg == "--hold") {
 			options->hold_on_eof = true;
+		} else if (arg == "--basic-pitch") {
+			options->basic_pitch = true;
+		} else if (arg == "--basic-pitch-self-test") {
+			options->basic_pitch_self_test = true;
+		} else if (arg == "--basic-pitch-runtime") {
+			const char *value = need_value("--basic-pitch-runtime");
+			if (!value) return false;
+			options->basic_pitch_runtime = value;
+		} else if (arg == "--basic-pitch-model") {
+			const char *value = need_value("--basic-pitch-model");
+			if (!value) return false;
+			options->basic_pitch_model = value;
 		} else if (arg == "--self-test") {
 			options->self_test = true;
 		} else {
@@ -506,6 +561,52 @@ bool parse_options(int argc, char **argv, Options *options)
 		options->height = mao::kVisualizerHeightWithVocalRow;
 
 	return true;
+}
+
+void load_runtime_options(Options &options)
+{
+	char *base = SDL_GetBasePath();
+	if (!base) {
+		std::fprintf(stderr, "configuration: cannot locate executable directory: %s\n", SDL_GetError());
+		return;
+	}
+	const std::string path = std::string(base) + "MusicAnalyzer.ini";
+	SDL_free(base);
+	auto warning = [](const std::string &message) { std::fprintf(stderr, "configuration warning: %s\n", message.c_str()); };
+	const auto ini = mao::read_runtime_ini(path, warning);
+	for (const auto &section : ini) {
+		if (section.first != "standalone" && section.first != "obs_filter" && section.first != "obs_overlay")
+			warning("unknown section: " + section.first);
+	}
+	const auto section = ini.find("standalone");
+	if (section == ini.end()) return;
+	const std::vector<std::string> values = {"input", "raw_f32le", "source", "device", "layout", "width", "height",
+		"update_ms", "window_ms", "fps", "sample_rate", "sensitivity", "midi_output", "midi_protocol",
+		"hardware_root", "litejam_device", "fret_zealot_device"};
+	for (const auto &entry : section->second) {
+		Options candidate = options;
+		auto flags = runtime_boolean_options(candidate);
+		const auto flag = flags.find(entry.first);
+		bool valid = false;
+		if (flag != flags.end()) {
+			valid = mao::ini_bool(entry.second, *flag->second);
+		} else if (entry.first == "no_hardware" || entry.first == "default_input") {
+			bool value = false;
+			valid = mao::ini_bool(entry.second, value);
+			if (entry.first == "no_hardware") candidate.enable_hardware_control = !value;
+			else candidate.prefer_output_monitor = !value;
+		} else if (std::find(values.begin(), values.end(), entry.first) != values.end()) {
+			std::string option = "--" + entry.first;
+			std::replace(option.begin() + 2, option.end(), '_', '-');
+			std::string value = entry.second;
+			char program[] = "MusicAnalyzer.ini";
+			char *args[] = {program, option.data(), value.data()};
+			valid = parse_options(3, args, &candidate);
+		}
+		if (valid) options = candidate;
+		else warning("ignored invalid/unknown key " + entry.first);
+	}
+	std::fprintf(stderr, "configuration loaded: %s\n", path.c_str());
 }
 
 bool key_requests_exit(SDL_Keycode key)
@@ -727,6 +828,65 @@ void add_midi_note(std::array<float, mao::kAnalysisWindow> *buffer, int midi, fl
 }
 
 bool run_idle_throttle_self_test();
+
+bool configure_basic_pitch(Options &options)
+{
+	if (!options.basic_pitch && !options.basic_pitch_self_test) return true;
+#if defined(MAO_ENABLE_BASIC_PITCH)
+	char *base = SDL_GetBasePath();
+	if (!base) return false;
+	if (options.basic_pitch_runtime.empty()) {
+#if defined(_WIN32)
+		options.basic_pitch_runtime = std::string(base) + "onnxruntime.dll";
+#elif defined(__APPLE__)
+		options.basic_pitch_runtime = std::string(base) + "libonnxruntime.dylib";
+#else
+		options.basic_pitch_runtime = std::string(base) + "libonnxruntime.so";
+#endif
+	}
+	if (options.basic_pitch_model.empty())
+		options.basic_pitch_model = std::string(base) + "basic-pitch.onnx";
+	SDL_free(base);
+	options.enable_vocal_detection = true;
+	options.show_vocal_row = true;
+	if (!options.height_set && options.layout_mode == mao::VisualizerLayoutMode::Complete)
+		options.height = mao::kVisualizerHeightWithVocalRow;
+	return true;
+#else
+	std::fprintf(stderr, "Basic Pitch is unavailable in this standalone build\n");
+	return false;
+#endif
+}
+
+bool run_basic_pitch_self_test(const Options &options)
+{
+#if defined(MAO_ENABLE_BASIC_PITCH)
+	mao::BasicPitchOnnxWorker worker(options.basic_pitch_runtime, options.basic_pitch_model);
+	const auto start = std::chrono::steady_clock::now();
+	if (!worker.start()) {
+		std::fprintf(stderr, "Basic Pitch load failed: %s\n", worker.last_error().c_str());
+		return false;
+	}
+	std::vector<float> pcm(mao::BasicPitchOnnxRuntime::kInputSamples);
+	for (std::size_t i = 0; i < pcm.size(); ++i)
+		pcm[i] = 0.35f * std::sin(2.0f * kPi * 440.0f * static_cast<float>(i) / 22050.0f);
+	uint64_t sequence = 0;
+	mao::BasicPitchCausalNotes notes;
+	if (!worker.submit(pcm.data(), pcm.size(), &sequence) || !worker.wait_for_result(sequence, 10000) ||
+	    !worker.copy_latest(notes)) {
+		std::fprintf(stderr, "Basic Pitch inference failed: %s\n", worker.last_error().c_str());
+		return false;
+	}
+	const float confidence = notes.confidence[69 - mao::BasicPitchOnnxDecoder::kMidiOffset];
+	if (confidence < mao::BasicPitchOnnxDecoder::kFrameThreshold) return false;
+	std::fprintf(stderr, "Basic Pitch self-test: ok A4=%.3f load_and_infer_ms=%.2f\n", confidence,
+		std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count());
+	return true;
+#else
+	(void)options;
+	return false;
+#endif
+}
 
 bool run_self_test()
 {
@@ -1339,6 +1499,7 @@ struct FileAudioInput {
 };
 
 class StandaloneAnalyzer {
+	friend bool run_idle_throttle_self_test();
 public:
 	explicit StandaloneAnalyzer(const Options &options)
 	{
@@ -1350,6 +1511,11 @@ public:
 	// resetting the existing engine and all wrapper state in place.
 	void reset(const Options &options)
 	{
+		debug_audio_ = options.debug_audio;
+		if (debug_audio_)
+			std::fprintf(stderr, "analyzer reset: t=%u source=%s rate=%u hop_ms=%u window_ms=%u sensitivity=%.3f silence_threshold=%.7f\n",
+				SDL_GetTicks(), options.source_name.c_str(), options.sample_rate, options.update_ms,
+				options.window_ms, static_cast<double>(options.sensitivity), static_cast<double>(kStandaloneSilenceRms));
 		engine_.reset();
 		settings_ = {};
 		ring_.fill(0.0f);
@@ -1373,6 +1539,9 @@ public:
 		settings_.input_mode = mao::AnalysisInputMode::Auto;
 		settings_.enable_vocal_detection = options.enable_vocal_detection;
 		settings_.enable_other_detection = options.enable_other_detection;
+		settings_.basic_pitch_vocal_fusion_enabled = options.basic_pitch;
+		settings_.basic_pitch_runtime_library = options.basic_pitch_runtime;
+		settings_.basic_pitch_model = options.basic_pitch_model;
 		hop_samples_ = std::max<uint32_t>(1, options.sample_rate * options.update_ms / 1000);
 		samples_until_analysis_ = hop_samples_;
 		window_samples_ = mao::resolve_analysis_window_samples(settings_);
@@ -1418,9 +1587,18 @@ public:
 			seen_nonsilent_audio_ = true;
 		}
 
-		if (silent_window && should_skip_silent_analysis())
+		const bool skip = silent_window && should_skip_silent_analysis();
+		if (debug_audio_)
+			std::fprintf(stderr, "analysis gate: t=%u frames=%llu rms=%.9f silent=%d consecutive=%u drain=%u skipped=%u idle_stride=%u action=%s\n",
+				SDL_GetTicks(), static_cast<unsigned long long>(audio_frames_), static_cast<double>(window_rms),
+				silent_window ? 1 : 0, consecutive_silent_windows_, silence_drain_windows_,
+				silent_skip_windows_, idle_analysis_windows_, skip ? "skip" : "analyze");
+		if (skip) {
+			engine_.invalidate_audio_history();
 			return false;
+		}
 
+		const auto analysis_begin = std::chrono::steady_clock::now();
 		snapshot_ = engine_.analyze(window_.data(), window_samples_, settings_, source_name_.c_str(), 0);
 		snapshot_.sequence = ++sequence_;
 		snapshot_.audio_seen = true;
@@ -1429,6 +1607,12 @@ public:
 		apply_runtime_metrics();
 		if (silent_window)
 			silent_skip_windows_ = 0;
+		if (debug_audio_)
+			std::fprintf(stderr, "analysis result: t=%u sequence=%llu duration_ms=%.3f rms=%.9f idle=%d root=%s confidence=%.4f\n",
+				SDL_GetTicks(), static_cast<unsigned long long>(sequence_),
+				std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - analysis_begin).count(),
+				static_cast<double>(snapshot_.rms), idle_silence() ? 1 : 0, snapshot_.root.label,
+				static_cast<double>(snapshot_.root.confidence));
 		return true;
 	}
 
@@ -1491,6 +1675,7 @@ private:
 	float cpu_percent_ = -1.0f;
 	float ram_mb_ = -1.0f;
 	bool seen_nonsilent_audio_ = false;
+	bool debug_audio_ = false;
 	std::string source_name_;
 	mao::AnalysisSnapshot snapshot_ = {};
 };
@@ -1503,6 +1688,13 @@ bool run_idle_throttle_self_test()
 	options.source_name = "idle self-test";
 
 	StandaloneAnalyzer idle(options);
+	// Exercise the actual frontend gate with the candidate explicitly enabled;
+	// ordinary standalone options still keep experimental correction disabled.
+	idle.settings_.experimental_pcm_tempo_correction = true;
+	auto history_is = [&](std::size_t expected) {
+		return mao::SourceTempoDiagnostics::pcm_count(idle.engine_) == expected &&
+		       mao::SourceTempoDiagnostics::cached_pcm_count(idle.engine_) == expected;
+	};
 	const uint32_t hop_samples = std::max<uint32_t>(1, options.sample_rate * options.update_ms / 1000);
 	const int silent_windows = 60;
 	for (int window = 0; window < silent_windows; ++window) {
@@ -1520,12 +1712,40 @@ bool run_idle_throttle_self_test()
 		std::fprintf(stderr, "standalone self-test: idle silence state was not detected\n");
 		return false;
 	}
+	if (!history_is(0)) {
+		std::fprintf(stderr, "standalone self-test: idle skips retained experimental PCM\n");
+		return false;
+	}
 
 	const uint64_t before_sound = idle.snapshot().sequence;
 	for (uint32_t i = 0; i < hop_samples; ++i)
 		(void)idle.process_sample(i % 2 == 0 ? 0.02f : -0.02f);
 	if (idle.snapshot().sequence <= before_sound || idle.idle_silence()) {
 		std::fprintf(stderr, "standalone self-test: sound did not wake idle analyzer\n");
+		return false;
+	}
+	if (!history_is(hop_samples)) {
+		std::fprintf(stderr, "standalone self-test: resumed PCM did not start with one fresh hop\n");
+		return false;
+	}
+	for (int window = 1; window < 60; ++window)
+		for (uint32_t i = 0; i < hop_samples; ++i)
+			(void)idle.process_sample(i % 2 == 0 ? 0.02f : -0.02f);
+	if (!history_is(options.sample_rate * 3)) {
+		std::fprintf(stderr, "standalone self-test: uninterrupted PCM did not fill exactly three seconds\n");
+		return false;
+	}
+	for (int window = 0; window < silent_windows; ++window)
+		for (uint32_t i = 0; i < hop_samples; ++i)
+			(void)idle.process_sample(0.0f);
+	if (!idle.idle_silence() || !history_is(0)) {
+		std::fprintf(stderr, "standalone self-test: post-music idle retained experimental PCM\n");
+		return false;
+	}
+	for (uint32_t i = 0; i < hop_samples; ++i)
+		(void)idle.process_sample(i % 2 == 0 ? 0.02f : -0.02f);
+	if (!history_is(hop_samples) || idle.idle_silence()) {
+		std::fprintf(stderr, "standalone self-test: second resume reused pre-idle PCM\n");
 		return false;
 	}
 
@@ -1622,6 +1842,9 @@ SDL_AudioDeviceID open_live_capture_device(const Options &options, const LiveAud
 	if (opened_name)
 		*opened_name = use_default ? "SDL CAPTURE DEFAULT" : source.name;
 	std::fprintf(stderr, "capturing audio from %s\n", use_default ? "default SDL input" : source.name.c_str());
+	std::fprintf(stderr, "SDL capture configuration: driver=%s id=%u rate=%d channels=%u format=0x%x samples=%u\n",
+		SDL_GetCurrentAudioDriver(), id, obtained->freq, static_cast<unsigned>(obtained->channels),
+		static_cast<unsigned>(obtained->format), static_cast<unsigned>(obtained->samples));
 	return id;
 }
 
@@ -1773,7 +1996,8 @@ void present(SdlSession *session, const mao::VisualizerRenderer &visualizer)
 	if (!ensure_texture(session, visualizer))
 		return;
 
-	SDL_UpdateTexture(session->texture, nullptr, visualizer.pixels.data(), static_cast<int>(visualizer.width * 4));
+	if (SDL_UpdateTexture(session->texture, nullptr, visualizer.pixels.data(), static_cast<int>(visualizer.width * 4)) != 0)
+		std::fprintf(stderr, "SDL_UpdateTexture failed: t=%u %s\n", SDL_GetTicks(), SDL_GetError());
 	int output_w = static_cast<int>(visualizer.width);
 	int output_h = static_cast<int>(visualizer.height);
 	if (SDL_GetRendererOutputSize(session->renderer, &output_w, &output_h) != 0) {
@@ -1784,8 +2008,10 @@ void present(SdlSession *session, const mao::VisualizerRenderer &visualizer)
 		aspect_fit_viewport(output_w, output_h, static_cast<int>(visualizer.width), static_cast<int>(visualizer.height));
 	const SDL_Rect destination{viewport.x, viewport.y, viewport.w, viewport.h};
 	SDL_SetRenderDrawColor(session->renderer, 0, 0, 0, 255);
-	SDL_RenderClear(session->renderer);
-	SDL_RenderCopy(session->renderer, session->texture, nullptr, &destination);
+	if (SDL_RenderClear(session->renderer) != 0)
+		std::fprintf(stderr, "SDL_RenderClear failed: t=%u %s\n", SDL_GetTicks(), SDL_GetError());
+	if (SDL_RenderCopy(session->renderer, session->texture, nullptr, &destination) != 0)
+		std::fprintf(stderr, "SDL_RenderCopy failed: t=%u %s\n", SDL_GetTicks(), SDL_GetError());
 	SDL_RenderPresent(session->renderer);
 }
 
@@ -1816,11 +2042,24 @@ int root_pitch_class_for_hardware(const mao::AnalysisSnapshot &snapshot)
 
 int main(int argc, char **argv)
 {
+#if defined(_WIN32)
+	open_windows_diagnostic_log();
+#endif
 	Options options;
+	load_runtime_options(options);
 	if (!parse_options(argc, argv, &options)) {
 		print_usage(argv[0]);
 		return 2;
 	}
+	if (!configure_basic_pitch(options)) return 2;
+	if (options.basic_pitch_self_test) return run_basic_pitch_self_test(options) ? 0 : 1;
+	std::fprintf(stderr,
+			"standalone startup: layout=%s sample_rate=%u update_ms=%u output_monitor=%s debug_audio=%s\n",
+			layout_name(options.layout_mode), options.sample_rate, options.update_ms,
+			options.prefer_output_monitor ? "true" : "false", options.debug_audio ? "true" : "false");
+	if (options.debug_audio)
+		std::fprintf(stderr, "standalone requested viewport: width=%u height=%u vocal_row=%s\n",
+			options.width, options.height, options.show_vocal_row ? "true" : "false");
 	if (options.show_version) {
 		std::puts(MAO_STANDALONE_VERSION);
 		return 0;
@@ -1872,6 +2111,17 @@ int main(int argc, char **argv)
 	}
 
 	SDL_SetMainReady();
+	if (options.debug_audio) {
+		SDL_LogSetAllPriority(SDL_LOG_PRIORITY_VERBOSE);
+		SDL_LogSetOutputFunction([](void *, int category, SDL_LogPriority priority, const char *message) {
+			std::fprintf(stderr, "SDL internal: t=%u category=%d priority=%d message=%s\n",
+				SDL_GetTicks(), category, static_cast<int>(priority), message ? message : "(null)");
+		}, nullptr);
+	}
+	SDL_version linked_sdl = {};
+	SDL_GetVersion(&linked_sdl);
+	std::fprintf(stderr, "diagnostic schema=3 build=%s %s SDL=%u.%u.%u status_codes=0:stopped,1:playing,2:paused\n",
+		__DATE__, __TIME__, linked_sdl.major, linked_sdl.minor, linked_sdl.patch);
 	const uint32_t sdl_init_flags = options.list_devices ? SDL_INIT_AUDIO : (SDL_INIT_VIDEO | SDL_INIT_AUDIO | SDL_INIT_EVENTS);
 	if (SDL_Init(sdl_init_flags) != 0) {
 		std::fprintf(stderr, "SDL_Init failed: %s\n", SDL_GetError());
@@ -1887,6 +2137,8 @@ int main(int argc, char **argv)
 	SdlSession session;
 #if defined(_WIN32)
 	WindowsLoopback loopback;
+	WindowsInputCapture native_input;
+	bool native_input_selected = false;
 #endif
 	FileAudioInput file_input;
 	SDL_AudioSpec capture_spec = {};
@@ -1897,6 +2149,8 @@ int main(int argc, char **argv)
 	auto close_live_source = [&]() {
 #if defined(_WIN32)
 		loopback.close();
+		native_input.close();
+		native_input_selected = false;
 #endif
 		if (session.capture) {
 			SDL_CloseAudioDevice(session.capture);
@@ -1913,9 +2167,14 @@ int main(int argc, char **argv)
 		stream_fd_mode = false;
 		const LiveAudioSource &source = live_sources[index];
 		std::string opened_name = source.name;
+		std::fprintf(stderr, "audio source attempt: index=%zu kind=%d name=%s\n", index,
+				 static_cast<int>(source.kind), source.name.c_str());
 #if defined(_WIN32)
 		if (source.kind == LiveAudioSourceKind::WindowsLoopback) {
-			if (!loopback.open(options.sample_rate)) return false;
+			if (!loopback.open(options.sample_rate)) {
+				std::fprintf(stderr, "audio source failed: WASAPI speaker loopback\n");
+				return false;
+			}
 			loopback.set_diagnostics(options.debug_audio);
 		} else
 #endif
@@ -1924,11 +2183,24 @@ int main(int argc, char **argv)
 				return false;
 			stream_fd_mode = true;
 		} else {
+#if defined(_WIN32)
+			if (native_input.open(source.kind == LiveAudioSourceKind::SdlDefault ? "" : source.name,
+				options.sample_rate, options.debug_audio)) {
+				native_input_selected = true;
+				std::fprintf(stderr, "capture backend: native WASAPI event-driven worker source=%s\n", source.name.c_str());
+			} else {
+				std::fprintf(stderr, "native WASAPI open failed; falling back to SDL source=%s\n", source.name.c_str());
+#endif
 			session.capture = open_live_capture_device(options, source, &capture_spec, &opened_name);
-			if (!session.capture)
+			if (!session.capture) {
+				std::fprintf(stderr, "audio source failed: SDL source name=%s\n", source.name.c_str());
 				return false;
+			}
 			options.sample_rate = static_cast<uint32_t>(capture_spec.freq);
 			SDL_PauseAudioDevice(session.capture, 0);
+#if defined(_WIN32)
+			}
+#endif
 		}
 
 		live_source_index = index;
@@ -1992,11 +2264,26 @@ int main(int argc, char **argv)
 	if (metrics_tracker.update(&process_metrics))
 		analyzer.set_runtime_metrics(process_metrics.cpu_percent, process_metrics.ram_mb);
 	auto last_tick = std::chrono::steady_clock::now();
+	auto diagnostic_tick = last_tick;
+	uint64_t diagnostic_frames = 0;
+	double diagnostic_squares = 0.0;
+	float diagnostic_peak = 0.0f;
+	double diagnostic_analysis_ms = 0.0;
+	double diagnostic_loop_ms = 0.0;
+	uint32_t diagnostic_queue_max = 0;
+	int diagnostic_previous_status = -1;
 	auto last_present = last_tick;
 	const auto frame_interval =
 		std::chrono::duration<float>(1.0f / static_cast<float>(std::max<uint32_t>(1, options.fps)));
 	const auto idle_frame_interval = std::chrono::duration<float>(kStandaloneIdleFrameSeconds);
 	auto reset_visual_state = [&]() {
+		diagnostic_tick = std::chrono::steady_clock::now();
+		diagnostic_frames = 0;
+		diagnostic_squares = 0;
+		diagnostic_peak = 0;
+		diagnostic_analysis_ms = 0;
+		diagnostic_loop_ms = 0;
+		diagnostic_queue_max = 0;
 		analyzer.reset(options);
 		visualizer = mao::VisualizerRenderer();
 		visualizer.layout_mode = options.layout_mode;
@@ -2016,12 +2303,18 @@ int main(int argc, char **argv)
 	bool loopback_reconnect_pending = false;
 	uint32_t loopback_reconnect_attempt = 0;
 	auto next_loopback_retry = std::chrono::steady_clock::now();
+	std::vector<float> native_samples;
+	native_samples.reserve(std::max<uint32_t>(1, options.sample_rate / 4));
 #endif
 
 	while (running) {
 		SDL_Event event;
 		bool window_changed = false;
 		while (SDL_PollEvent(&event)) {
+			if (event.type == SDL_AUDIODEVICEADDED || event.type == SDL_AUDIODEVICEREMOVED)
+				std::fprintf(stderr, "audio device event: t=%u event=%s which=%u capture=%u active_id=%u\n",
+					SDL_GetTicks(), event.type == SDL_AUDIODEVICEADDED ? "added" : "removed",
+					event.adevice.which, static_cast<unsigned>(event.adevice.iscapture), session.capture);
 			if (event.type == SDL_QUIT)
 				running = false;
 			else if (event.type == SDL_KEYDOWN && key_requests_exit(event.key.keysym.sym))
@@ -2071,6 +2364,7 @@ int main(int argc, char **argv)
 		const auto now = std::chrono::steady_clock::now();
 		const float seconds = std::chrono::duration<float>(now - last_tick).count();
 		last_tick = now;
+		diagnostic_loop_ms = std::max(diagnostic_loop_ms, static_cast<double>(seconds) * 1000.0);
 		snapshot_age += seconds;
 		const bool history_active = mao::advance_visualizer_drum_history(&visualizer, seconds);
 		const bool metrics_changed = metrics_tracker.update(&process_metrics);
@@ -2113,6 +2407,24 @@ int main(int argc, char **argv)
 			}
 			loopback.maybe_log_diagnostics();
 		}
+		if (native_input_selected) {
+			native_samples.clear();
+			native_input.drain(native_samples);
+			const auto begin = std::chrono::steady_clock::now();
+			diagnostic_queue_max = std::max(diagnostic_queue_max, static_cast<uint32_t>(native_samples.size() * sizeof(float)));
+			for (float sample : native_samples) {
+				++diagnostic_frames;
+				diagnostic_squares += static_cast<double>(sample) * sample;
+				diagnostic_peak = std::max(diagnostic_peak, std::fabs(sample));
+				if (analyzer.process_sample(sample)) snapshot_changed = true;
+			}
+			diagnostic_analysis_ms += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - begin).count();
+			if (native_input.failed()) {
+				std::fprintf(stderr, "native capture stopped; reopening selected source\n");
+				if (open_live_source(live_source_index)) reset_visual_state();
+				else { std::fprintf(stderr, "selected capture source recovery failed; exiting\n"); running = false; }
+			}
+		}
 #endif
 		if (stream_fd_mode && !eof) {
 #if defined(_WIN32)
@@ -2142,14 +2454,82 @@ int main(int argc, char **argv)
 			}
 #endif
 		} else if (!stream_fd_mode && session.capture) {
+			const int status = static_cast<int>(SDL_GetAudioDeviceStatus(session.capture));
+			if (status != diagnostic_previous_status) {
+				std::fprintf(stderr, "SDL capture status changed: t=%u device=%u previous=%d current=%d source=%s\n",
+					SDL_GetTicks(), session.capture, diagnostic_previous_status, status, options.source_name.c_str());
+				diagnostic_previous_status = status;
+			}
 			const uint32_t queued = SDL_GetQueuedAudioSize(session.capture);
+			diagnostic_queue_max = std::max(diagnostic_queue_max, queued);
 			if (queued >= sizeof(float)) {
 				const uint32_t wanted =
 					std::min<uint32_t>(queued, static_cast<uint32_t>(capture_bytes.size()));
+				SDL_ClearError();
 				const uint32_t got = SDL_DequeueAudio(session.capture, capture_bytes.data(), wanted);
-				if (got > 0)
+				if (got != wanted || SDL_GetError()[0])
+					std::fprintf(stderr, "SDL dequeue warning: t=%u device=%u wanted=%u got=%u error=%s\n",
+						SDL_GetTicks(), session.capture, wanted, got, SDL_GetError());
+				if (got > 0) {
+					if (options.debug_audio) {
+						double block_sum = 0, block_squares = 0;
+						float block_min = 0, block_max = 0;
+						uint32_t zeros = 0, invalid = 0, clipped = 0;
+						for (uint32_t offset = 0; offset + sizeof(float) <= got; offset += sizeof(float)) {
+							float value = 0.0f;
+							std::memcpy(&value, capture_bytes.data() + offset, sizeof(value));
+							if (!std::isfinite(value)) { ++invalid; value = 0.0f; }
+							if (offset == 0) block_min = block_max = value;
+							block_min = std::min(block_min, value);
+							block_max = std::max(block_max, value);
+							block_sum += value;
+							block_squares += static_cast<double>(value) * value;
+							zeros += value == 0.0f;
+							clipped += std::fabs(value) >= 1.0f;
+							diagnostic_squares += static_cast<double>(value) * value;
+							diagnostic_peak = std::max(diagnostic_peak, std::fabs(value));
+							++diagnostic_frames;
+						}
+						const double count = static_cast<double>(got / sizeof(float));
+						std::fprintf(stderr, "SDL block: t=%u device=%u queued_bytes=%u wanted=%u got=%u remaining=%u frames=%.0f min=%.9f max=%.9f mean=%.9f rms=%.9f zeros=%u invalid=%u clipped=%u\n",
+							SDL_GetTicks(), session.capture, queued, wanted, got, SDL_GetQueuedAudioSize(session.capture),
+							count, static_cast<double>(block_min), static_cast<double>(block_max),
+							count ? block_sum / count : 0, count ? std::sqrt(block_squares / count) : 0,
+							zeros, invalid, clipped);
+					}
+					const auto analysis_start = std::chrono::steady_clock::now();
 					feed_audio_bytes(&analyzer, &carry, capture_bytes.data(), got, &snapshot_changed);
+					diagnostic_analysis_ms += std::chrono::duration<double, std::milli>(
+						std::chrono::steady_clock::now() - analysis_start).count();
+				}
 			}
+		}
+
+		const auto diagnostic_now = std::chrono::steady_clock::now();
+		if (options.debug_audio && diagnostic_now - diagnostic_tick >= std::chrono::seconds(1)) {
+			const double elapsed = std::chrono::duration<double>(diagnostic_now - diagnostic_tick).count();
+			int capture_status = session.capture ? static_cast<int>(SDL_GetAudioDeviceStatus(session.capture)) : -1;
+#if defined(_WIN32)
+			if (native_input_selected) capture_status = native_input.failed() ? 0 : 1;
+#endif
+			std::fprintf(stderr,
+				"capture heartbeat: uptime_ms=%u source=%s elapsed=%.3f status=%d frames=%llu rms=%.6f peak=%.6f queue_max_ms=%.1f analysis_ms=%.1f loop_max_ms=%.1f sequence=%llu idle=%d snapshot_rms=%.6f\n",
+				SDL_GetTicks(), options.source_name.c_str(), elapsed,
+				capture_status,
+				static_cast<unsigned long long>(diagnostic_frames),
+				diagnostic_frames ? std::sqrt(diagnostic_squares / diagnostic_frames) : 0.0,
+				static_cast<double>(diagnostic_peak),
+				1000.0 * diagnostic_queue_max / (sizeof(float) * options.sample_rate),
+				diagnostic_analysis_ms, diagnostic_loop_ms,
+				static_cast<unsigned long long>(analyzer.snapshot().sequence),
+				analyzer.idle_silence() ? 1 : 0, static_cast<double>(analyzer.snapshot().rms));
+			diagnostic_tick = diagnostic_now;
+			diagnostic_frames = 0;
+			diagnostic_squares = 0;
+			diagnostic_peak = 0;
+			diagnostic_analysis_ms = 0;
+			diagnostic_loop_ms = 0;
+			diagnostic_queue_max = 0;
 		}
 
 		bool should_present = window_changed;
@@ -2178,9 +2558,10 @@ int main(int argc, char **argv)
 
 		if (eof && !options.hold_on_eof)
 			break;
-		SDL_Delay(2);
+		SDL_Delay(analyzer.idle_silence() ? kStandaloneIdleLoopDelayMs : kStandaloneActiveLoopDelayMs);
 	}
 
 	hardware.stop();
+	std::fprintf(stderr, "standalone shutdown: uptime_ms=%u source=%s\n", SDL_GetTicks(), options.source_name.c_str());
 	return 0;
 }

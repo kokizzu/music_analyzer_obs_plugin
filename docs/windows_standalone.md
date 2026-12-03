@@ -2,7 +2,10 @@
 
 For AMD Ryzen / Ryzen AI and Intel x64 laptops. No NPU-specific software,
 OBS, Python, FFmpeg, virtual audio cable, or separate C++ runtime installation
-is required. Keep the bundled SDL2.dll beside both executables. Windows supplies
+is required for native detection. Optional Basic Pitch requires the Microsoft
+Visual C++ v14 x64 Redistributable if it is not already installed:
+https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist
+Keep the bundled SDL2.dll beside both executables. Windows supplies
 the system libraries used for audio, MIDI, Bluetooth GATT, and device discovery.
 
 ## Run
@@ -77,8 +80,21 @@ claims of measured end-to-end latency. Actual latency depends on the laptop's
 audio drivers, endpoint buffer, workload, and analyzer window. Prefer wired
 headphones/USB audio over Bluetooth for live playing.
 
-The optional Linux ONNX vocal-fusion model is not included. Native heuristic
-analysis remains available without model downloads. Android-specific device
+The bundle includes an optional Basic Pitch ONNX model and Windows runtime.
+Launch `MusicAnalyzer.exe --basic-pitch` to enable conservative Vocal note
+fusion and show the Vocal row. It preserves native instrument ownership and
+only adds a note when native same-pitch and vocal evidence agree. It remains
+disabled by default because recovery and false-note rates vary by recording.
+`MusicAnalyzer.exe --basic-pitch-self-test` loads the bundled model and checks
+an A4 tone on the inference worker without opening an audio device or window.
+The same options work with HalfMusicAnalyzer.exe, whose compact layout does
+not display the Vocal row. Set `basic_pitch=true` in the `[standalone]` section
+of MusicAnalyzer.ini to enable it persistently; command-line values override
+the INI. Keep onnxruntime.dll and basic-pitch.onnx beside the executables.
+
+The model needs about two seconds of audio history and submits at most four
+inferences per second. This adds delayed pitch evidence; the native display
+continues at its usual cadence. Android-specific device
 managers are not used by this Windows port; it uses native Windows MIDI and
 Bluetooth APIs instead.
 
@@ -88,13 +104,17 @@ The build requires MinGW-w64 x64 with POSIX threads, Python 3, and Wine for
 verification. Those are build-machine tools, not laptop requirements.
 
     make prepare-windows-standalone
+    make prepare-windows-basic-pitch
     make windows-standalone
+    make test-windows-basic-pitch
     make verify-windows-standalone
     make package-windows-standalone
 
 SDL 2.32.10 is downloaded from its official release and checked against a
 pinned SHA256. Compiler C++/thread runtimes are linked statically; SDL2.dll is
-the only non-system DLL bundled in the portable folder. The executables use
+bundled alongside the ONNX Runtime DLLs. ONNX Runtime 1.29.0 is downloaded from
+its official release and checked against the release asset SHA256. Model and
+runtime hashes are recorded in basic-pitch-provenance.json. The executables use
 Windows' system `winmm.dll`, `setupapi.dll`, and `BluetoothAPIs.dll` for MIDI
 and LiteJam/Fret Zealot control. Build output and verification logs live under
 build/windows-x64.

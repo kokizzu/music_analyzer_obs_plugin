@@ -26,7 +26,10 @@ SYSTEM_DLLS = {
     "version.dll",
     "winmm.dll",
     "ws2_32.dll",
+    "dbghelp.dll",
+    "dxgi.dll",
 }
+OPTIONAL_RUNTIME_DLLS = {'msvcp140.dll', 'msvcp140_1.dll', 'vcruntime140.dll', 'vcruntime140_1.dll'}
 
 
 def main() -> int:
@@ -37,14 +40,20 @@ def main() -> int:
     evidence = json.loads(verification_path.read_text(encoding="utf-8"))
     missing = []
     imported = set()
-    for binary_name in ("MusicAnalyzer.exe", "HalfMusicAnalyzer.exe", "SDL2.dll"):
+    for binary_name in ("MusicAnalyzer.exe", "HalfMusicAnalyzer.exe", "SDL2.dll", "onnxruntime.dll"):
         binary = PORTABLE / binary_name
         if not binary.is_file():
             missing.append(binary_name)
         for name in evidence.get(binary_name, {}).get("imports", []):
             imported.add(name.lower())
 
+    for details in evidence.values():
+        imported.update(name.lower() for name in details.get('imports', []))
     for name in sorted(imported):
+        if name in OPTIONAL_RUNTIME_DLLS:
+            continue
+        if name.startswith(('api-ms-win-', 'ext-ms-win-')):
+            continue
         if name not in SYSTEM_DLLS and not (PORTABLE / name).exists():
             matching = [path for path in PORTABLE.glob("*.dll") if path.name.lower() == name]
             if not matching:
@@ -52,6 +61,8 @@ def main() -> int:
 
     if not (PORTABLE / "SDL2.dll").is_file():
         missing.append("SDL2.dll")
+    if not (PORTABLE / "basic-pitch.onnx").is_file():
+        missing.append("basic-pitch.onnx")
     if missing:
         raise SystemExit("Missing Windows bundle files: " + ", ".join(sorted(set(missing))))
 
@@ -61,6 +72,7 @@ def main() -> int:
     print("Bundled DLLs: " + (", ".join(bundled_dlls) if bundled_dlls else "none"))
     print("System DLL imports: " + (", ".join(sorted(imported & SYSTEM_DLLS)) if imported & SYSTEM_DLLS else "none"))
     print("Non-system imports: " + (", ".join(sorted(imported - SYSTEM_DLLS)) if imported - SYSTEM_DLLS else "none"))
+    print("Optional Basic Pitch prerequisite: Microsoft Visual C++ v14 x64 Redistributable")
     return 0
 
 

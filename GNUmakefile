@@ -3,6 +3,7 @@
 # sources and renderer redirection.
 include Makefile
 include windows.mk
+include make/standalone_runtime.mk
 
 AUDACIOUS_TITLE_OBJ := $(BUILD_DIR)/audacious_title.o
 AUDACIOUS_OVERLAY_OBJ := $(BUILD_DIR)/audacious_overlay.o

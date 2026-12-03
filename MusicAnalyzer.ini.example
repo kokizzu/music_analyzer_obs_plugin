@@ -1,0 +1,64 @@
+; Optional: copy to MusicAnalyzer.ini beside either standalone executable.
+; Both executables use this filename; their layout defaults remain distinct.
+; All settings below are commented out so the example preserves defaults.
+; CLI arguments override INI settings. Restart after editing.
+[standalone]
+; Optional Windows Basic Pitch Vocal fusion; allow two seconds to warm up.
+; basic_pitch=false
+; debug_audio=false
+; input=/path/to/audio.flac
+; raw_f32le=/path/to/audio.f32
+; source=STANDALONE
+; device=Exact input device name
+; layout=complete
+; width=1280
+; height=720
+; update_ms=50
+; window_ms=100
+; fps=30
+; sample_rate=48000
+; sensitivity=100
+; hold=false
+; prefer_output_monitor=true
+; legacy_window=false
+; enable_vocal_detection=false
+; enable_other_detection=false
+; show_vocal_row=false
+; enable_hardware_control=true
+; midi_output=
+; midi_protocol=auto
+; litejam_device=
+; fret_zealot_device=
+; hardware_root=C
+; require_midi=false
+; require_litejam=false
+; require_fret_zealot=false
+
+; For OBS, place MusicAnalyzer.ini in OBS's plugin_config/music-analyzer-obs
+; directory. Explicit INI keys override source properties without changing the
+; saved scene settings. Missing keys retain existing source properties.
+[obs_filter]
+; debug_audio=false
+; update_ms=50
+; window_ms=100
+; legacy_window=false
+; sensitivity=100
+; enable_vocal_detection=false
+; enable_other_detection=false
+; enable_basic_pitch_vocal_fusion=false
+; basic_pitch_runtime_library=
+; basic_pitch_model=
+; enable_beat_this_sidecar=false
+; beat_this_python=python3
+; beat_this_runner=
+; beat_this_runtime_root=
+; beat_this_model_cache_root=
+; beat_this_checkpoint=final0
+; beat_this_timeout_ms=4000
+
+[obs_overlay]
+; width=1280
+; height=460
+; show_vocal_row=false
+; background_opacity_percent=44
+; update_fps=10
