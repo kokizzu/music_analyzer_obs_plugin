@@ -1,6 +1,7 @@
 #pragma once
 
 #include "fret_control.hpp"
+#include "windows_hardware_status.hpp"
 
 #include <atomic>
 #include <cstdint>
@@ -101,6 +102,9 @@ struct WindowsHardwareStatus {
 	bool midi_connected = false;
 	bool litejam_connected = false;
 	bool fret_zealot_connected = false;
+	WindowsHardwareDeviceStatus midi;
+	WindowsHardwareDeviceStatus litejam;
+	WindowsHardwareDeviceStatus fret_zealot;
 };
 
 class WindowsHardwareController {

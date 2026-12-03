@@ -58,7 +58,7 @@ def main() -> int:
         if result.returncode != 1:
             raise SystemExit(f"{name}: expected missing-required-device exit 1, got {result.returncode}\n{output}")
         expected_status = "Windows hardware probe: midi=not-found litejam=not-found fret-zealot=not-found"
-        if expected_status not in result.stdout:
+        if expected_status not in output:
             raise SystemExit(f"{name}: missing probe status\n{output}")
         print(f"{name}: required-device failure/status passed")
     return 0
