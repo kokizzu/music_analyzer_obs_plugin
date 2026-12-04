@@ -13,13 +13,12 @@ VERIFIED_DEFAULT_BRANCH = "master"
 PATHS = (
     "docs/next_detection_improvements.md",
     "make/sections/analyzer-017.mk",
-    "make/sections/core-003.mk",
-    "make/sections/vocals-002.mk",
     "scripts/measure_bpm_audio_fixtures.py",
     "scripts/publish_analyzer_offline.py",
-    "scripts/run_analyzer_smoke_offline.py",
     "tests/analyzer_maestro.cpp",
+    "tests/test_measure_bpm_audio_fixtures.py",
 )
+MESSAGE = "test(analyzer): audit matched-window BPM fixtures"
 
 
 def git(*args: str, check: bool = True) -> str:
@@ -114,7 +113,7 @@ def publish() -> None:
         extra = sorted(staged_paths - set(PATHS))
         raise RuntimeError(f"staged path mismatch; missing={missing}, extra={extra}")
     git("diff", "--cached", "--check")
-    git("commit", "-m", "test(analyzer): add offline audio measurement paths")
+    git("commit", "-m", MESSAGE)
     git("push")
     if git("status", "--porcelain", "--untracked-files=all"):
         raise RuntimeError("published changes, but the worktree is not clean")

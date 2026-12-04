@@ -11,6 +11,7 @@
 #include <cstring>
 #include <dirent.h>
 #include <fstream>
+#include <iomanip>
 #include <map>
 #include <set>
 #include <string>
@@ -1131,8 +1132,80 @@ std::string tempo_candidate_summary(const mao::AnalysisSnapshot &snapshot)
 	return text.empty() ? "-" : text;
 }
 
+std::string json_escape(const std::string &text)
+{
+	std::string escaped;
+	for (unsigned char character : text) {
+		switch (character) {
+		case '"': escaped += "\\\""; break;
+		case '\\': escaped += "\\\\"; break;
+		case '\b': escaped += "\\b"; break;
+		case '\f': escaped += "\\f"; break;
+		case '\n': escaped += "\\n"; break;
+		case '\r': escaped += "\\r"; break;
+		case '\t': escaped += "\\t"; break;
+		default:
+			if (character < 0x20) {
+				char encoded[7] = {};
+				std::snprintf(encoded, sizeof(encoded), "\\u%04x", character);
+				escaped += encoded;
+			} else {
+				escaped += static_cast<char>(character);
+			}
+		}
+	}
+	return escaped;
+}
+
+void write_tempo_frame_diagnostic(std::ostream *out, const Recording &recording, std::size_t frame_index,
+				  double offset_seconds, float expected_bpm, float confidence_floor,
+				  const mao::AnalysisSnapshot &snapshot)
+{
+	if (!out || !out->good())
+		return;
+	const bool accepted = snapshot.estimated_bpm > 0.0f && snapshot.bpm_confidence >= confidence_floor;
+	const char *rejection_reason = accepted ? nullptr :
+		(snapshot.estimated_bpm <= 0.0f ? "no_display_estimate" : "below_display_confidence");
+	*out << std::fixed << std::setprecision(6)
+	     << "{\"recording_id\":\"" << json_escape(recording.id) << "\",\"frame_index\":" << frame_index
+	     << ",\"offset_seconds\":" << offset_seconds << ",\"expected_bpm\":" << expected_bpm
+	     << ",\"raw_bpm\":" << snapshot.estimated_bpm << ",\"confidence\":" << snapshot.bpm_confidence
+	     << ",\"accepted\":" << (accepted ? "true" : "false") << ",\"rejection_reason\":";
+	if (rejection_reason)
+		*out << "\"" << rejection_reason << "\"";
+	else
+		*out << "null";
+	*out << ",\"candidate_count\":" << snapshot.tempo_debug_candidate_count << ",\"candidates\":[";
+	for (std::size_t index = 0; index < snapshot.tempo_debug_candidate_count; ++index) {
+		const mao::TempoDebugCandidate &candidate = snapshot.tempo_debug_candidates[index];
+		if (index != 0)
+			*out << ',';
+		*out << "{\"bpm\":" << candidate.bpm << ",\"score\":" << candidate.score
+		     << ",\"adjacent_score\":" << candidate.adjacent_score << ",\"body_score\":"
+		     << candidate.body_score << ",\"adjacent_body_score\":" << candidate.adjacent_body_score
+		     << ",\"phase_score\":" << candidate.phase_score << ",\"phase_locked_score\":"
+		     << candidate.phase_locked_score << ",\"meter_score\":" << candidate.meter_score
+		     << ",\"recurrence_score\":" << candidate.recurrence_score
+		     << ",\"kick_recurrence_score\":" << candidate.kick_recurrence_score
+		     << ",\"bass_recurrence_score\":" << candidate.bass_recurrence_score
+		     << ",\"phase_body_coverage\":" << candidate.phase_body_coverage
+		     << ",\"phase_all_coverage\":" << candidate.phase_all_coverage
+		     << ",\"kick_phase_coverage\":" << candidate.kick_phase_coverage
+		     << ",\"bass_phase_coverage\":" << candidate.bass_phase_coverage
+		     << ",\"snare_phase_coverage\":" << candidate.snare_phase_coverage
+		     << ",\"tonal_phase_coverage\":" << candidate.tonal_phase_coverage
+		     << ",\"kick_phase_energy_alignment\":" << candidate.kick_phase_energy_alignment
+		     << ",\"bass_phase_energy_alignment\":" << candidate.bass_phase_energy_alignment
+		     << ",\"kick_bass_phase_energy_alignment\":" << candidate.kick_bass_phase_energy_alignment
+		     << ",\"snare_phase_energy_alignment\":" << candidate.snare_phase_energy_alignment
+		     << ",\"tonal_phase_energy_alignment\":" << candidate.tonal_phase_energy_alignment
+		     << ",\"phase_offset_seconds\":" << candidate.phase_offset_seconds << '}';
+	}
+	*out << "]}\n";
+}
+
 bool measure_maestro_tempo(const Recording &recording, double max_seconds, float confidence_floor,
-			  float tolerance, TempoStats &stats, std::string &error)
+			  float tolerance, TempoStats &stats, std::string &error, std::ostream *frame_diagnostics)
 {
 	double start_seconds = 0.0;
 	double end_seconds = 0.0;
@@ -1155,6 +1228,7 @@ bool measure_maestro_tempo(const Recording &recording, double max_seconds, float
 				      buffer.size() / 2;
 	const uint64_t last_center = static_cast<uint64_t>(std::floor(end_seconds * recording.sample_rate));
 	mao::AnalysisSnapshot snapshot = {};
+	std::size_t frame_index = 0;
 	const bool live_cadence = env_truthy("MUSIC_ANALYZER_MAESTRO_BPM_LIVE_CADENCE");
 	if (live_cadence) {
 		// Match StandaloneAnalyzer: every 50 ms, feed the latest 100 ms of PCM,
@@ -1178,6 +1252,10 @@ bool measure_maestro_tempo(const Recording &recording, double max_seconds, float
 			std::move(window.begin()+hop, window.end(), window.begin());
 			std::copy(fresh.begin(), fresh.end(), window.end()-hop);
 			snapshot = engine.analyze(window.data(), window.size(), settings, "live BPM audit", 0);
+			const double offset_seconds =
+				static_cast<double>(offset + hop / 2) / recording.sample_rate - start_seconds;
+			write_tempo_frame_diagnostic(frame_diagnostics, recording, frame_index++, offset_seconds,
+						      expected, confidence_floor, snapshot);
 		}
 	} else for (uint64_t center = first_center;
 	     center + buffer.size() / 2 <= last_center; center += buffer.size()) {
@@ -1189,6 +1267,9 @@ bool measure_maestro_tempo(const Recording &recording, double max_seconds, float
 			return false;
 		}
 		snapshot = engine.analyze(buffer.data(), buffer.size(), settings, "MAESTRO piano tempo", 0);
+		const double offset_seconds = static_cast<double>(center) / recording.sample_rate - start_seconds;
+		write_tempo_frame_diagnostic(frame_diagnostics, recording, frame_index++, offset_seconds,
+					      expected, confidence_floor, snapshot);
 	}
 
 	++stats.measured;
@@ -1831,6 +1912,48 @@ int main()
 	const int bpm_tolerance = resolve_positive_int_env("MUSIC_ANALYZER_MAESTRO_BPM_TOLERANCE", 8);
 	const int min_bpm_pass_percent =
 		resolve_percent_env("MUSIC_ANALYZER_MAESTRO_MIN_BPM_PASS_PERCENT", 0);
+	if (env_truthy("MUSIC_ANALYZER_MAESTRO_PLAN_TEMPO")) {
+		std::size_t scanned = 0;
+		for (const Recording &recording : recordings) {
+			if (max_recordings > 0 && scanned >= static_cast<std::size_t>(max_recordings))
+				break;
+			++scanned;
+			double start_seconds = 0.0;
+			double end_seconds = 0.0;
+			float expected_bpm = 0.0f;
+			if (recording.sample_rate == 0 ||
+			    !maestro_tempo_interval(recording, tempo_max_seconds, start_seconds, end_seconds, expected_bpm))
+				continue;
+			std::printf("MAESTRO tempo plan\tid=%s\texpected=%.2f\tduration=%.2f\n", recording.id.c_str(),
+				    expected_bpm, end_seconds - start_seconds);
+		}
+		return 0;
+	}
+	std::set<std::string> tempo_recording_ids;
+	const char *tempo_recording_ids_env = std::getenv("MUSIC_ANALYZER_MAESTRO_TEMPO_RECORDING_IDS");
+	if (tempo_recording_ids_env && *tempo_recording_ids_env) {
+		const std::string value(tempo_recording_ids_env);
+		std::size_t start = 0;
+		while (start <= value.size()) {
+			const std::size_t end = value.find('\n', start);
+			const std::string recording_id = value.substr(start, end == std::string::npos ? end : end - start);
+			if (!recording_id.empty())
+				tempo_recording_ids.insert(recording_id);
+			if (end == std::string::npos)
+				break;
+			start = end + 1;
+		}
+	}
+	std::ofstream tempo_frame_diagnostics_file;
+	const char *tempo_frame_diagnostics_path = std::getenv("MUSIC_ANALYZER_MAESTRO_BPM_FRAME_DIAGNOSTICS");
+	if (tempo_frame_diagnostics_path && *tempo_frame_diagnostics_path) {
+		tempo_frame_diagnostics_file.open(tempo_frame_diagnostics_path);
+		if (!tempo_frame_diagnostics_file) {
+			std::fprintf(stderr, "analyzer_maestro: failed to open BPM frame diagnostics `%s`\n",
+				     tempo_frame_diagnostics_path);
+			return 1;
+		}
+	}
 	const char *attribute_path_env = std::getenv("MUSIC_ANALYZER_MAESTRO_ATTRIBUTE_TSV");
 	std::ofstream attribute_file;
 	if (attribute_path_env && *attribute_path_env) {
@@ -1879,10 +2002,13 @@ int main()
 		    current_recording_ordinal % static_cast<std::size_t>(shard_count) !=
 			    static_cast<std::size_t>(shard_index))
 			continue;
-		if (validate_tempo && (measure_all_tempo || tempo.measured < required_tempo_recordings)) {
+		const bool selected_for_tempo = tempo_recording_ids.empty() || tempo_recording_ids.count(recording.id) != 0;
+		if (validate_tempo && selected_for_tempo &&
+		    (measure_all_tempo || tempo.measured < required_tempo_recordings)) {
 			std::string tempo_error;
 			if (!measure_maestro_tempo(recording, tempo_max_seconds, mao::kBpmDisplayConfidenceThreshold,
-						 static_cast<float>(bpm_tolerance), tempo, tempo_error) &&
+						 static_cast<float>(bpm_tolerance), tempo, tempo_error,
+						 tempo_frame_diagnostics_file.is_open() ? &tempo_frame_diagnostics_file : nullptr) &&
 			    !tempo_error.empty()) {
 				runner.expect(false, "MAESTRO tempo " + recording.id + ": " + tempo_error);
 			}

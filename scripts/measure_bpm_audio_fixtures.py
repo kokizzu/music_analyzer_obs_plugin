@@ -2,20 +2,50 @@
 """Measure BPM performance on bounded locally prepared labeled audio fixtures."""
 
 import argparse
+from collections import Counter
+import json
 import os
 from pathlib import Path
 import re
 import subprocess
 import sys
+from typing import NamedTuple
 
 
 SUMMARY = re.compile(
     r"tempo hits (\d+)/(\d+), no-estimate (\d+), mean abs error ([0-9.]+), max abs error ([0-9.]+)"
 )
+PLAN = re.compile(
+    r"MAESTRO tempo plan\tid=([^\t]+)\texpected=([0-9.]+)\tduration=([0-9.]+)"
+)
 DIAGNOSTIC = re.compile(
     r"MAESTRO tempo diag\tid=([^\t]+)\texpected=([0-9.]+)\tgot=([0-9.]+)\traw=([0-9.]+)"
     r"\tconfidence=([0-9.]+).*?\terror=([0-9.]+)\tstatus=([^\t]+)"
 )
+TEMPO_BANDS = ("slow", "medium", "fast")
+
+
+class TempoPlan(NamedTuple):
+    expected_bpm: float
+    duration_seconds: float
+
+
+class Measurement(NamedTuple):
+    recording_id: str
+    expected_bpm: float
+    got_bpm: float
+    raw_bpm: float
+    confidence: float
+    absolute_error: float
+    status: str
+
+
+class MeasurementSummary(NamedTuple):
+    hits: int
+    measured: int
+    no_estimate: int
+    mean_estimate_error: float
+    max_estimate_error: float
 
 
 def parse_fixture(value: str) -> tuple[str, Path]:
@@ -25,74 +55,383 @@ def parse_fixture(value: str) -> tuple[str, Path]:
     return label, Path(root)
 
 
-def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
+def parse_plan_records(output: str) -> dict[str, TempoPlan]:
+    records: dict[str, TempoPlan] = {}
+    for line in output.splitlines():
+        match = PLAN.search(line)
+        if not match:
+            continue
+        recording_id, expected, duration = match.groups()
+        if recording_id in records:
+            raise ValueError(f"duplicate tempo plan entry for {recording_id}")
+        records[recording_id] = TempoPlan(float(expected), float(duration))
+    return records
+
+
+def _tempo_band(expected_bpm: float) -> str:
+    if expected_bpm < 90.0:
+        return "slow"
+    if expected_bpm < 130.0:
+        return "medium"
+    return "fast"
+
+
+def select_stratified_recording_ids(
+    plans: dict[str, TempoPlan], count: int
+) -> list[str]:
+    """Choose stable IDs in slow, medium, fast order, round-robin by tempo band."""
+    if count <= 0:
+        return []
+    buckets: dict[str, list[str]] = {band: [] for band in TEMPO_BANDS}
+    for recording_id, plan in plans.items():
+        buckets[_tempo_band(plan.expected_bpm)].append(recording_id)
+    for bucket in buckets.values():
+        bucket.sort(key=lambda item: (plans[item].expected_bpm, item))
+
+    selected: list[str] = []
+    while len(selected) < count:
+        added = False
+        for band in TEMPO_BANDS:
+            if buckets[band]:
+                selected.append(buckets[band].pop(0))
+                added = True
+                if len(selected) == count:
+                    break
+        if not added:
+            break
+    return selected
+
+
+def parse_diagnostic_lines(output: str) -> list[Measurement]:
+    rows = []
+    for line in output.splitlines():
+        match = DIAGNOSTIC.search(line)
+        if not match:
+            continue
+        recording_id, expected, got, raw, confidence, error, status = match.groups()
+        rows.append(
+            Measurement(
+                recording_id,
+                float(expected),
+                float(got),
+                float(raw),
+                float(confidence),
+                float(error),
+                status,
+            )
+        )
+    return rows
+
+
+def summarize_measurements(rows: list[Measurement]) -> MeasurementSummary:
+    """Keep no-estimates in the hit-rate denominator while separating their error."""
+    hits = sum(row.status == "hit" for row in rows)
+    no_estimate = sum(row.status == "no-estimate" or row.got_bpm <= 0.0 for row in rows)
+    estimated_errors = [row.absolute_error for row in rows if row.got_bpm > 0.0]
+    return MeasurementSummary(
+        hits,
+        len(rows),
+        no_estimate,
+        sum(estimated_errors) / len(estimated_errors) if estimated_errors else 0.0,
+        max(estimated_errors, default=0.0),
+    )
+
+
+def _guess_fixture_label(root: Path) -> str:
+    name = root.name.lower()
+    aliases = (
+        ("ballroom", "Ballroom"),
+        ("gtzan", "GTZAN-Rhythm"),
+        ("candombe", "Candombe"),
+        ("filobass", "FiloBass"),
+        ("kraisler", "Kraisler"),
+    )
+    for token, label in aliases:
+        if token in name:
+            return label
+    return root.name
+
+
+def collect_fixtures(
+    explicit: list[tuple[str, Path]], discovery_roots: list[Path]
+) -> list[tuple[str, Path]]:
+    fixtures: list[tuple[str, Path]] = []
+    seen: set[Path] = set()
+    for label, root in explicit:
+        resolved = root.resolve()
+        if resolved not in seen:
+            fixtures.append((label, root))
+            seen.add(resolved)
+    discovered: list[tuple[str, Path]] = []
+    for discovery_root in discovery_roots:
+        if not discovery_root.is_dir():
+            continue
+        manifests = list(discovery_root.rglob("maestro-v3.0.0.csv"))
+        direct_manifest = discovery_root / "maestro-v3.0.0.csv"
+        if direct_manifest.is_file() and direct_manifest not in manifests:
+            manifests.append(direct_manifest)
+        for manifest in manifests:
+            root = manifest.parent
+            if not root.name.endswith("-tempo-fixture"):
+                continue
+            resolved = root.resolve()
+            if resolved not in seen:
+                discovered.append((_guess_fixture_label(root), root))
+                seen.add(resolved)
+    used_labels = {label for label, _ in fixtures}
+    for label, root in sorted(discovered, key=lambda item: (item[0].lower(), str(item[1]))):
+        if label in used_labels:
+            label = f"{label} ({root.name})"
+        fixtures.append((label, root))
+        used_labels.add(label)
+    return fixtures
+
+
+def validate_frame_diagnostics(
+    path: Path, expected_ids: set[str]
+) -> tuple[int, Counter[str], Counter[int]]:
+    frame_count = 0
+    rejection_counts: Counter[str] = Counter()
+    leading_candidate_bpms: Counter[int] = Counter()
+    found_ids: set[str] = set()
+    with path.open(encoding="utf-8") as source:
+        for line_number, line in enumerate(source, start=1):
+            try:
+                row = json.loads(line)
+            except json.JSONDecodeError as error:
+                raise ValueError(f"invalid JSONL at {path}:{line_number}: {error}") from error
+            required = {
+                "recording_id",
+                "frame_index",
+                "offset_seconds",
+                "expected_bpm",
+                "raw_bpm",
+                "confidence",
+                "accepted",
+                "rejection_reason",
+                "candidates",
+            }
+            missing = required - row.keys()
+            if missing:
+                raise ValueError(f"missing diagnostic keys in {path}:{line_number}: {sorted(missing)}")
+            if not isinstance(row["candidates"], list):
+                raise ValueError(f"candidates must be an array in {path}:{line_number}")
+            for candidate in row["candidates"]:
+                if not isinstance(candidate, dict) or "bpm" not in candidate or "score" not in candidate:
+                    raise ValueError(f"malformed candidate in {path}:{line_number}")
+            frame_count += 1
+            found_ids.add(row["recording_id"])
+            reason = row["rejection_reason"] or "accepted"
+            rejection_counts[reason] += 1
+            if row["candidates"]:
+                leading_candidate_bpms[int(row["candidates"][0]["bpm"])] += 1
+    if not expected_ids.issubset(found_ids):
+        missing = sorted(expected_ids - found_ids)
+        raise ValueError(f"frame diagnostics omit selected recordings: {', '.join(missing)}")
+    if frame_count == 0:
+        raise ValueError(f"frame diagnostics are empty: {path}")
+    return frame_count, rejection_counts, leading_candidate_bpms
+
+
+def _base_environment(root: Path, scan_recordings: int, tolerance: int) -> dict[str, str]:
+    env = os.environ.copy()
+    env.update(
+        {
+            "MUSIC_ANALYZER_MAESTRO_ROOT": str(root),
+            "MUSIC_ANALYZER_MAESTRO_REQUIRED": "1",
+            "MUSIC_ANALYZER_MAESTRO_REQUIRED_RECORDINGS": "1",
+            "MUSIC_ANALYZER_MAESTRO_REQUIRED_WINDOWS": "1",
+            "MUSIC_ANALYZER_MAESTRO_MIN_ACTIVE_NOTES_PER_WINDOW": "1",
+            "MUSIC_ANALYZER_MAESTRO_MIN_PITCH_CLASSES_PER_WINDOW": "1",
+            "MUSIC_ANALYZER_MAESTRO_INSPECT_ONLY": "1",
+            "MUSIC_ANALYZER_MAESTRO_VALIDATE_BPM": "1",
+            "MUSIC_ANALYZER_MAESTRO_MEASURE_ALL_TEMPO": "1",
+            "MUSIC_ANALYZER_MAESTRO_MAX_RECORDINGS": str(scan_recordings),
+            "MUSIC_ANALYZER_MAESTRO_MIN_BPM_PASS_PERCENT": "0",
+            "MUSIC_ANALYZER_MAESTRO_BPM_TOLERANCE": str(tolerance),
+        }
+    )
+    return env
+
+
+def _run(binary: str, env: dict[str, str]) -> subprocess.CompletedProcess[str]:
+    return subprocess.run([binary], env=env, capture_output=True, text=True, check=False)
+
+
+def _safe_label(label: str) -> str:
+    value = re.sub(r"[^A-Za-z0-9._-]+", "_", label).strip("._-")
+    return value or "fixture"
+
+
+def _configure_parser(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--binary", required=True)
-    parser.add_argument("--fixture", action="append", type=parse_fixture, required=True)
+    parser.add_argument("--fixture", action="append", type=parse_fixture, default=[])
+    parser.add_argument("--discover-under", action="append", type=Path, default=[])
     parser.add_argument("--required-recordings", type=int, default=5)
     parser.add_argument("--scan-recordings", type=int, default=100)
     parser.add_argument("--max-seconds", type=int, default=3)
+    parser.add_argument("--sweep-windows", type=int, nargs="+")
     parser.add_argument("--tolerance", type=int, default=8)
     parser.add_argument("--min-pass-percent", type=int, default=0)
-    args = parser.parse_args()
+    parser.add_argument("--diagnostics-dir", type=Path)
 
-    for label, root in args.fixture:
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    _configure_parser(parser)
+    args = parser.parse_args(argv)
+    windows = list(dict.fromkeys(args.sweep_windows or [args.max_seconds]))
+    if not windows or any(window <= 0 for window in windows):
+        parser.error("window lengths must be positive integers")
+    if args.required_recordings <= 0 or args.scan_recordings <= 0:
+        parser.error("recording counts must be positive")
+
+    fixtures = collect_fixtures(args.fixture, args.discover_under)
+    if not fixtures:
+        print("no labeled local BPM fixtures were found", file=sys.stderr)
+        return 2
+    if args.diagnostics_dir:
+        args.diagnostics_dir.mkdir(parents=True, exist_ok=True)
+
+    for label, root in fixtures:
         manifest = root / "maestro-v3.0.0.csv"
         if not manifest.is_file():
             print(f"{label}: missing local labeled fixture: {manifest}", file=sys.stderr)
             return 2
-        env = os.environ.copy()
-        env.update(
-            {
-                "MUSIC_ANALYZER_MAESTRO_ROOT": str(root),
-                "MUSIC_ANALYZER_MAESTRO_REQUIRED": "1",
-                "MUSIC_ANALYZER_MAESTRO_REQUIRED_RECORDINGS": "1",
-                "MUSIC_ANALYZER_MAESTRO_REQUIRED_WINDOWS": "1",
-                "MUSIC_ANALYZER_MAESTRO_MIN_ACTIVE_NOTES_PER_WINDOW": "1",
-                "MUSIC_ANALYZER_MAESTRO_MIN_PITCH_CLASSES_PER_WINDOW": "1",
-                "MUSIC_ANALYZER_MAESTRO_INSPECT_ONLY": "1",
-                "MUSIC_ANALYZER_MAESTRO_VALIDATE_BPM": "1",
-                "MUSIC_ANALYZER_MAESTRO_MEASURE_ALL_TEMPO": "0",
-                "MUSIC_ANALYZER_MAESTRO_REQUIRED_TEMPO_RECORDINGS": str(args.required_recordings),
-                "MUSIC_ANALYZER_MAESTRO_MAX_RECORDINGS": str(args.scan_recordings),
-                "MUSIC_ANALYZER_MAESTRO_MIN_BPM_PASS_PERCENT": str(args.min_pass_percent),
-                "MUSIC_ANALYZER_MAESTRO_BPM_TOLERANCE": str(args.tolerance),
-                "MUSIC_ANALYZER_MAESTRO_BPM_MAX_SECONDS": str(args.max_seconds),
-            }
-        )
-        result = subprocess.run([args.binary], env=env, capture_output=True, text=True, check=False)
-        output = result.stdout + result.stderr
-        print(f"== {label} ({root}) ==")
-        if result.returncode != 0:
-            print(output, end="" if output.endswith("\n") else "\n")
-            print(f"{label}: analyzer exited with {result.returncode}", file=sys.stderr)
-            return result.returncode
-        summary = SUMMARY.search(output)
-        if not summary:
-            print(output, end="" if output.endswith("\n") else "\n")
-            print(f"{label}: BPM summary line was missing", file=sys.stderr)
+
+        plan_env = _base_environment(root, args.scan_recordings, args.tolerance)
+        plan_env["MUSIC_ANALYZER_MAESTRO_BPM_MAX_SECONDS"] = str(max(windows))
+        plan_env["MUSIC_ANALYZER_MAESTRO_PLAN_TEMPO"] = "1"
+        plan_result = _run(args.binary, plan_env)
+        plan_output = plan_result.stdout + plan_result.stderr
+        if plan_result.returncode != 0:
+            print(plan_output, end="" if plan_output.endswith("\n") else "\n")
+            print(f"{label}: tempo planning exited with {plan_result.returncode}", file=sys.stderr)
+            return plan_result.returncode
+        try:
+            plans = parse_plan_records(plan_output)
+        except ValueError as error:
+            print(f"{label}: {error}", file=sys.stderr)
             return 1
-        hits, measured, _, mean_error, max_error = summary.groups()
-        for line in output.splitlines():
-            if line.startswith("analyzer_maestro: tempo hits") or line.startswith("analyzer_maestro: inspect"):
-                print(line)
-            diagnostic = DIAGNOSTIC.search(line)
-            if diagnostic:
-                recording_id, expected, got, raw, confidence, error, status = diagnostic.groups()
+        fixture_required = min(args.required_recordings, len(plans))
+        if fixture_required < args.required_recordings and fixture_required < 3:
+            is_explicit = any(explicit_root.resolve() == root.resolve() for _, explicit_root in args.fixture)
+            if not is_explicit:
                 print(
-                    f"id={recording_id} expected={expected} got={got} raw={raw} "
-                    f"confidence={confidence} error={error} status={status}"
+                    f"skipping {label}: only {fixture_required} recordings qualify for a "
+                    f"{max(windows)}s window; at least 3 are needed",
+                    file=sys.stderr,
                 )
-        if int(measured) < args.required_recordings:
+                continue
             print(
-                f"{label}: expected at least {args.required_recordings} recordings, measured {measured}",
+                f"{label}: only {fixture_required} recordings qualify for a {max(windows)}s window; "
+                f"need {args.required_recordings}",
                 file=sys.stderr,
             )
             return 1
+        selected_ids = select_stratified_recording_ids(plans, fixture_required)
+        if len(selected_ids) < fixture_required:
+            print(
+                f"{label}: only {len(selected_ids)} recordings qualify for a {max(windows)}s window; "
+                f"need {fixture_required}",
+                file=sys.stderr,
+            )
+            return 1
+        expected_ids = set(selected_ids)
         print(
-            f"{label}: {hits}/{measured} within {args.tolerance} BPM; "
-            f"mean absolute error {mean_error}, maximum {max_error}"
+            f"== {label} ({root}) ==\n"
+            f"selected {len(selected_ids)} labeled recordings by tempo band"
+            + (f" (requested {args.required_recordings}; using all available)" if len(selected_ids) < args.required_recordings else "")
+            + ": "
+            + ", ".join(
+                f"{recording_id}={plans[recording_id].expected_bpm:.2f}"
+                for recording_id in selected_ids
+            )
         )
+
+        for window in windows:
+            env = _base_environment(root, args.scan_recordings, args.tolerance)
+            env.update(
+                {
+                    "MUSIC_ANALYZER_MAESTRO_BPM_MAX_SECONDS": str(window),
+                    "MUSIC_ANALYZER_MAESTRO_TEMPO_RECORDING_IDS": "\n".join(selected_ids),
+                    "MUSIC_ANALYZER_MAESTRO_REQUIRED_TEMPO_RECORDINGS": str(len(selected_ids)),
+                }
+            )
+            diagnostic_path = None
+            if args.diagnostics_dir:
+                diagnostic_path = args.diagnostics_dir / f"{_safe_label(label)}_{window}s.jsonl"
+                env["MUSIC_ANALYZER_MAESTRO_BPM_FRAME_DIAGNOSTICS"] = str(diagnostic_path)
+            result = _run(args.binary, env)
+            output = result.stdout + result.stderr
+            if result.returncode != 0:
+                print(output, end="" if output.endswith("\n") else "\n")
+                print(f"{label} ({window}s): analyzer exited with {result.returncode}", file=sys.stderr)
+                return result.returncode
+            summary_match = SUMMARY.search(output)
+            if not summary_match:
+                print(output, end="" if output.endswith("\n") else "\n")
+                print(f"{label} ({window}s): BPM summary line was missing", file=sys.stderr)
+                return 1
+            cpp_hits, cpp_measured, cpp_no_estimate, _, _ = summary_match.groups()
+            rows = parse_diagnostic_lines(output)
+            stats = summarize_measurements(rows)
+            row_ids = {row.recording_id for row in rows}
+            if row_ids != expected_ids or len(rows) != len(selected_ids):
+                missing = sorted(expected_ids - row_ids)
+                unexpected = sorted(row_ids - expected_ids)
+                print(
+                    f"{label} ({window}s): selected recording mismatch; "
+                    f"missing={missing}, unexpected={unexpected}, rows={len(rows)}",
+                    file=sys.stderr,
+                )
+                return 1
+            if stats.hits != int(cpp_hits) or stats.measured != int(cpp_measured):
+                print(f"{label} ({window}s): parsed diagnostics disagree with analyzer summary", file=sys.stderr)
+                return 1
+            if stats.no_estimate != int(cpp_no_estimate):
+                print(f"{label} ({window}s): no-estimate diagnostics disagree with analyzer summary", file=sys.stderr)
+                return 1
+            if stats.measured < fixture_required:
+                print(
+                    f"{label} ({window}s): expected at least {fixture_required} recordings, "
+                    f"measured {stats.measured}",
+                    file=sys.stderr,
+                )
+                return 1
+            pass_percent = stats.hits * 100.0 / stats.measured if stats.measured else 0.0
+            print(
+                f"{window}s: {stats.hits}/{stats.measured} within {args.tolerance} BPM; "
+                f"{stats.no_estimate} suppressed estimates counted as misses; "
+                f"mean abs error on estimates {stats.mean_estimate_error:.2f}, "
+                f"max {stats.max_estimate_error:.2f}; hit rate {pass_percent:.1f}%"
+            )
+            if pass_percent < args.min_pass_percent:
+                print(
+                    f"{label} ({window}s): hit rate {pass_percent:.1f}% is below "
+                    f"required {args.min_pass_percent}%",
+                    file=sys.stderr,
+                )
+                return 1
+            if diagnostic_path:
+                try:
+                    frame_count, rejection_counts, candidate_bpms = validate_frame_diagnostics(
+                        diagnostic_path, expected_ids
+                    )
+                except (OSError, ValueError) as error:
+                    print(f"{label} ({window}s): {error}", file=sys.stderr)
+                    return 1
+                gate_summary = ", ".join(
+                    f"{reason}={count}" for reason, count in sorted(rejection_counts.items())
+                )
+                candidate_summary = ", ".join(
+                    f"{bpm} BPM={count} frames"
+                    for bpm, count in candidate_bpms.most_common(5)
+                ) or "no candidates"
+                print(
+                    f"frame diagnostics: {diagnostic_path} ({frame_count} frames; "
+                    f"gates: {gate_summary}; leading candidates: {candidate_summary})"
+                )
     return 0
 
 

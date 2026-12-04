@@ -167,3 +167,30 @@ There is not yet a defensible pass-rate floor for an accuracy regression gate. T
 The MAESTRO harness also referenced `source_tempo_diagnostics.hpp`, which is absent from this checkout. Its optional capture call was removed so the labeled-audio harness can build. Do not rely on `MUSIC_ANALYZER_SOURCE_BPM_CAPTURE_TSV` in the current tree.
 
 The native smoke and internal analyzer suites now build in `build/analyzer-offline` without ONNX runtime objects or the Basic Pitch download probe. The smoke passed, and the internal suite passed all 1,029 checks.
+
+# Matched-window BPM audit (2026-12-04)
+
+`make measure-bpm-audio-fixtures` now plans the eligible recordings using the
+longest requested window, selects a deterministic slow/medium/fast set, and
+reuses those exact recording IDs at 3, 6 and 10 seconds. It searches prepared
+fixtures in `build/` and the configured Candombe, FiloBass and Kraisler fixture
+locations without downloading data. The usable 10-second labeled fixtures in
+this checkout were Ballroom and GTZAN-Rhythm; Kraisler had no eligible
+10-second tempo labels.
+
+The matched sweep measured 0/5 recordings within 8 BPM for every fixture and
+window. Ballroom suppressed all 15 estimates. GTZAN-Rhythm suppressed 14 of
+15; its one displayed 10-second estimate missed by 8.59 BPM. Thus a longer
+window alone did not correct the missing BPM behavior. The current run is
+diagnostic: it does not establish a pass-rate gate or change the display
+confidence threshold.
+
+The runner cross-checks no-estimate records against the analyzer summary, so
+suppressed estimates count in the hit-rate denominator. It also writes
+machine-readable per-frame candidates and display-gate reasons to
+`build/bpm-frame-diagnostics/`. Among the leading frame candidates, Ballroom
+clusters around 161/162 and 108 BPM, while GTZAN-Rhythm repeatedly favors 161/162
+and 185 BPM. The next detector experiment should explain these candidate/label
+mismatches or improve candidate confidence on held-out tracks; repeating a
+longer-window-only trial or lowering the confidence floor has no supporting
+evidence.
