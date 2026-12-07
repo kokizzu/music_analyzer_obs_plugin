@@ -1157,9 +1157,9 @@ std::string json_escape(const std::string &text)
 	return escaped;
 }
 
-void write_tempo_frame_diagnostic(std::ostream *out, const Recording &recording, std::size_t frame_index,
-				  double offset_seconds, float expected_bpm, float confidence_floor,
-				  const mao::AnalysisSnapshot &snapshot)
+void write_tempo_frame_diagnostic(std::ostream *out, const Recording &recording, const char *cadence,
+				  std::size_t frame_index, double offset_seconds, float expected_bpm,
+				  float confidence_floor, const mao::AnalysisSnapshot &snapshot)
 {
 	if (!out || !out->good())
 		return;
@@ -1167,7 +1167,8 @@ void write_tempo_frame_diagnostic(std::ostream *out, const Recording &recording,
 	const char *rejection_reason = accepted ? nullptr :
 		(snapshot.estimated_bpm <= 0.0f ? "no_display_estimate" : "below_display_confidence");
 	*out << std::fixed << std::setprecision(6)
-	     << "{\"recording_id\":\"" << json_escape(recording.id) << "\",\"frame_index\":" << frame_index
+	     << "{\"recording_id\":\"" << json_escape(recording.id) << "\",\"cadence\":\"" << cadence
+	     << "\",\"frame_index\":" << frame_index
 	     << ",\"offset_seconds\":" << offset_seconds << ",\"expected_bpm\":" << expected_bpm
 	     << ",\"raw_bpm\":" << snapshot.estimated_bpm << ",\"confidence\":" << snapshot.bpm_confidence
 	     << ",\"accepted\":" << (accepted ? "true" : "false") << ",\"rejection_reason\":";
@@ -1181,6 +1182,7 @@ void write_tempo_frame_diagnostic(std::ostream *out, const Recording &recording,
 		if (index != 0)
 			*out << ',';
 		*out << "{\"bpm\":" << candidate.bpm << ",\"score\":" << candidate.score
+		     << ",\"label_probe\":false"
 		     << ",\"adjacent_score\":" << candidate.adjacent_score << ",\"body_score\":"
 		     << candidate.body_score << ",\"adjacent_body_score\":" << candidate.adjacent_body_score
 		     << ",\"phase_score\":" << candidate.phase_score << ",\"phase_locked_score\":"
@@ -1217,11 +1219,13 @@ bool measure_maestro_tempo(const Recording &recording, double max_seconds, float
 
 	mao::AnalysisEngine engine;
 	mao::AnalysisSettings settings = mao_test::default_settings();
+	const bool live_cadence = env_truthy("MUSIC_ANALYZER_MAESTRO_BPM_LIVE_CADENCE");
+	const char *cadence = live_cadence ? "live" : "offline";
 	settings.sample_rate = recording.sample_rate;
 	settings.analysis_interval_seconds =
 		static_cast<float>(mao_test::Buffer{}.size()) / static_cast<float>(recording.sample_rate);
 	settings.input_mode = mao::AnalysisInputMode::FullMix;
-	settings.tempo_debug_probe_bpm = static_cast<int>(std::lround(expected));
+	// Expected BPM is used only for scoring; never inject it into detector candidates.
 
 	mao_test::Buffer buffer = {};
 	const uint64_t first_center = static_cast<uint64_t>(std::llround(start_seconds * recording.sample_rate)) +
@@ -1229,7 +1233,6 @@ bool measure_maestro_tempo(const Recording &recording, double max_seconds, float
 	const uint64_t last_center = static_cast<uint64_t>(std::floor(end_seconds * recording.sample_rate));
 	mao::AnalysisSnapshot snapshot = {};
 	std::size_t frame_index = 0;
-	const bool live_cadence = env_truthy("MUSIC_ANALYZER_MAESTRO_BPM_LIVE_CADENCE");
 	if (live_cadence) {
 		// Match StandaloneAnalyzer: every 50 ms, feed the latest 100 ms of PCM,
 		// including initial zero padding. Every sample is from the current past.
@@ -1254,8 +1257,8 @@ bool measure_maestro_tempo(const Recording &recording, double max_seconds, float
 			snapshot = engine.analyze(window.data(), window.size(), settings, "live BPM audit", 0);
 			const double offset_seconds =
 				static_cast<double>(offset + hop / 2) / recording.sample_rate - start_seconds;
-			write_tempo_frame_diagnostic(frame_diagnostics, recording, frame_index++, offset_seconds,
-						      expected, confidence_floor, snapshot);
+			write_tempo_frame_diagnostic(frame_diagnostics, recording, cadence, frame_index++,
+						      offset_seconds, expected, confidence_floor, snapshot);
 		}
 	} else for (uint64_t center = first_center;
 	     center + buffer.size() / 2 <= last_center; center += buffer.size()) {
@@ -1268,7 +1271,7 @@ bool measure_maestro_tempo(const Recording &recording, double max_seconds, float
 		}
 		snapshot = engine.analyze(buffer.data(), buffer.size(), settings, "MAESTRO piano tempo", 0);
 		const double offset_seconds = static_cast<double>(center) / recording.sample_rate - start_seconds;
-		write_tempo_frame_diagnostic(frame_diagnostics, recording, frame_index++, offset_seconds,
+		write_tempo_frame_diagnostic(frame_diagnostics, recording, cadence, frame_index++, offset_seconds,
 					      expected, confidence_floor, snapshot);
 	}
 

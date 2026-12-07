@@ -52,10 +52,21 @@ class MeasureBpmAudioFixturesTest(unittest.TestCase):
         self.assertEqual(discovered, [("FiloBass", fixture)])
         self.assertEqual(directly_discovered, [("FiloBass", fixture)])
 
+    def test_fixture_discovery_labels_generic_tempo_fixture_directory(self):
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            fixture = Path(temporary_directory) / "candombe" / "tempo-fixture"
+            fixture.mkdir(parents=True)
+            (fixture / "maestro-v3.0.0.csv").touch()
+
+            discovered = MODULE.collect_fixtures([], [fixture])
+
+        self.assertEqual(discovered, [("Candombe", fixture)])
+
     def test_frame_diagnostics_validate_gates_and_candidates(self):
         rows = [
             {
                 "recording_id": "a.wav",
+                "cadence": "live",
                 "frame_index": 0,
                 "offset_seconds": 0.05,
                 "expected_bpm": 120.0,
@@ -63,10 +74,14 @@ class MeasureBpmAudioFixturesTest(unittest.TestCase):
                 "confidence": 0.3,
                 "accepted": False,
                 "rejection_reason": "below_display_confidence",
-                "candidates": [{"bpm": 120, "score": 1.2}],
+                "candidates": [
+                    {"bpm": 120, "score": 1.2, "label_probe": True},
+                    {"bpm": 121, "score": 1.0, "label_probe": False},
+                ],
             },
             {
                 "recording_id": "b.wav",
+                "cadence": "live",
                 "frame_index": 0,
                 "offset_seconds": 0.05,
                 "expected_bpm": 90.0,
@@ -81,14 +96,49 @@ class MeasureBpmAudioFixturesTest(unittest.TestCase):
             diagnostics = Path(temporary_directory) / "frames.jsonl"
             diagnostics.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
 
-            frame_count, gates, candidate_bpms = MODULE.validate_frame_diagnostics(
-                diagnostics, {"a.wav", "b.wav"}
+            frame_count, gates, candidate_bpms, dominant_candidates = MODULE.validate_frame_diagnostics(
+                diagnostics, {"a.wav", "b.wav"}, "live"
             )
 
         self.assertEqual(frame_count, 2)
         self.assertEqual(gates["below_display_confidence"], 1)
         self.assertEqual(gates["no_display_estimate"], 1)
-        self.assertEqual(candidate_bpms[120], 1)
+        self.assertEqual(candidate_bpms[121], 1)
+        self.assertNotIn(120, candidate_bpms)
+        self.assertEqual(dominant_candidates, {"a.wav": 121})
+
+    def test_cadence_configuration_is_explicit(self):
+        environment = {}
+        MODULE.configure_cadence(environment, "offline")
+        self.assertEqual(environment["MUSIC_ANALYZER_MAESTRO_BPM_LIVE_CADENCE"], "0")
+        MODULE.configure_cadence(environment, "live")
+        self.assertEqual(environment["MUSIC_ANALYZER_MAESTRO_BPM_LIVE_CADENCE"], "1")
+
+    def test_runner_defaults_to_compatible_offline_cadence(self):
+        parser = MODULE.argparse.ArgumentParser()
+        MODULE._configure_parser(parser)
+        args = parser.parse_args(["--binary", "analyzer_maestro"])
+        self.assertEqual(args.cadences, ["offline"])
+
+    def test_candidate_tempo_aliases_are_classified(self):
+        self.assertEqual(MODULE.classify_candidate_tempo(120.0, 121), "same")
+        self.assertEqual(MODULE.classify_candidate_tempo(120.0, 60), "half")
+        self.assertEqual(MODULE.classify_candidate_tempo(120.0, 180), "three_halves")
+        self.assertEqual(MODULE.classify_candidate_tempo(120.0, 99), "other")
+
+    def test_candidate_alias_summary_counts_missing_candidates(self):
+        plans = {
+            "same.wav": MODULE.TempoPlan(120.0, 10.0),
+            "three-halves.wav": MODULE.TempoPlan(90.0, 10.0),
+            "missing.wav": MODULE.TempoPlan(100.0, 10.0),
+        }
+        relationships = MODULE.summarize_candidate_aliases(
+            {"same.wav": 120, "three-halves.wav": 135}, plans, set(plans), 8.0
+        )
+
+        self.assertEqual(relationships["same"], 1)
+        self.assertEqual(relationships["three_halves"], 1)
+        self.assertEqual(relationships["no_candidate"], 1)
 
     def test_no_estimate_rows_remain_in_measured_denominator(self):
         rows = MODULE.parse_diagnostic_lines(

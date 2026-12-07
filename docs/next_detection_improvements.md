@@ -194,3 +194,42 @@ and 185 BPM. The next detector experiment should explain these candidate/label
 mismatches or improve candidate confidence on held-out tracks; repeating a
 longer-window-only trial or lowering the confidence floor has no supporting
 evidence.
+
+# Paired offline/live BPM cadence and candidate audit (2026-12-07)
+
+`make measure-bpm-audio-fixtures` now evaluates the same five stratified labeled
+recordings per usable fixture at 3, 6 and 10 seconds in both offline and live
+cadence. Offline planning chooses the IDs once from the longest requested
+window, and every mode/window run must return that same set. The live replay
+uses the analyzer's 50 ms hop and 100 ms input window. Frame diagnostics name
+their cadence, and the harness no longer inserts the ground-truth tempo as a
+debug candidate; candidates are explicitly marked `label_probe: false`.
+
+The matched run covered Ballroom, GTZAN-Rhythm, Candombe and FiloBass: 20
+recordings, three windows and two cadences (120 recording/window evaluations).
+Kraisler was skipped because no recording qualified for the requested 10-second
+window. Every fixture reported 0/5 within 8 BPM for every cadence and window,
+so every combined group was 0/20. Offline GTZAN at 10 seconds had one displayed
+estimate, missing by 8.59 BPM; Candombe offline at 6 seconds had one displayed
+estimate, missing by 31.38 BPM. The other recording-level estimates were
+suppressed. Live cadence therefore does not fix the missing-BPM behavior.
+
+The following counts classify each selected recording's most frequent leading
+detector candidate over the 10-second frames, within 8 BPM of the labeled tempo.
+This candidate-only audit excludes injected label probes and is not a displayed
+estimate or a successful hit.
+
+| Fixture | Offline candidate/label relationship | Live candidate/label relationship |
+| --- | --- | --- |
+| Ballroom | same 2, other 3 | same 4, 2/3 1 |
+| GTZAN-Rhythm | same 1, 2x 1, 4/3 1, other 2 | same 1, 3/2 2, other 2 |
+| Candombe | same 2, other 3 | same 4, other 1 |
+| FiloBass | same 1, 3/2 1, 4/3 2, other 1 | same 1, 2/3 1, other 3 |
+| Total | same 6, 2x 1, 3/2 1, 4/3 3, other 9 | same 10, 2/3 2, 3/2 2, other 6 |
+
+Live 10-second candidates match the label more often (10/20 versus 6/20), but
+the final estimates remain 0/20 within tolerance. This is not sufficient
+evidence to change ranking, alias resolution or the display confidence floor;
+the disabled alias-sensitive paths and prior rejected confidence-floor trial
+should stay disabled. The JSONL evidence is in
+`build/bpm-cadence-comparison/`.

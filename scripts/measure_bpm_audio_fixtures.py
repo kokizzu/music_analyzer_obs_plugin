@@ -23,6 +23,16 @@ DIAGNOSTIC = re.compile(
     r"\tconfidence=([0-9.]+).*?\terror=([0-9.]+)\tstatus=([^\t]+)"
 )
 TEMPO_BANDS = ("slow", "medium", "fast")
+CADENCE_MODES = ("offline", "live")
+TEMPO_ALIAS_RATIOS = (
+    ("same", 1.0),
+    ("half", 0.5),
+    ("double", 2.0),
+    ("two_thirds", 2.0 / 3.0),
+    ("three_halves", 1.5),
+    ("three_quarters", 0.75),
+    ("four_thirds", 4.0 / 3.0),
+)
 
 
 class TempoPlan(NamedTuple):
@@ -74,6 +84,21 @@ def _tempo_band(expected_bpm: float) -> str:
     if expected_bpm < 130.0:
         return "medium"
     return "fast"
+
+
+def configure_cadence(environment: dict[str, str], cadence: str) -> None:
+    if cadence not in CADENCE_MODES:
+        raise ValueError(f"unsupported BPM cadence: {cadence}")
+    environment["MUSIC_ANALYZER_MAESTRO_BPM_LIVE_CADENCE"] = "1" if cadence == "live" else "0"
+
+
+def classify_candidate_tempo(expected_bpm: float, candidate_bpm: int, tolerance: float = 8.0) -> str:
+    if expected_bpm <= 0.0 or candidate_bpm <= 0:
+        return "no_candidate"
+    for relationship, ratio in TEMPO_ALIAS_RATIOS:
+        if abs(candidate_bpm - expected_bpm * ratio) <= tolerance:
+            return relationship
+    return "other"
 
 
 def select_stratified_recording_ids(
@@ -138,7 +163,7 @@ def summarize_measurements(rows: list[Measurement]) -> MeasurementSummary:
 
 
 def _guess_fixture_label(root: Path) -> str:
-    name = root.name.lower()
+    name = f"{root.parent.name} {root.name}".lower()
     aliases = (
         ("ballroom", "Ballroom"),
         ("gtzan", "GTZAN-Rhythm"),
@@ -172,11 +197,12 @@ def collect_fixtures(
             manifests.append(direct_manifest)
         for manifest in manifests:
             root = manifest.parent
-            if not root.name.endswith("-tempo-fixture"):
+            label = _guess_fixture_label(root)
+            if not root.name.endswith("-tempo-fixture") and label == root.name:
                 continue
             resolved = root.resolve()
             if resolved not in seen:
-                discovered.append((_guess_fixture_label(root), root))
+                discovered.append((label, root))
                 seen.add(resolved)
     used_labels = {label for label, _ in fixtures}
     for label, root in sorted(discovered, key=lambda item: (item[0].lower(), str(item[1]))):
@@ -188,11 +214,12 @@ def collect_fixtures(
 
 
 def validate_frame_diagnostics(
-    path: Path, expected_ids: set[str]
-) -> tuple[int, Counter[str], Counter[int]]:
+    path: Path, expected_ids: set[str], expected_cadence: str
+) -> tuple[int, Counter[str], Counter[int], dict[str, int]]:
     frame_count = 0
     rejection_counts: Counter[str] = Counter()
     leading_candidate_bpms: Counter[int] = Counter()
+    candidate_votes: dict[str, Counter[int]] = {}
     found_ids: set[str] = set()
     with path.open(encoding="utf-8") as source:
         for line_number, line in enumerate(source, start=1):
@@ -202,6 +229,7 @@ def validate_frame_diagnostics(
                 raise ValueError(f"invalid JSONL at {path}:{line_number}: {error}") from error
             required = {
                 "recording_id",
+                "cadence",
                 "frame_index",
                 "offset_seconds",
                 "expected_bpm",
@@ -214,26 +242,61 @@ def validate_frame_diagnostics(
             missing = required - row.keys()
             if missing:
                 raise ValueError(f"missing diagnostic keys in {path}:{line_number}: {sorted(missing)}")
+            if row["cadence"] != expected_cadence:
+                raise ValueError(f"unexpected cadence in {path}:{line_number}: {row['cadence']}")
             if not isinstance(row["candidates"], list):
                 raise ValueError(f"candidates must be an array in {path}:{line_number}")
             for candidate in row["candidates"]:
-                if not isinstance(candidate, dict) or "bpm" not in candidate or "score" not in candidate:
+                if (
+                    not isinstance(candidate, dict)
+                    or "bpm" not in candidate
+                    or "score" not in candidate
+                    or not isinstance(candidate.get("label_probe", False), bool)
+                ):
                     raise ValueError(f"malformed candidate in {path}:{line_number}")
             frame_count += 1
             found_ids.add(row["recording_id"])
             reason = row["rejection_reason"] or "accepted"
             rejection_counts[reason] += 1
-            if row["candidates"]:
-                leading_candidate_bpms[int(row["candidates"][0]["bpm"])] += 1
+            leading_candidate = next(
+                (candidate for candidate in row["candidates"] if not candidate.get("label_probe", False)),
+                None,
+            )
+            if leading_candidate:
+                bpm = int(leading_candidate["bpm"])
+                leading_candidate_bpms[bpm] += 1
+                candidate_votes.setdefault(row["recording_id"], Counter())[bpm] += 1
     if not expected_ids.issubset(found_ids):
         missing = sorted(expected_ids - found_ids)
         raise ValueError(f"frame diagnostics omit selected recordings: {', '.join(missing)}")
     if frame_count == 0:
         raise ValueError(f"frame diagnostics are empty: {path}")
-    return frame_count, rejection_counts, leading_candidate_bpms
+    dominant_candidates = {
+        recording_id: votes.most_common(1)[0][0]
+        for recording_id, votes in candidate_votes.items()
+        if votes
+    }
+    return frame_count, rejection_counts, leading_candidate_bpms, dominant_candidates
 
 
-def _base_environment(root: Path, scan_recordings: int, tolerance: int) -> dict[str, str]:
+def summarize_candidate_aliases(
+    dominant_candidates: dict[str, int], plans: dict[str, TempoPlan], expected_ids: set[str], tolerance: float
+) -> Counter[str]:
+    relationships: Counter[str] = Counter()
+    for recording_id in expected_ids:
+        candidate_bpm = dominant_candidates.get(recording_id)
+        relationship = (
+            classify_candidate_tempo(plans[recording_id].expected_bpm, candidate_bpm, tolerance)
+            if candidate_bpm is not None
+            else "no_candidate"
+        )
+        relationships[relationship] += 1
+    return relationships
+
+
+def _base_environment(
+    root: Path, scan_recordings: int, tolerance: int, cadence: str
+) -> dict[str, str]:
     env = os.environ.copy()
     env.update(
         {
@@ -251,6 +314,7 @@ def _base_environment(root: Path, scan_recordings: int, tolerance: int) -> dict[
             "MUSIC_ANALYZER_MAESTRO_BPM_TOLERANCE": str(tolerance),
         }
     )
+    configure_cadence(env, cadence)
     return env
 
 
@@ -271,6 +335,7 @@ def _configure_parser(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--scan-recordings", type=int, default=100)
     parser.add_argument("--max-seconds", type=int, default=3)
     parser.add_argument("--sweep-windows", type=int, nargs="+")
+    parser.add_argument("--cadences", type=str, nargs="+", choices=CADENCE_MODES, default=["offline"])
     parser.add_argument("--tolerance", type=int, default=8)
     parser.add_argument("--min-pass-percent", type=int, default=0)
     parser.add_argument("--diagnostics-dir", type=Path)
@@ -299,7 +364,7 @@ def main(argv: list[str] | None = None) -> int:
             print(f"{label}: missing local labeled fixture: {manifest}", file=sys.stderr)
             return 2
 
-        plan_env = _base_environment(root, args.scan_recordings, args.tolerance)
+        plan_env = _base_environment(root, args.scan_recordings, args.tolerance, "offline")
         plan_env["MUSIC_ANALYZER_MAESTRO_BPM_MAX_SECONDS"] = str(max(windows))
         plan_env["MUSIC_ANALYZER_MAESTRO_PLAN_TEMPO"] = "1"
         plan_result = _run(args.binary, plan_env)
@@ -349,89 +414,100 @@ def main(argv: list[str] | None = None) -> int:
             )
         )
 
-        for window in windows:
-            env = _base_environment(root, args.scan_recordings, args.tolerance)
-            env.update(
-                {
-                    "MUSIC_ANALYZER_MAESTRO_BPM_MAX_SECONDS": str(window),
-                    "MUSIC_ANALYZER_MAESTRO_TEMPO_RECORDING_IDS": "\n".join(selected_ids),
-                    "MUSIC_ANALYZER_MAESTRO_REQUIRED_TEMPO_RECORDINGS": str(len(selected_ids)),
-                }
-            )
-            diagnostic_path = None
-            if args.diagnostics_dir:
-                diagnostic_path = args.diagnostics_dir / f"{_safe_label(label)}_{window}s.jsonl"
-                env["MUSIC_ANALYZER_MAESTRO_BPM_FRAME_DIAGNOSTICS"] = str(diagnostic_path)
-            result = _run(args.binary, env)
-            output = result.stdout + result.stderr
-            if result.returncode != 0:
-                print(output, end="" if output.endswith("\n") else "\n")
-                print(f"{label} ({window}s): analyzer exited with {result.returncode}", file=sys.stderr)
-                return result.returncode
-            summary_match = SUMMARY.search(output)
-            if not summary_match:
-                print(output, end="" if output.endswith("\n") else "\n")
-                print(f"{label} ({window}s): BPM summary line was missing", file=sys.stderr)
-                return 1
-            cpp_hits, cpp_measured, cpp_no_estimate, _, _ = summary_match.groups()
-            rows = parse_diagnostic_lines(output)
-            stats = summarize_measurements(rows)
-            row_ids = {row.recording_id for row in rows}
-            if row_ids != expected_ids or len(rows) != len(selected_ids):
-                missing = sorted(expected_ids - row_ids)
-                unexpected = sorted(row_ids - expected_ids)
-                print(
-                    f"{label} ({window}s): selected recording mismatch; "
-                    f"missing={missing}, unexpected={unexpected}, rows={len(rows)}",
-                    file=sys.stderr,
+        for cadence in args.cadences:
+            for window in windows:
+                env = _base_environment(root, args.scan_recordings, args.tolerance, cadence)
+                env.update(
+                    {
+                        "MUSIC_ANALYZER_MAESTRO_BPM_MAX_SECONDS": str(window),
+                        "MUSIC_ANALYZER_MAESTRO_TEMPO_RECORDING_IDS": "\n".join(selected_ids),
+                        "MUSIC_ANALYZER_MAESTRO_REQUIRED_TEMPO_RECORDINGS": str(len(selected_ids)),
+                    }
                 )
-                return 1
-            if stats.hits != int(cpp_hits) or stats.measured != int(cpp_measured):
-                print(f"{label} ({window}s): parsed diagnostics disagree with analyzer summary", file=sys.stderr)
-                return 1
-            if stats.no_estimate != int(cpp_no_estimate):
-                print(f"{label} ({window}s): no-estimate diagnostics disagree with analyzer summary", file=sys.stderr)
-                return 1
-            if stats.measured < fixture_required:
-                print(
-                    f"{label} ({window}s): expected at least {fixture_required} recordings, "
-                    f"measured {stats.measured}",
-                    file=sys.stderr,
-                )
-                return 1
-            pass_percent = stats.hits * 100.0 / stats.measured if stats.measured else 0.0
-            print(
-                f"{window}s: {stats.hits}/{stats.measured} within {args.tolerance} BPM; "
-                f"{stats.no_estimate} suppressed estimates counted as misses; "
-                f"mean abs error on estimates {stats.mean_estimate_error:.2f}, "
-                f"max {stats.max_estimate_error:.2f}; hit rate {pass_percent:.1f}%"
-            )
-            if pass_percent < args.min_pass_percent:
-                print(
-                    f"{label} ({window}s): hit rate {pass_percent:.1f}% is below "
-                    f"required {args.min_pass_percent}%",
-                    file=sys.stderr,
-                )
-                return 1
-            if diagnostic_path:
-                try:
-                    frame_count, rejection_counts, candidate_bpms = validate_frame_diagnostics(
-                        diagnostic_path, expected_ids
-                    )
-                except (OSError, ValueError) as error:
-                    print(f"{label} ({window}s): {error}", file=sys.stderr)
+                diagnostic_path = None
+                if args.diagnostics_dir:
+                    diagnostic_path = args.diagnostics_dir / f"{_safe_label(label)}_{cadence}_{window}s.jsonl"
+                    env["MUSIC_ANALYZER_MAESTRO_BPM_FRAME_DIAGNOSTICS"] = str(diagnostic_path)
+                result = _run(args.binary, env)
+                output = result.stdout + result.stderr
+                if result.returncode != 0:
+                    print(output, end="" if output.endswith("\n") else "\n")
+                    print(f"{label} ({cadence}/{window}s): analyzer exited with {result.returncode}", file=sys.stderr)
+                    return result.returncode
+                summary_match = SUMMARY.search(output)
+                if not summary_match:
+                    print(output, end="" if output.endswith("\n") else "\n")
+                    print(f"{label} ({cadence}/{window}s): BPM summary line was missing", file=sys.stderr)
                     return 1
-                gate_summary = ", ".join(
-                    f"{reason}={count}" for reason, count in sorted(rejection_counts.items())
-                )
-                candidate_summary = ", ".join(
-                    f"{bpm} BPM={count} frames"
-                    for bpm, count in candidate_bpms.most_common(5)
-                ) or "no candidates"
+                cpp_hits, cpp_measured, cpp_no_estimate, _, _ = summary_match.groups()
+                rows = parse_diagnostic_lines(output)
+                stats = summarize_measurements(rows)
+                row_ids = {row.recording_id for row in rows}
+                if row_ids != expected_ids or len(rows) != len(selected_ids):
+                    missing = sorted(expected_ids - row_ids)
+                    unexpected = sorted(row_ids - expected_ids)
+                    print(
+                        f"{label} ({cadence}/{window}s): selected recording mismatch; "
+                        f"missing={missing}, unexpected={unexpected}, rows={len(rows)}",
+                        file=sys.stderr,
+                    )
+                    return 1
+                if stats.hits != int(cpp_hits) or stats.measured != int(cpp_measured):
+                    print(f"{label} ({cadence}/{window}s): parsed diagnostics disagree with analyzer summary", file=sys.stderr)
+                    return 1
+                if stats.no_estimate != int(cpp_no_estimate):
+                    print(f"{label} ({cadence}/{window}s): no-estimate diagnostics disagree with analyzer summary", file=sys.stderr)
+                    return 1
+                if stats.measured < fixture_required:
+                    print(
+                        f"{label} ({cadence}/{window}s): expected at least {fixture_required} recordings, "
+                        f"measured {stats.measured}",
+                        file=sys.stderr,
+                    )
+                    return 1
+                pass_percent = stats.hits * 100.0 / stats.measured if stats.measured else 0.0
                 print(
-                    f"frame diagnostics: {diagnostic_path} ({frame_count} frames; "
-                    f"gates: {gate_summary}; leading candidates: {candidate_summary})"
+                    f"{cadence}/{window}s: {stats.hits}/{stats.measured} within {args.tolerance} BPM; "
+                    f"{stats.no_estimate} suppressed estimates counted as misses; "
+                    f"mean abs error on estimates {stats.mean_estimate_error:.2f}, "
+                    f"max {stats.max_estimate_error:.2f}; hit rate {pass_percent:.1f}%"
                 )
+                if pass_percent < args.min_pass_percent:
+                    print(
+                        f"{label} ({cadence}/{window}s): hit rate {pass_percent:.1f}% is below "
+                        f"required {args.min_pass_percent}%",
+                        file=sys.stderr,
+                    )
+                    return 1
+                if diagnostic_path:
+                    try:
+                        frame_count, rejection_counts, candidate_bpms, dominant_candidates = (
+                            validate_frame_diagnostics(diagnostic_path, expected_ids, cadence)
+                        )
+                    except (OSError, ValueError) as error:
+                        print(f"{label} ({cadence}/{window}s): {error}", file=sys.stderr)
+                        return 1
+                    gate_summary = ", ".join(
+                        f"{reason}={count}" for reason, count in sorted(rejection_counts.items())
+                    )
+                    candidate_summary = ", ".join(
+                        f"{bpm} BPM={count} frames"
+                        for bpm, count in candidate_bpms.most_common(5)
+                    ) or "no candidates"
+                    alias_counts = summarize_candidate_aliases(
+                        dominant_candidates, plans, expected_ids, args.tolerance
+                    )
+                    alias_summary = ", ".join(
+                        f"{name}={alias_counts[name]}/{len(expected_ids)}"
+                        for name, _ in TEMPO_ALIAS_RATIOS
+                    )
+                    alias_summary += f", other={alias_counts['other']}/{len(expected_ids)}"
+                    alias_summary += f", no-candidate={alias_counts['no_candidate']}/{len(expected_ids)}"
+                    print(
+                        f"frame diagnostics: {diagnostic_path} ({frame_count} frames; "
+                        f"gates: {gate_summary}; leading candidates: {candidate_summary})"
+                    )
+                    print(f"dominant candidate/label aliases by recording: {alias_summary}")
     return 0
 
 

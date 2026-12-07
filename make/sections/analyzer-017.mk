@@ -21,7 +21,7 @@ test-analyzer-internal-offline: $(ANALYZER_OFFLINE_BUILD_DIR)/analyzer_internal 
 	python3 scripts/run_analyzer_smoke_offline.py "$(ANALYZER_OFFLINE_BUILD_DIR)/analyzer_internal"
 
 measure-bpm-audio-fixtures: $(ANALYZER_OFFLINE_BUILD_DIR)/analyzer_maestro scripts/measure_bpm_audio_fixtures.py
-	python3 scripts/measure_bpm_audio_fixtures.py --binary "$(ANALYZER_OFFLINE_BUILD_DIR)/analyzer_maestro" --fixture "Ballroom=$(BALLROOM_TEMPO_FIXTURE_DIR)" --fixture "GTZAN-Rhythm=$(GTZAN_RHYTHM_TEMPO_FIXTURE_DIR)" --discover-under "$(BUILD_DIR)" --discover-under "$(CANDOMBE_TEMPO_FIXTURE_DIR)" --discover-under "$(FILOBASS_TEMPO_FIXTURE_DIR)" --discover-under "$(KRAISLER_TEMPO_FIXTURE_DIR)" --required-recordings 5 --scan-recordings 20 --sweep-windows 3 6 10 --tolerance 8 --min-pass-percent 0 --diagnostics-dir "$(BUILD_DIR)/bpm-frame-diagnostics"
+	python3 scripts/measure_bpm_audio_fixtures.py --binary "$(ANALYZER_OFFLINE_BUILD_DIR)/analyzer_maestro" --fixture "Ballroom=$(BALLROOM_TEMPO_FIXTURE_DIR)" --fixture "GTZAN-Rhythm=$(GTZAN_RHYTHM_TEMPO_FIXTURE_DIR)" --discover-under "$(BUILD_DIR)" --discover-under "$(CANDOMBE_TEMPO_FIXTURE_DIR)" --discover-under "$(FILOBASS_TEMPO_FIXTURE_DIR)" --discover-under "$(KRAISLER_TEMPO_FIXTURE_DIR)" --required-recordings 5 --scan-recordings 20 --sweep-windows 3 6 10 --cadences offline live --tolerance 8 --min-pass-percent 0 --diagnostics-dir "$(BUILD_DIR)/bpm-cadence-comparison"
 
 test-measure-bpm-audio-fixtures-script: tests/test_measure_bpm_audio_fixtures.py scripts/measure_bpm_audio_fixtures.py
 	$(PYTHON) tests/test_measure_bpm_audio_fixtures.py

@@ -18,7 +18,7 @@ PATHS = (
     "tests/analyzer_maestro.cpp",
     "tests/test_measure_bpm_audio_fixtures.py",
 )
-MESSAGE = "test(analyzer): audit matched-window BPM fixtures"
+MESSAGE = "test(analyzer): compare live and offline BPM cadence"
 
 
 def git(*args: str, check: bool = True) -> str:
