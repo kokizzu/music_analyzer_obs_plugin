@@ -1,5 +1,9 @@
 # Optional model support, runtime configuration, and Windows capture checks.
 
+.PHONY: run-standalone
+run-standalone: $(STANDALONE_BIN) scripts/run_with_duration.sh
+	$(RUN_WITH_DURATION) standalone $(STANDALONE_BIN)
+
 $(BUILD_DIR)/standalone.o $(BUILD_DIR)/standalone_bass_guitar.o: src/runtime_ini.hpp src/windows_input_capture.hpp src/capture_queue.hpp
 
 $(BUILD_DIR)/standalone_basic_pitch.o: src/standalone.cpp src/analyzer.hpp src/visualizer_renderer.hpp src/runtime_ini.hpp src/windows_input_capture.hpp src/capture_queue.hpp src/windows_hardware_control.hpp $(APP_ICON_HEADER) $(SDL2_DEP) scripts/run_with_duration.sh FORCE | $(BUILD_DIR)
