@@ -15,6 +15,17 @@ optionally double-quoted. Relative input/model paths retain existing application
 path semantics. Comments occupy their own line starting with `;` or `#`.
 Invalid/unknown entries produce warnings and retain the prior/default value.
 
+On Linux, standalone stderr is appended to
+`$XDG_DATA_HOME/kokizzu/music_analyzer_obs_plugin/standalone.log`, or
+`~/.local/share/kokizzu/music_analyzer_obs_plugin/standalone.log` when
+`XDG_DATA_HOME` is unset. Other non-Windows builds use SDL's platform
+preference directory. The launcher prints the resolved log path before
+redirecting diagnostics. Each run records its start and exit code; the next
+launch warns when the previous run has no exit record, which can indicate a
+crash or forced termination. If the log directory is unavailable, the
+application continues with diagnostics on stderr. Windows keeps its existing
+`.log` beside the executable.
+
 OBS uses its module configuration directory instead: typically
 `~/.config/obs-studio/plugin_config/music-analyzer-obs/MusicAnalyzer.ini` on Linux.
 Use `[obs_filter]` for filter properties and `[obs_overlay]` for overlay properties.

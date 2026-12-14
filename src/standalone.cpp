@@ -84,6 +84,60 @@ constexpr float kStandaloneIdleAnalysisSeconds = 1.0f;
 constexpr float kStandaloneIdleFrameSeconds = 0.5f;
 constexpr float kRuntimeMetricsIntervalSeconds = 1.0f;
 
+#if !defined(_WIN32)
+void open_portable_diagnostic_log()
+{
+	char *preference_path = SDL_GetPrefPath("kokizzu", "music_analyzer_obs_plugin");
+	if (!preference_path) {
+		std::fprintf(stderr, "Cannot resolve standalone diagnostic directory: %s\n", SDL_GetError());
+		return;
+	}
+	const std::string log_path = std::string(preference_path) + "standalone.log";
+	SDL_free(preference_path);
+
+	bool previous_run_incomplete = false;
+	if (FILE *previous_log = std::fopen(log_path.c_str(), "rb")) {
+		constexpr long kDiagnosticTailBytes = 65536;
+		std::array<char, kDiagnosticTailBytes> tail = {};
+		if (std::fseek(previous_log, 0, SEEK_END) == 0) {
+			const long file_size = std::ftell(previous_log);
+			const long offset = file_size > kDiagnosticTailBytes ? file_size - kDiagnosticTailBytes : 0;
+			if (file_size >= 0 && std::fseek(previous_log, offset, SEEK_SET) == 0) {
+				const std::size_t bytes_read = std::fread(tail.data(), 1, tail.size(), previous_log);
+				const std::string previous_text(tail.data(), bytes_read);
+				const std::size_t last_start = previous_text.rfind("=== standalone run started");
+				const std::size_t last_exit = previous_text.rfind("standalone exit status:");
+				previous_run_incomplete = last_start != std::string::npos &&
+					(last_exit == std::string::npos || last_start > last_exit);
+			}
+		}
+		std::fclose(previous_log);
+	}
+
+	FILE *log = std::fopen(log_path.c_str(), "ab");
+	if (!log) {
+		std::fprintf(stderr, "Cannot open standalone diagnostic log '%s': %s\n",
+			     log_path.c_str(), std::strerror(errno));
+		return;
+	}
+	std::fprintf(stderr, "standalone diagnostics are being written to %s\n", log_path.c_str());
+	if (dup2(fileno(log), STDERR_FILENO) == -1) {
+		std::fprintf(stderr, "Cannot redirect standalone diagnostics to '%s': %s\n",
+			     log_path.c_str(), std::strerror(errno));
+		std::fclose(log);
+		return;
+	}
+	std::fclose(log);
+	setvbuf(stderr, nullptr, _IONBF, 0);
+	std::fprintf(stderr, "\n=== standalone run started pid=%lu version=%s ===\n",
+		     static_cast<unsigned long>(getpid()), MAO_STANDALONE_VERSION);
+	std::fprintf(stderr, "standalone diagnostic log: %s\n", log_path.c_str());
+	if (previous_run_incomplete)
+		std::fprintf(stderr,
+			     "previous standalone run ended without an exit record; it may have crashed or been force-terminated\n");
+}
+#endif
+
 #if defined(_WIN32)
 void open_windows_diagnostic_log()
 {
@@ -2040,11 +2094,8 @@ int root_pitch_class_for_hardware(const mao::AnalysisSnapshot &snapshot)
 
 } // namespace
 
-int main(int argc, char **argv)
+int run_standalone(int argc, char **argv)
 {
-#if defined(_WIN32)
-	open_windows_diagnostic_log();
-#endif
 	Options options;
 	load_runtime_options(options);
 	if (!parse_options(argc, argv, &options)) {
@@ -2564,4 +2615,16 @@ int main(int argc, char **argv)
 	hardware.stop();
 	std::fprintf(stderr, "standalone shutdown: uptime_ms=%u source=%s\n", SDL_GetTicks(), options.source_name.c_str());
 	return 0;
+}
+
+int main(int argc, char **argv)
+{
+#if defined(_WIN32)
+	open_windows_diagnostic_log();
+#else
+	open_portable_diagnostic_log();
+#endif
+	const int exit_status = run_standalone(argc, argv);
+	std::fprintf(stderr, "standalone exit status: %d\n", exit_status);
+	return exit_status;
 }
