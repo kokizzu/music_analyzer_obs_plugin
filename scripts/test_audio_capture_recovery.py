@@ -18,6 +18,13 @@ def main() -> int:
     android = android_path.read_text(encoding="utf-8")
 
     for fragment in (
+        '"standalone_audio_recovery.hpp"',
+        "active_sdl_capture_was_removed",
+        "audio device removed; attempting selected-source recovery",
+        "SDL audio device added; retrying source recovery",
+        "audio source recovery retry in",
+        "SDL capture stopped; scheduling selected-source recovery",
+        "Pulse/PipeWire monitor stream ended; attempting recovery",
         "bool loopback_reconnect_pending = false;",
         "open_live_source(live_source_index)",
         "WASAPI speaker loopback lost; attempting automatic recovery",

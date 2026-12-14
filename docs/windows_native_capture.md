@@ -34,3 +34,17 @@ Verification targets:
 - `make test-quiet-audio-default`: quiet defaults and retained device-event logging.
 - `make test-quiet-audio-runtime`: both Windows binaries process fixture audio
   under Wine, verifying quiet defaults and explicit verbose opt-in.
+
+## SDL device-change recovery
+
+When an SDL capture device is removed, the standalone clears queued audio and
+resets analyzer history. It refreshes the device list, retries the previous
+source if it is still available, then tries the preferred fallback and remaining
+sources. A stopped SDL capture is also retried. If no source opens, the app
+stays visible and retries with backoff; a later audio-device-added event causes
+an immediate retry. On Linux, the FFmpeg Pulse/PipeWire speaker monitor is
+reopened when its output device is removed or its stream ends. Windows native
+WASAPI input and loopback retain their existing endpoint recovery paths.
+
+`make test-audio-capture-recovery` includes a focused selector/order regression
+for removed-device filtering and fallback ordering.

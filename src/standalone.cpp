@@ -1,5 +1,6 @@
 #include "analyzer.hpp"
 #include "runtime_ini.hpp"
+#include "standalone_audio_recovery.hpp"
 #ifdef MAO_STANDALONE_BASS_GUITAR
 #include "app_icon_bass_guitar_rgba.hpp"
 #else
@@ -2349,6 +2350,30 @@ int run_standalone(int argc, char **argv)
 		present(&session, visualizer);
 		last_present = std::chrono::steady_clock::now();
 	};
+	bool sdl_source_reconnect_pending = false;
+	uint32_t sdl_source_reconnect_attempt = 0;
+	auto next_sdl_source_retry = std::chrono::steady_clock::now();
+	auto recover_live_source = [&]() {
+		if (file_mode || live_source_index >= live_sources.size())
+			return false;
+		const LiveAudioSource active_source = live_sources[live_source_index];
+		Options recovery_options = options;
+		recovery_options.device_name.clear();
+		live_sources = build_live_audio_sources(capture_device_names(), recovery_options);
+		if (live_sources.empty())
+			return false;
+		const std::size_t preferred_fallback = initial_live_audio_source_index(live_sources, recovery_options);
+		const auto same_source = [](const LiveAudioSource &left, const LiveAudioSource &right) {
+			return left.kind == right.kind && left.name == right.name;
+		};
+		return mao::standalone_audio::try_reopen_source(
+			live_sources, active_source, preferred_fallback, same_source,
+			[&](std::size_t index) { return open_live_source(index); });
+	};
+	auto pulse_monitor_is_active = [&]() {
+		return !file_mode && live_source_index < live_sources.size() &&
+			live_sources[live_source_index].kind == LiveAudioSourceKind::FfmpegPulseMonitor;
+	};
 
 #if defined(_WIN32)
 	bool loopback_reconnect_pending = false;
@@ -2366,6 +2391,36 @@ int run_standalone(int argc, char **argv)
 				std::fprintf(stderr, "audio device event: t=%u event=%s which=%u capture=%u active_id=%u\n",
 					SDL_GetTicks(), event.type == SDL_AUDIODEVICEADDED ? "added" : "removed",
 					event.adevice.which, static_cast<unsigned>(event.adevice.iscapture), session.capture);
+			const bool active_sdl_capture_removed = event.type == SDL_AUDIODEVICEREMOVED &&
+				mao::standalone_audio::active_sdl_capture_was_removed(
+					event.adevice.iscapture != 0, event.adevice.which, session.capture);
+			const bool active_monitor_removed = event.type == SDL_AUDIODEVICEREMOVED &&
+				!event.adevice.iscapture && pulse_monitor_is_active();
+			if (active_sdl_capture_removed || active_monitor_removed) {
+				std::fprintf(stderr, "audio device removed; attempting selected-source recovery\n");
+				const bool recovered = recover_live_source();
+				sdl_source_reconnect_pending = !recovered;
+				sdl_source_reconnect_attempt = 0;
+				next_sdl_source_retry = std::chrono::steady_clock::now() + std::chrono::milliseconds(250);
+				if (!recovered)
+					std::fprintf(stderr, "selected source recovery pending; waiting for a device or retry\n");
+				reset_visual_state();
+				window_changed = true;
+				continue;
+			}
+			if (event.type == SDL_AUDIODEVICEADDED && sdl_source_reconnect_pending) {
+				std::fprintf(stderr, "SDL audio device added; retrying source recovery\n");
+				if (recover_live_source()) {
+					sdl_source_reconnect_pending = false;
+					sdl_source_reconnect_attempt = 0;
+					reset_visual_state();
+					window_changed = true;
+				} else {
+					next_sdl_source_retry = std::chrono::steady_clock::now() + std::chrono::milliseconds(250);
+					std::fprintf(stderr, "selected source is still unavailable; retry scheduled\n");
+				}
+				continue;
+			}
 			if (event.type == SDL_QUIT)
 				running = false;
 			else if (event.type == SDL_KEYDOWN && key_requests_exit(event.key.keysym.sym))
@@ -2376,6 +2431,8 @@ int run_standalone(int argc, char **argv)
 					const std::size_t next_index = (live_source_index + attempt) % live_sources.size();
 					if (!open_live_source(next_index))
 						continue;
+					sdl_source_reconnect_pending = false;
+					sdl_source_reconnect_attempt = 0;
 #if defined(_WIN32)
 					loopback_reconnect_pending = false;
 					loopback_reconnect_attempt = 0;
@@ -2423,6 +2480,38 @@ int run_standalone(int argc, char **argv)
 			analyzer.set_runtime_metrics(process_metrics.cpu_percent, process_metrics.ram_mb);
 
 		bool snapshot_changed = false;
+		if (sdl_source_reconnect_pending && now >= next_sdl_source_retry) {
+			if (recover_live_source()) {
+				std::fprintf(stderr, "audio source recovery succeeded after retry\n");
+				sdl_source_reconnect_pending = false;
+				if (!pulse_monitor_is_active())
+					sdl_source_reconnect_attempt = 0;
+				reset_visual_state();
+				window_changed = true;
+			} else {
+				const uint32_t delay_ms =
+					mao::standalone_audio::recovery_retry_delay_ms(sdl_source_reconnect_attempt);
+				++sdl_source_reconnect_attempt;
+				next_sdl_source_retry = now + std::chrono::milliseconds(delay_ms);
+				std::fprintf(stderr, "audio source recovery retry in %u ms\n", delay_ms);
+			}
+		}
+		const auto schedule_pulse_monitor_recovery = [&](const char *reason) {
+			if (!pulse_monitor_is_active())
+				return false;
+			std::fprintf(stderr, "%s\n", reason);
+			file_input.close_input();
+			stream_fd_mode = false;
+			eof = false;
+			sdl_source_reconnect_pending = true;
+			const uint32_t delay_ms =
+				mao::standalone_audio::recovery_retry_delay_ms(sdl_source_reconnect_attempt);
+			++sdl_source_reconnect_attempt;
+			next_sdl_source_retry = now + std::chrono::milliseconds(delay_ms);
+			reset_visual_state();
+			window_changed = true;
+			return true;
+		};
 #if defined(_WIN32)
 		if (loopback_reconnect_pending && now >= next_loopback_retry) {
 			const bool current_source_is_loopback =
@@ -2492,16 +2581,24 @@ int run_standalone(int argc, char **argv)
 				std::array<uint8_t, 8192> bytes = {};
 				const ssize_t n = read(file_input.fd, bytes.data(), bytes.size());
 				if (n > 0) {
+					if (pulse_monitor_is_active())
+						sdl_source_reconnect_attempt = 0;
 					feed_audio_bytes(&analyzer, &carry, bytes.data(), static_cast<std::size_t>(n),
 							 &snapshot_changed);
 				} else if (n == 0) {
-					eof = true;
+					if (!schedule_pulse_monitor_recovery(
+						    "Pulse/PipeWire monitor stream ended; attempting recovery"))
+						eof = true;
 				} else if (errno != EINTR && errno != EAGAIN) {
 					std::fprintf(stderr, "audio read failed: %s\n", std::strerror(errno));
-					eof = true;
+					if (!schedule_pulse_monitor_recovery(
+						    "Pulse/PipeWire monitor read failed; attempting recovery"))
+						eof = true;
 				}
 			} else if (poll_result > 0 && (pfd.revents & (POLLHUP | POLLERR | POLLNVAL))) {
-				eof = true;
+				if (!schedule_pulse_monitor_recovery(
+					    "Pulse/PipeWire monitor poll ended; attempting recovery"))
+					eof = true;
 			}
 #endif
 		} else if (!stream_fd_mode && session.capture) {
@@ -2510,6 +2607,15 @@ int run_standalone(int argc, char **argv)
 				std::fprintf(stderr, "SDL capture status changed: t=%u device=%u previous=%d current=%d source=%s\n",
 					SDL_GetTicks(), session.capture, diagnostic_previous_status, status, options.source_name.c_str());
 				diagnostic_previous_status = status;
+			}
+			if (status == SDL_AUDIO_STOPPED && !sdl_source_reconnect_pending) {
+				std::fprintf(stderr, "SDL capture stopped; scheduling selected-source recovery\n");
+				SDL_ClearQueuedAudio(session.capture);
+				sdl_source_reconnect_pending = true;
+				sdl_source_reconnect_attempt = 0;
+				next_sdl_source_retry = now + std::chrono::milliseconds(250);
+				reset_visual_state();
+				window_changed = true;
 			}
 			const uint32_t queued = SDL_GetQueuedAudioSize(session.capture);
 			diagnostic_queue_max = std::max(diagnostic_queue_max, queued);

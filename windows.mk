@@ -97,7 +97,7 @@ inspect-audio-capture-lifecycles:
 	python3 scripts/inspect_audio_capture_lifecycles.py
 
 .PHONY: test-audio-capture-recovery
-test-audio-capture-recovery:
+test-audio-capture-recovery: test-sdl-capture-recovery
 	python3 scripts/test_audio_capture_recovery.py
 
 .PHONY: inspect-android-audio-contract
