@@ -40,6 +40,11 @@ evaluate-mdb-drum-windows: analyze-mdb-drum-windows scripts/evaluate_egmd_drum_r
 analyze-mdb-drum-attributes: analyze-mdb-drums-misses scripts/summarize_egmd_drum_attributes.py
 	$(PYTHON) scripts/summarize_egmd_drum_attributes.py "$(MDB_DRUMS_MISS_LOG)" $(DRUM_ATTRIBUTE_ARGS)
 
+.PHONY: verify-star-drums-archive
+verify-star-drums-archive: scripts/validate_zip_archive.py
+	@test -s "$(STAR_DRUMS_ARCHIVE)" || { printf '%s\n' "missing STAR Drums archive: $(STAR_DRUMS_ARCHIVE)"; exit 2; }
+	$(PYTHON) scripts/validate_zip_archive.py "$(STAR_DRUMS_ARCHIVE)"
+
 download-star-drums-samples: $(STAR_DRUMS_ARCHIVE)
 
 $(STAR_DRUMS_ARCHIVE): FORCE | $(BUILD_DIR)

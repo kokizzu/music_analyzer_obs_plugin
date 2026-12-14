@@ -12,7 +12,7 @@ gates. A cached-data screen is not a live accuracy improvement.
 | BPM lock and recovery | Deterministic same-engine replay now measures cold lock, live tempo change, silence clear and relock in 50 ms hops. | The immediate displayed BPM flips from a brief 140 BPM lock to 71 BPM during a sustained 140 BPM passage even though phase BPM stays at 140. Display accuracy through this transition remains unresolved. |
 | Native timbre | Pure native 100 ms cepstral extractor and two-stage bounded forest; native inference matches 2,940 capture cases. Local integrated replay removes 81 wrong Voice cells; full single-note audit removes 1,107 with no correct Voice losses. | Clean primary replay has no held-out gain, so integration is not promoted. |
 | Chord ambiguity | Defining-tone/chroma reranking introduces three wrong labels; rejected. Strict source-agreement alternative produces no gains; rejected. | No new chord rule is promoted. |
-| Drum discrimination | Band/body, attack/decay, periodicity and spectral-shape classifiers tested on independent 29k/Virtuosity samples: no accepted changes. | No new drum model is promoted. |
+| Drum discrimination | Band/body, attack/decay, periodicity and spectral-shape classifiers tested on independent 29k/Virtuosity samples: no accepted changes. Current full-mix replay: MDB 144/192 events (75.00% recall, 56.03% precision), but 72.83% false-positive windows; STAR 38/56 events (67.86% recall, 80.85% precision), 31.25% false-positive windows. | MDB still exceeds the 70% false-positive-window cap. No recovery rule added true positives on the refreshed logs; no new drum model is promoted. |
 | Sustained playback | Complete throughput and paced replay with 100 ms windows / 50 ms hops, timing, CPU, RSS, deadlines, transitions and reversals. MIDI-supported duration scoring measured on MAPS. | Broader labelled duration coverage remains useful. |
 
 Commands:
@@ -311,3 +311,37 @@ the product chord behavior remains unchanged. Current replay TSVs are
 `build/maestro_real_chord_progression_audit_2026-12-14.tsv`; repeat the test with
 `make test-summarize-piano-chord-progression-audit` and summarize both files
 with `make analyze-independent-piano-chord-progression-cached`.
+
+# Full-mix drum discrimination refresh (2026-12-14)
+
+`make summarize-cached-full-mix-drums MDB_DRUMS_WINDOW_LOG=build/mdb_drums_windows_2026-12-14.log STAR_DRUMS_MISS_LOG=build/star_drums_misses_2026-12-14.log`
+replays the already-prepared MDB full-mix corpus and STAR Drums preview through
+the current `analyzer_egmd`, records every window, and evaluates the archived
+recovery rules. It deliberately skips preparation: the cached STAR extraction
+was made from the same verified archive under an older source path, and a
+prepare step would treat that path difference as a cache miss and reset the
+prepared directory. `make verify-star-drums-archive` separately verified the
+source archive.
+
+| Corpus | Recordings | Windows | Hits | Precision | Recall | F1 | False-positive windows |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| MDB full mix | 23 | 92 | 144/192 | 56.03% | 75.00% | 64.14% | 67/92 (72.83%) |
+| STAR preview | 4 | 16 | 38/56 | 80.85% | 67.86% | 73.79% | 5/16 (31.25%) |
+
+MDB category recall is Kick 55/55, Snare 37/47, HiHat 50/59, Crash 2/13,
+Tom 0/5, Ride 0/12, and Rim 0/1. STAR category recall is Kick 12/12, Snare
+10/13, HiHat 12/16, Crash 0/0, Tom 4/6, Ride 0/4, and Rim 0/5. The current
+`make test-mdb-drums-samples-serial` gate reproduces one failure: MDB's
+false-positive windows are 72.83%, above the 70% limit. Its recall and
+precision thresholds pass. STAR's measured recall, precision, and window false
+positive rate meet its configured thresholds.
+
+The cached recovery-rule audit found no newly recovered true-positive hit in
+either mix. On MDB, the embedded-crash rule has one gain against 24 false
+promotions; embedded ride adds three false promotions and embedded HiHat adds
+two. STAR's embedded-crash rule adds six false promotions. The full-mix logs
+and summaries are `build/mdb_drums_windows_2026-12-14.log` and
+`build/star_drums_misses_2026-12-14.log.windows` (each summary is the adjacent
+`.summary` file). No classifier or runtime threshold change passed an accuracy
+gate, so analyzer behavior remains unchanged. The replay target exists to make
+the current-source evaluation repeatable without invalidating prepared data.

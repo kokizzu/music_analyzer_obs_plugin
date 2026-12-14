@@ -8,6 +8,20 @@ analyze-star-drum-windows: $(BUILD_DIR)/analyzer_egmd prepare-star-drums-samples
 	env MUSIC_ANALYZER_EGMD_ROOT="$(STAR_DRUMS_SAMPLE_DIR)" MUSIC_ANALYZER_EGMD_REQUIRED=1 MUSIC_ANALYZER_EGMD_REQUIRED_RECORDINGS="$(STAR_DRUMS_MIN_RECORDINGS)" MUSIC_ANALYZER_EGMD_REQUIRED_WINDOWS="$(STAR_DRUMS_REQUIRED_WINDOWS)" MUSIC_ANALYZER_EGMD_MIN_RECALL_PERCENT=0 MUSIC_ANALYZER_EGMD_MIN_WINDOW_RECALL_PERCENT=0 MUSIC_ANALYZER_EGMD_MIN_PRECISION_PERCENT=0 MUSIC_ANALYZER_EGMD_MAX_FALSE_POSITIVE_WINDOWS_PERCENT=100 MUSIC_ANALYZER_EGMD_VERBOSE_WINDOWS=1 MUSIC_ANALYZER_EGMD_VERBOSE_WINDOW_LIMIT=4000 $(BUILD_DIR)/analyzer_egmd > "$(STAR_DRUMS_MISS_LOG).windows.summary" 2> "$(STAR_DRUMS_MISS_LOG).windows"
 	@printf '%s\n' "STAR drum all-window log: $(STAR_DRUMS_MISS_LOG).windows"
 
+# Re-run both prepared real-mix fixtures without re-preparing their data. This
+# protects cached corpora whose source archive path has changed since extraction.
+.PHONY: measure-cached-full-mix-drums summarize-cached-full-mix-drums
+measure-cached-full-mix-drums: $(BUILD_DIR)/analyzer_egmd | $(BUILD_DIR)
+	@test -s "$(MDB_DRUMS_SAMPLE_DIR)/e-gmd-v1.0.0.csv" && test -d "$(MDB_DRUMS_SAMPLE_DIR)/audio" && test -d "$(MDB_DRUMS_SAMPLE_DIR)/midi" || { printf '%s\n' "missing cached MDB full-mix fixture under $(MDB_DRUMS_SAMPLE_DIR); run make prepare-mdb-drums-samples first"; exit 2; }
+	@test -s "$(STAR_DRUMS_SAMPLE_DIR)/e-gmd-v1.0.0.csv" && test -d "$(STAR_DRUMS_SAMPLE_DIR)/audio" && test -d "$(STAR_DRUMS_SAMPLE_DIR)/midi" || { printf '%s\n' "missing cached STAR Drums fixture under $(STAR_DRUMS_SAMPLE_DIR); run make prepare-star-drums-samples first"; exit 2; }
+	env MUSIC_ANALYZER_EGMD_ROOT="$(MDB_DRUMS_SAMPLE_DIR)" MUSIC_ANALYZER_EGMD_REQUIRED=1 MUSIC_ANALYZER_EGMD_REQUIRED_RECORDINGS="$(MDB_DRUMS_MIN_RECORDINGS)" MUSIC_ANALYZER_EGMD_REQUIRED_WINDOWS="$(MDB_DRUMS_REQUIRED_WINDOWS)" MUSIC_ANALYZER_EGMD_MIN_RECALL_PERCENT=0 MUSIC_ANALYZER_EGMD_MIN_WINDOW_RECALL_PERCENT=0 MUSIC_ANALYZER_EGMD_MIN_PRECISION_PERCENT=0 MUSIC_ANALYZER_EGMD_MAX_FALSE_POSITIVE_WINDOWS_PERCENT=100 MUSIC_ANALYZER_EGMD_VERBOSE_WINDOWS=1 MUSIC_ANALYZER_EGMD_VERBOSE_WINDOW_LIMIT=4000 $(BUILD_DIR)/analyzer_egmd > "$(MDB_DRUMS_WINDOW_LOG).summary" 2> "$(MDB_DRUMS_WINDOW_LOG)"
+	env MUSIC_ANALYZER_EGMD_ROOT="$(STAR_DRUMS_SAMPLE_DIR)" MUSIC_ANALYZER_EGMD_REQUIRED=1 MUSIC_ANALYZER_EGMD_REQUIRED_RECORDINGS="$(STAR_DRUMS_MIN_RECORDINGS)" MUSIC_ANALYZER_EGMD_REQUIRED_WINDOWS="$(STAR_DRUMS_REQUIRED_WINDOWS)" MUSIC_ANALYZER_EGMD_MIN_RECALL_PERCENT=0 MUSIC_ANALYZER_EGMD_MIN_WINDOW_RECALL_PERCENT=0 MUSIC_ANALYZER_EGMD_MIN_PRECISION_PERCENT=0 MUSIC_ANALYZER_EGMD_MAX_FALSE_POSITIVE_WINDOWS_PERCENT=100 MUSIC_ANALYZER_EGMD_VERBOSE_WINDOWS=1 MUSIC_ANALYZER_EGMD_VERBOSE_WINDOW_LIMIT=4000 $(BUILD_DIR)/analyzer_egmd > "$(STAR_DRUMS_MISS_LOG).windows.summary" 2> "$(STAR_DRUMS_MISS_LOG).windows"
+	@printf '%s\n' "MDB cached full-mix log: $(MDB_DRUMS_WINDOW_LOG)" "STAR cached full-mix log: $(STAR_DRUMS_MISS_LOG).windows"
+
+summarize-cached-full-mix-drums: measure-cached-full-mix-drums scripts/evaluate_egmd_drum_recovery.py
+	$(PYTHON) scripts/evaluate_egmd_drum_recovery.py "$(MDB_DRUMS_WINDOW_LOG)"
+	$(PYTHON) scripts/evaluate_egmd_drum_recovery.py "$(STAR_DRUMS_MISS_LOG).windows"
+
 evaluate-star-drum-windows: analyze-star-drum-windows scripts/evaluate_egmd_drum_recovery.py
 	$(PYTHON) scripts/evaluate_egmd_drum_recovery.py "$(STAR_DRUMS_MISS_LOG).windows" $(DRUM_RECOVERY_ARGS)
 
