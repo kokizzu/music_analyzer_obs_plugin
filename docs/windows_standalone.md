@@ -122,6 +122,20 @@ Verification checks x64 PE format, every imported DLL, and both executables'
 headless analyzer/renderer self-tests under Wine. Physical Windows 11 audio
 capture and actual laptop latency still require an on-device check.
 
+### Linux/Wine package check (2026-12-14)
+
+The current source rebuilt both Windows x64 executables. `make
+verify-windows-standalone` passed PE/import checks, Wine analyzer/renderer
+self-tests, hardware enumeration, and Basic Pitch ONNX inference for both
+executables. `make smoke-windows-standalone` then launched both packaged
+executables with a real SDL window and a one-second raw-audio fixture under
+Wine; both exited successfully. `make package-windows-standalone` produced
+`build/windows-x64/MusicAnalyzer-Windows11-x64.zip`, and
+`make verify-windows-runtime-bundle` passed. This Linux session has no clean
+Windows host, so native installation, WASAPI capture, and on-device latency
+remain unverified; the package provenance records
+`physical_windows_audio_tested: false`.
+
 ## Smart App Control and code signing
 
 The Linux-built portable executables are unsigned by default. Windows Smart App
