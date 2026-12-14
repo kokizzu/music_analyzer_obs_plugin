@@ -176,6 +176,13 @@ void expect_drum_equal(Runner &runner, const mao::DrumState &lhs, const mao::Dru
 void expect_frontend_equivalent_snapshot(Runner &runner, const mao::AnalysisSnapshot &obs,
 					 const mao::AnalysisSnapshot &standalone, const std::string &context)
 {
+	runner.expect(obs.sequence == standalone.sequence, context + ": expected sequence equal");
+	runner.expect(obs.audio_seen == standalone.audio_seen, context + ": expected audio-seen state equal");
+	runner.expect(obs.audio_frames == standalone.audio_frames, context + ": expected audio-frame count equal");
+	runner.expect(obs.analyzed_windows == standalone.analyzed_windows,
+		      context + ": expected analyzed-window count equal");
+	runner.expect(obs.dropped_windows == standalone.dropped_windows,
+		      context + ": expected dropped-window count equal");
 	expect_float_close(runner, obs.rms, standalone.rms, 1.0e-6f, context + " rms");
 	expect_float_close(runner, obs.peak, standalone.peak, 1.0e-6f, context + " peak");
 	expect_float_close(runner, obs.low_energy, standalone.low_energy, 1.0e-6f, context + " low");
@@ -9479,6 +9486,16 @@ int main()
 {
 	Runner runner;
 	const char *case_group = std::getenv("MUSIC_ANALYZER_CASE_GROUP");
+	if (case_group && std::strcmp(case_group, "frontend-parity") == 0) {
+		check_frontend_full_mix_equivalence(runner);
+		if (runner.failures != 0) {
+			std::fprintf(stderr, "analyzer_cases frontend-parity: %d/%d checks failed\n",
+			             runner.failures, runner.checks);
+			return 1;
+		}
+		std::printf("analyzer_cases frontend-parity: %d checks passed\n", runner.checks);
+		return 0;
+	}
 	if (case_group && std::strcmp(case_group, "bass-display-routing") == 0) {
 		check_bass_pure_tone_stays_out_of_harmonic_rows(runner);
 		if (runner.failures != 0) {

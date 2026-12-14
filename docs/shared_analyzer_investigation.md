@@ -128,6 +128,14 @@ overlay selection, and standalone capture device choice can change which audio
 is fed into the analyzer, but they do not explain identical spillover behavior
 when both paths analyze the same mixed audio.
 
+`make test-analyzer-frontend-parity` feeds the same twelve consecutive mixed
+PCM windows and settings into independent OBS-labeled and standalone-labeled
+`AnalysisEngine` instances. It checks snapshot sequence/audio counters, levels,
+BPM, drums, roots, chords, ambiguity, and all instrument note grids after each
+window. The focused run passed 13,130 comparisons. This verifies shared-engine
+parity from identical PCM; it does not exercise physical OBS or SDL capture
+drivers.
+
 ## Original Baseline Spillover Paths
 
 The `v0.1` baseline had the architecture targeted by the rewrite:

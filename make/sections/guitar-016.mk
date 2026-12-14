@@ -77,6 +77,10 @@ test-analyzer-internal: $(BUILD_DIR)/analyzer_internal scripts/run_with_duration
 test-analyzer-cases: $(BUILD_DIR)/analyzer_cases scripts/run_with_duration.sh
 	$(RUN_WITH_DURATION) analyzer_cases $(BUILD_DIR)/analyzer_cases
 
+.PHONY: test-analyzer-frontend-parity
+test-analyzer-frontend-parity: $(BUILD_DIR)/analyzer_cases scripts/run_with_duration.sh
+	MUSIC_ANALYZER_CASE_GROUP=frontend-parity $(RUN_WITH_DURATION) analyzer_frontend_parity $(BUILD_DIR)/analyzer_cases
+
 test-analyzer-midi-ranges: $(BUILD_DIR)/analyzer_midi_ranges scripts/run_with_duration.sh
 	$(RUN_WITH_DURATION) analyzer_midi_ranges $(BUILD_DIR)/analyzer_midi_ranges
 
