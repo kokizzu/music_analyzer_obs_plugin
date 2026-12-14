@@ -2,8 +2,9 @@
 
 Status: active. Corroborated native Guitar/Voice duplicate suppression is now
 enabled by default on the validated native input geometry. Gains are modest;
-attack, early-release and lingering-note improvements remain unfinished.
-The earlier single-window experiments stay disabled.
+attack, early-release and lingering-note improvements remain unfinished. A
+GuitarSet note-event baseline now extends attack/duration coverage beyond the
+piano-only MAPS replay. The earlier single-window experiments stay disabled.
 
 Improve native instrument routing and note duration on the verified upstream
 primary branch. Reduce wrong Guitar/Voice routing on solo piano; improve
@@ -41,6 +42,38 @@ recording-disjoint, not a claim of verified independent dataset provenance.
 | Keyboard internal dropout | 56.000 | 14.950 |
 | Guitar display occupancy | 1072.550 | 1197.600 |
 | Voice display occupancy | 29.700 | 51.500 |
+
+### GuitarSet cross-instrument attack and duration baseline
+
+`make measure-guitarset-attack-duration` measures the current primary analyzer
+on 16 real GuitarSet comp-mic excerpts, four per performer: performers 00/01
+are the training cohort, 02 is calibration and 05 is held out. Performers 03/04
+remain unused. Each replay uses the first ten seconds of original PCM, FullMix,
+100 ms windows and 50 ms hops. The Guitar display row is scored against the
+per-string `note_midi` annotations (fractional pitches round to the nearest
+MIDI note); attacks use the existing 150 ms tolerance and note-off comparisons
+use 300 ms release grace. The attack-recall denominator excludes events
+right-censored at the ten-second replay boundary.
+
+| Cohort | Excerpts | Matched / eligible attacks | Attack recall | Expected held seconds | Early-release seconds (% of held) | Missing held seconds | Annotation-unsupported display seconds |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Training | 8 | 277 / 804 | 34.45% | 221.825 | 15.248 (6.87%) | 95.124 | 231.759 |
+| Calibration | 4 | 79 / 327 | 24.16% | 93.699 | 4.444 (4.74%) | 31.753 | 138.819 |
+| Held out | 4 | 112 / 325 | 34.46% | 78.390 | 3.690 (4.71%) | 41.367 | 137.986 |
+
+The release percentage is early-release time divided by all expected held
+time; entirely missing notes contribute to missing duration, not early release.
+Annotation-unsupported duration is not ground-truth acoustic false-note time.
+These are coverage measurements, not evidence for a Guitar detection change;
+the held-out attack result remains poor and the very high unsupported time
+requires attribution before tuning. The current-primary report and frame
+captures are under `build/guitarset_attack_duration/d981eec55c9f5235/`. The
+measure target runs the primary duration replay directly; it does not depend on
+the separate routing-candidate feature export. Raw PCM prefixes use a temporary
+directory and are removed after replay. For older retained prefixes, preview
+the exact selection with `make plan-guitarset-attack-duration-cleanup`, then
+apply and verify with `make apply-guitarset-attack-duration-cleanup` and
+`make verify-guitarset-attack-duration-cleanup`.
 
 Guitar is active during 44.9–58.25 seconds per one-minute piano excerpt. All
 baseline windows finish within their 50 ms hop budget; measured per-recording
@@ -99,6 +132,8 @@ Commands:
 make test-routing-duration-score
 make build-routing-duration-primary
 make measure-routing-duration-baseline
+make test-guitarset-attack-duration
+make measure-guitarset-attack-duration
 make capture-routing-candidates
 ```
 

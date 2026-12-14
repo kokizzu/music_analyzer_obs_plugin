@@ -468,3 +468,4 @@ include make/joint_body.mk
 include make/piano_context.mk
 include make/keyboard_release.mk
 include make/keyboard_attack.mk
+include make/instrument_attack_duration.mk
