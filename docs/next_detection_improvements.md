@@ -11,7 +11,7 @@ gates. A cached-data screen is not a live accuracy improvement.
 | Three-second BPM | Phase/octave and backbeat trials rejected. Exact arithmetic caching preserves 3,000 scorer cases, including the 64/65-peak cache boundary. A necessary-condition early veto matches 250,000 generated selector cases and is integrated locally. | Additional accuracy gain remains unproven. |
 | BPM lock and recovery | Deterministic same-engine replay now measures cold lock, live tempo change, silence clear and relock in 50 ms hops. | The immediate displayed BPM flips from a brief 140 BPM lock to 71 BPM during a sustained 140 BPM passage even though phase BPM stays at 140. Display accuracy through this transition remains unresolved. |
 | Native timbre | Pure native 100 ms cepstral extractor and two-stage bounded forest; native inference matches 2,940 capture cases. Local integrated replay removes 81 wrong Voice cells; full single-note audit removes 1,107 with no correct Voice losses. | Clean primary replay has no held-out gain, so integration is not promoted. |
-| Chord ambiguity | Defining-tone/chroma reranking introduces three wrong labels; rejected. Strict source-agreement alternative produces no gains; rejected. | No new chord rule is promoted. |
+| Chord ambiguity | Defining-tone/chroma reranking introduces three wrong labels; rejected. Strict source-agreement alternative produces no gains; rejected. | No new chord rule is promoted. Existing progression scores use MIDI-derived chord hypotheses; obtain human chord-symbol labels paired with audio before tuning. |
 | Drum discrimination | Band/body, attack/decay, periodicity and spectral-shape classifiers tested on independent 29k/Virtuosity samples: no accepted changes. Current full-mix baseline: MDB 144/192 events (75.00% recall, 56.03% precision), 72.83% false-positive windows; STAR 38/56 events (67.86% recall, 80.85% precision), 31.25% false-positive windows. | A soft Kick / Tom-body trial reduced MDB and STAR false predictions but lost two annotated BabySlakh Kick hits, so it was reverted. MDB remains over the 70% cap; see the 2026-12-15 trial record. |
 | Sustained playback | Complete throughput and paced replay with 100 ms windows / 50 ms hops, timing, CPU, RSS, deadlines, transitions and reversals. MIDI-supported duration scoring measured on MAPS. | Broader labelled duration coverage remains useful. |
 
@@ -311,6 +311,35 @@ the product chord behavior remains unchanged. Current replay TSVs are
 `build/maestro_real_chord_progression_audit_2026-12-14.tsv`; repeat the test with
 `make test-summarize-piano-chord-progression-audit` and summarize both files
 with `make analyze-independent-piano-chord-progression-cached`.
+
+# Human-grounded chord progression data (2026-12-15)
+
+The local `build/` filename inventory and the mounted
+`/media/kyz/sshflashtor/InstrumentSamples/` corpus inventory found no RWC,
+Isophonics, Billboard, or equivalent human chord-symbol collection. MAPS and
+MAESTRO progression hypotheses used above are generated from annotated MIDI
+pitch sets; they are useful for note-derived stability and timing checks, but
+they do not validate whether a chord symbol matches what a listener hears.
+
+RWC-MDB Popular is the best next candidate: the AIST resource index identifies
+manually annotated chord names contributed by Taemin Cho and Juan P. Bello, and
+the current RWC chord annotation README describes start/end/chord rows at 10 ms
+resolution. The AIST usage notes restrict its annotations to research, require
+compliance with the RWC database pledge, and prohibit unauthorized
+redistribution. See the [AIST RWC annotation page](https://staff.aist.go.jp/m.goto/RWC-MDB/AIST-Annotation/)
+and the [RWC chord annotation format](https://github.com/rwc-music/rwc-annotations/blob/main/01_annotations_preprocessed/chords/README.md).
+The [Isophonics Beatles references](https://isophonics.net/content/reference-annotations-beatles)
+are an independent alternative; their documentation describes annotation
+syntax, transcription/verification, and confidence information.
+
+No corpus was downloaded because this checkout lacks the matching audio and the
+RWC package has a research pledge and redistribution constraints. Before
+scoring or changing chord detection, obtain authorized audio and annotations,
+verify recording/version alignment, map annotation syntax to the analyzer's
+chord vocabulary, and report exact-chord, root/quality, coverage, and transition
+scores on song-held-out recordings. Keep corpus assets outside Git. Until then,
+the 16-sequence MIDI-derived progression report remains a diagnostic baseline,
+not a human-listening accuracy claim.
 
 # Full-mix drum discrimination refresh (2026-12-14)
 
