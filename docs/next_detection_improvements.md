@@ -12,7 +12,7 @@ gates. A cached-data screen is not a live accuracy improvement.
 | BPM lock and recovery | Deterministic same-engine replay now measures cold lock, live tempo change, silence clear and relock in 50 ms hops. | The immediate displayed BPM flips from a brief 140 BPM lock to 71 BPM during a sustained 140 BPM passage even though phase BPM stays at 140. Display accuracy through this transition remains unresolved. |
 | Native timbre | Pure native 100 ms cepstral extractor and two-stage bounded forest; native inference matches 2,940 capture cases. Local integrated replay removes 81 wrong Voice cells; full single-note audit removes 1,107 with no correct Voice losses. | Clean primary replay has no held-out gain, so integration is not promoted. |
 | Chord ambiguity | Defining-tone/chroma reranking introduces three wrong labels; rejected. Strict source-agreement alternative produces no gains; rejected. | No new chord rule is promoted. |
-| Drum discrimination | Band/body, attack/decay, periodicity and spectral-shape classifiers tested on independent 29k/Virtuosity samples: no accepted changes. Current full-mix replay: MDB 144/192 events (75.00% recall, 56.03% precision), but 72.83% false-positive windows; STAR 38/56 events (67.86% recall, 80.85% precision), 31.25% false-positive windows. | MDB still exceeds the 70% false-positive-window cap. No recovery rule added true positives on the refreshed logs; no new drum model is promoted. |
+| Drum discrimination | Band/body, attack/decay, periodicity and spectral-shape classifiers tested on independent 29k/Virtuosity samples: no accepted changes. Current full-mix baseline: MDB 144/192 events (75.00% recall, 56.03% precision), 72.83% false-positive windows; STAR 38/56 events (67.86% recall, 80.85% precision), 31.25% false-positive windows. | A soft Kick / Tom-body trial reduced MDB and STAR false predictions but lost two annotated BabySlakh Kick hits, so it was reverted. MDB remains over the 70% cap; see the 2026-12-15 trial record. |
 | Sustained playback | Complete throughput and paced replay with 100 ms windows / 50 ms hops, timing, CPU, RSS, deadlines, transitions and reversals. MIDI-supported duration scoring measured on MAPS. | Broader labelled duration coverage remains useful. |
 
 Commands:
@@ -345,3 +345,34 @@ and summaries are `build/mdb_drums_windows_2026-12-14.log` and
 `.summary` file). No classifier or runtime threshold change passed an accuracy
 gate, so analyzer behavior remains unchanged. The replay target exists to make
 the current-source evaluation repeatable without invalidating prepared data.
+
+## 2026-12-15 soft Kick / Tom-body trial (rejected)
+
+The cached audit targets `audit-cached-drum-source-scoped-contexts` and
+`audit-cached-drum-false-positive-contexts` now allow feature-context screens
+against existing logs without replaying or preparing corpora. The source screen
+found 804 contexts across 108 annotated events. Its two-feature MDB/STAR screen
+found 361 candidates; the strongest was a predicted Kick with `body_shape=Tom`
+(enum value 4) and `level <= 0.64`. The initial protected-row screen used the
+fresh 2026-12-15 full-sample rows plus older September HF/IDMT rows, so it was
+treated as diagnostic only.
+
+I temporarily tested a mixed-source suppression for that Kick shape and ran
+the same current cached inputs with the rule enabled and disabled. MDB stayed
+at 144/192 annotated hits while false predictions fell from 113 to 98, F1 rose
+from 64.14% to 66.36%, and false-positive windows fell from 67/92 (72.83%) to
+64/92 (69.57%). STAR stayed at 38/56 hits, false predictions fell from 9 to 6,
+and false-positive windows fell from 5/16 (31.25%) to 4/16 (25.00%).
+
+The independent BabySlakh replay failed the acceptance gate: its current
+baseline was 171/259 hits and 68 false predictions (F1 68.67%); the trial was
+169/259 and 67 (F1 68.28%). In particular, it removed one false Kick but also
+lost two annotated Kick hits (65/65 to 63/65). The trial code was reverted.
+Do not retry this exact `Kick level <= 0.64 && body_shape == Tom` suppression
+unless new held-out evidence directly addresses those lost BabySlakh hits.
+
+The current full one-shot gate was also refreshed on 2026-12-15: 18,758 usable
+rows, two skipped, and the configured gate passed. The temporary rule excluded
+one-shot sources; the full one-shot corpus was not replayed with the rejected
+trial. The current HF/IDMT protected attribute files remain stale and cannot
+serve as current safety evidence.

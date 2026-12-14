@@ -59,6 +59,23 @@ audit-drum-false-positive-contexts: analyze-mdb-drum-windows analyze-star-drum-w
 test-audit-drum-false-positive-contexts: tests/test_audit_drum_false_positive_contexts.py scripts/audit_drum_false_positive_contexts.py
 	$(PYTHON) tests/test_audit_drum_false_positive_contexts.py
 
+CACHED_DRUM_FALSE_POSITIVE_CONTEXT_AUDIT ?= $(BUILD_DIR)/cached_drum_false_positive_contexts.txt
+
+.PHONY: audit-cached-drum-false-positive-contexts
+audit-cached-drum-false-positive-contexts: scripts/audit_drum_false_positive_contexts.py scripts/search_egmd_false_positive_caps.py scripts/evaluate_egmd_drum_recovery.py | $(BUILD_DIR)
+	@test -s "$(MDB_DRUMS_WINDOW_LOG)" || { printf '%s\n' "missing cached MDB windows: $(MDB_DRUMS_WINDOW_LOG)"; exit 2; }
+	@test -s "$(STAR_DRUMS_MISS_LOG).windows" || { printf '%s\n' "missing cached STAR windows: $(STAR_DRUMS_MISS_LOG).windows"; exit 2; }
+	@test -s "$(DRUM_FULL_EXACT_ATTRIBUTE_ROWS)" && test -s "$(HF_DRUM_KIT_PRIMARY_ATTRIBUTE_ROWS)" && test -s "$(IDMT_DRUMS_PRIMARY_ATTRIBUTE_ROWS)" || { printf '%s\n' "missing cached protected one-shot attributes"; exit 2; }
+	$(PYTHON) scripts/audit_drum_false_positive_contexts.py --real-input "MDB=$(MDB_DRUMS_WINDOW_LOG)" --real-input "STAR=$(STAR_DRUMS_MISS_LOG).windows" --protected "$(DRUM_FULL_EXACT_ATTRIBUTE_ROWS)" --protected "$(HF_DRUM_KIT_PRIMARY_ATTRIBUTE_ROWS)" --protected "$(IDMT_DRUMS_PRIMARY_ATTRIBUTE_ROWS)" --output "$(CACHED_DRUM_FALSE_POSITIVE_CONTEXT_AUDIT)"
+
+CACHED_DRUM_SOURCE_CONTEXT_AUDIT ?= $(BUILD_DIR)/cached_drum_source_contexts.txt
+
+.PHONY: audit-cached-drum-source-scoped-contexts
+audit-cached-drum-source-scoped-contexts: scripts/audit_drum_source_scoped_contexts.py scripts/evaluate_egmd_drum_recovery.py | $(BUILD_DIR)
+	@test -s "$(MDB_DRUMS_WINDOW_LOG)" || { printf '%s\n' "missing cached MDB windows: $(MDB_DRUMS_WINDOW_LOG)"; exit 2; }
+	@test -s "$(STAR_DRUMS_MISS_LOG).windows" || { printf '%s\n' "missing cached STAR windows: $(STAR_DRUMS_MISS_LOG).windows"; exit 2; }
+	$(PYTHON) scripts/audit_drum_source_scoped_contexts.py --real-input "$(MDB_DRUMS_WINDOW_LOG)" --real-input "$(STAR_DRUMS_MISS_LOG).windows" --output "$(CACHED_DRUM_SOURCE_CONTEXT_AUDIT)" $(MDB_SOURCE_SCOPED_CONTEXT_ARGS)
+
 
 .PHONY: audit-drum-recovery-candidates test-audit-drum-recovery-candidates
 audit-drum-recovery-candidates: analyze-mdb-drum-windows analyze-star-drum-windows scripts/find_egmd_drum_recovery_candidates.py | $(BUILD_DIR)
