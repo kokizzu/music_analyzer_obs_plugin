@@ -5556,7 +5556,8 @@ mao::AnalysisSnapshot run_prehit_body_tempo_pattern(mao::AnalysisEngine &engine,
 
 mao::AnalysisSnapshot run_tempo_pattern(mao::AnalysisEngine &engine, const mao::AnalysisSettings &settings,
 					float bpm, int frames, bool eighth_hats, bool one_frame_fill,
-					int *post_warmup_missing_source_bpm = nullptr)
+					int *post_warmup_missing_source_bpm = nullptr,
+					std::vector<mao::AnalysisSnapshot> *bpm_trace = nullptr)
 {
 	const float beat_seconds = 60.0f / bpm;
 	const float half_beat_seconds = beat_seconds * 0.5f;
@@ -5593,6 +5594,8 @@ mao::AnalysisSnapshot run_tempo_pattern(mao::AnalysisEngine &engine, const mao::
 			add_tempo_fill(buffer);
 
 		snapshot = engine.analyze(buffer.data(), buffer.size(), settings, "tempo test", 0);
+		if (bpm_trace)
+			bpm_trace->push_back(snapshot);
 		const int source_window_frames = static_cast<int>(std::ceil(3.0f / interval_seconds));
 		if (post_warmup_missing_source_bpm && frame >= source_window_frames &&
 		    snapshot.immediate_source_bpm <= 0.0f)
@@ -7074,6 +7077,75 @@ void check_explicit_input_mode_and_bpm(Runner &runner)
 				      std::to_string(snapshot.estimated_bpm) + " confidence " +
 				      std::to_string(snapshot.bpm_confidence));
 	}
+}
+
+int first_stable_display_bpm_hop(const std::vector<mao::AnalysisSnapshot> &trace, float expected_bpm,
+					 float tolerance, float min_confidence = 0.22f)
+{
+	for (std::size_t i = 1; i < trace.size(); ++i) {
+		const auto matches = [&](const mao::AnalysisSnapshot &snapshot) {
+			return std::fabs(snapshot.estimated_bpm - expected_bpm) <= tolerance &&
+			       snapshot.bpm_confidence >= min_confidence;
+		};
+		if (matches(trace[i - 1]) && matches(trace[i]))
+			return static_cast<int>(i - 1);
+	}
+	return -1;
+}
+
+void check_bpm_lock_and_recovery(Runner &runner)
+{
+	const mao::AnalysisSettings settings = tempo_test_settings();
+	mao::AnalysisEngine engine;
+	std::vector<mao::AnalysisSnapshot> trace;
+	const mao::AnalysisSnapshot initial =
+		run_tempo_pattern(engine, settings, 100.0f, 180, false, false, nullptr, &trace);
+	const int cold_lock_hop = first_stable_display_bpm_hop(trace, 100.0f, 6.0f);
+	runner.expect(cold_lock_hop >= 0 && cold_lock_hop <= 100,
+		      "BPM dynamics: cold lock should stabilize within 5 seconds; got hop " +
+			      std::to_string(cold_lock_hop));
+	expect_display_bpm_near(runner, initial, 100.0f, 6.0f, "BPM dynamics cold lock final state");
+
+	trace.clear();
+	const mao::AnalysisSnapshot changed =
+		run_tempo_pattern(engine, settings, 140.0f, 180, false, false, nullptr, &trace);
+	const int tempo_change_hop = first_stable_display_bpm_hop(trace, 140.0f, 7.0f);
+	runner.expect(tempo_change_hop >= 0 && tempo_change_hop <= 160,
+		      "BPM dynamics: live tempo change should stabilize within 8 seconds; got hop " +
+			      std::to_string(tempo_change_hop));
+	expect_bpm_near(runner, changed, 140.0f, 7.0f, "BPM dynamics changed tempo phase final state");
+
+	mao_test::Buffer silence = {};
+	int silence_clear_hop = -1;
+	mao::AnalysisSnapshot silent = {};
+	for (int hop = 0; hop < 120; ++hop) {
+		silent = engine.analyze(silence.data(), silence.size(), settings, "tempo test", 0);
+		if (silence_clear_hop < 0 && silent.estimated_bpm == 0.0f && silent.bpm_confidence == 0.0f)
+			silence_clear_hop = hop;
+	}
+	runner.expect(silence_clear_hop >= 0 && silence_clear_hop <= 90,
+		      "BPM dynamics: silence should clear the display within 4.5 seconds; got hop " +
+			      std::to_string(silence_clear_hop));
+	runner.expect(silent.estimated_bpm == 0.0f && silent.bpm_confidence == 0.0f,
+		      "BPM dynamics: the final silent state should have no displayed tempo");
+
+	trace.clear();
+	const mao::AnalysisSnapshot recovered =
+		run_tempo_pattern(engine, settings, 90.0f, 180, false, false, nullptr, &trace);
+	const int silence_recovery_hop = first_stable_display_bpm_hop(trace, 90.0f, 7.0f);
+	runner.expect(silence_recovery_hop >= 0 && silence_recovery_hop <= 100,
+		      "BPM dynamics: relock after silence should stabilize within 5 seconds; got hop " +
+			      std::to_string(silence_recovery_hop));
+	expect_display_bpm_near(runner, recovered, 90.0f, 7.0f, "BPM dynamics silence recovery final state");
+
+	const float hop_seconds = settings.analysis_interval_seconds;
+	std::printf("BPM dynamics (50 ms hops): cold lock %d (%.2f s), live displayed lock %d (%.2f s), "
+		    "live final display %.1f / phase %.1f BPM, silence clear %d (%.2f s), "
+		    "silence relock %d (%.2f s)\n",
+		    cold_lock_hop, cold_lock_hop * hop_seconds, tempo_change_hop,
+		    tempo_change_hop * hop_seconds, changed.estimated_bpm, changed.phase_estimated_bpm,
+		    silence_clear_hop, silence_clear_hop * hop_seconds,
+		    silence_recovery_hop, silence_recovery_hop * hop_seconds);
 }
 
 void check_frontend_full_mix_equivalence(Runner &runner)
@@ -9620,6 +9692,16 @@ int main()
 			            bpm_shard_count, runner.checks);
 		else
 			std::printf("analyzer_cases bpm: %d checks passed\n", runner.checks);
+		return 0;
+	}
+	if (case_group && std::strcmp(case_group, "bpm-dynamics") == 0) {
+		check_bpm_lock_and_recovery(runner);
+		if (runner.failures != 0) {
+			std::fprintf(stderr, "analyzer_cases bpm-dynamics: %d/%d checks failed\n",
+				     runner.failures, runner.checks);
+			return 1;
+		}
+		std::printf("analyzer_cases bpm-dynamics: %d checks passed\n", runner.checks);
 		return 0;
 	}
 	if (case_group && std::strcmp(case_group, "quiet-rejection") == 0) {

@@ -9,6 +9,7 @@ gates. A cached-data screen is not a live accuracy improvement.
 | Area | Work and current evidence | Remaining work |
 | --- | --- | --- |
 | Three-second BPM | Phase/octave and backbeat trials rejected. Exact arithmetic caching preserves 3,000 scorer cases, including the 64/65-peak cache boundary. A necessary-condition early veto matches 250,000 generated selector cases and is integrated locally. | Additional accuracy gain remains unproven. |
+| BPM lock and recovery | Deterministic same-engine replay now measures cold lock, live tempo change, silence clear and relock in 50 ms hops. | The immediate displayed BPM flips from a brief 140 BPM lock to 71 BPM during a sustained 140 BPM passage even though phase BPM stays at 140. Display accuracy through this transition remains unresolved. |
 | Native timbre | Pure native 100 ms cepstral extractor and two-stage bounded forest; native inference matches 2,940 capture cases. Local integrated replay removes 81 wrong Voice cells; full single-note audit removes 1,107 with no correct Voice losses. | Clean primary replay has no held-out gain, so integration is not promoted. |
 | Chord ambiguity | Defining-tone/chroma reranking introduces three wrong labels; rejected. Strict source-agreement alternative produces no gains; rejected. | No new chord rule is promoted. |
 | Drum discrimination | Band/body, attack/decay, periodicity and spectral-shape classifiers tested on independent 29k/Virtuosity samples: no accepted changes. | No new drum model is promoted. |
@@ -32,6 +33,7 @@ make test-sustained-piano
 make measure-sustained-piano
 make test-pcm-tempo-score-cache
 make test-backbeat-tempo
+make test-analyzer-bpm-dynamics
 make screen-backbeat-tempo
 make screen-chord-source-agreement
 make test-drum-attack-shapes
@@ -253,3 +255,27 @@ and would repeat the previously rejected change. No BPM ranking, alias or
 threshold behavior is changed. Keep this as a failing accuracy baseline until
 a new feature demonstrates held-out gains without wrong-tempo regressions. The
 run's local JSONL diagnostics are under `build/bpm-cadence-comparison/`.
+
+# BPM lock and recovery (2026-12-14)
+
+`make test-analyzer-bpm-dynamics` replays 100 BPM, changes to 140 BPM without
+resetting the engine, feeds silence, then relocks at 90 BPM. Display-lock and
+silence measurements use the product's displayed BPM and confidence at a 50 ms
+hop; a lock requires two consecutive in-tolerance estimates. The phase estimate
+is reported separately as a comparator. The measured cold display lock is 35
+hops (1.75 s), first stable displayed 140 BPM is 91 hops (4.55 s), silence
+clears the display in 39 hops (1.95 s), and the display relocks after silence at
+90 BPM in 45 hops (2.25 s). The final live-change display is 71 BPM while the
+phase estimator is 140 BPM after nine seconds at the new tempo. Thus the phase
+tracker follows the change, but the user-facing immediate estimate later falls
+to half tempo. This is a measured unresolved accuracy issue; no production
+tempo selection or confidence behavior was changed.
+
+The focused target passed 11 checks. `MUSIC_ANALYZER_CASE_GROUP=bpm make
+test-analyzer-cases` passed 141 existing engine checks in 348.36 seconds, and
+`make test-bpm-regression` passed its selector, cache, display-stability and
+corpus-gate checks. The tempo-dynamics target exists so subsequent work can
+repeat this smaller sequence without rerunning the full BPM group. Do not treat
+the first transient displayed lock as sustained accuracy; preserve the
+71-versus-140 result as the baseline until a display change passes labelled
+live and held-out audio evaluation.
