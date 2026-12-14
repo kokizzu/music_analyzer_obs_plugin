@@ -136,6 +136,18 @@ Windows host, so native installation, WASAPI capture, and on-device latency
 remain unverified; the package provenance records
 `physical_windows_audio_tested: false`.
 
+### Follow-up capture verification (2026-12-15)
+
+No standalone or Windows capture source changed after the package's recorded
+build commit `298f694`. Reusing that build is therefore valid for the capture
+implementation. `make -s verify-windows-runtime-bundle` passed, and
+`make -s test-windows-native-capture` passed the invalid-device, packet-delivery,
+and close/reopen checks under Wine. Wine enumerated Linux-provided endpoints
+such as PulseAudio and host audio monitors; this does not establish behavior on
+a native Windows driver. The current host is Linux, so physical Windows WASAPI
+capture, device unplug/replug, and capture-to-display latency still need a check
+on the target Windows device.
+
 ## Smart App Control and code signing
 
 The Linux-built portable executables are unsigned by default. Windows Smart App
