@@ -113,6 +113,7 @@ MAPS_PIANO_SHARD_TARGETS := $(addprefix test-maps-piano-samples-shard-,$(MAPS_PI
 MAPS_PIANO_SHARD_OUTS := $(addprefix $(BUILD_DIR)/maps_piano_samples_shard_,$(addsuffix .out,$(MAPS_PIANO_SHARD_INDEXES)))
 MAPS_PIANO_ATTRIBUTE_TSV ?= $(BUILD_DIR)/maps_piano_attributes.tsv
 MAPS_PIANO_CHORD_STATE_AUDIT ?= $(BUILD_DIR)/maps_piano_chord_state_audit.tsv
+MAPS_PIANO_CHORD_PROGRESSION_AUDIT ?= $(BUILD_DIR)/maps_piano_chord_progression_audit.tsv
 MAPS_PIANO_CHORD_STATE_CONFIRM1_AUDIT ?= $(BUILD_DIR)/maps_piano_chord_state_audit_confirm1.tsv
 MAPS_PIANO_CHORD_STATE_CONFIRM3_AUDIT ?= $(BUILD_DIR)/maps_piano_chord_state_confirm3_audit.tsv
 MAPS_PIANO_CHORD_STATE_TONE018_AUDIT ?= $(BUILD_DIR)/maps_piano_chord_state_tone018_audit.tsv

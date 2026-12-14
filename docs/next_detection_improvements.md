@@ -279,3 +279,35 @@ repeat this smaller sequence without rerunning the full BPM group. Do not treat
 the first transient displayed lock as sustained accuracy; preserve the
 71-versus-140 result as the baseline until a display change passes labelled
 live and held-out audio evaluation.
+
+# Chord state through annotated piano progressions (2026-12-14)
+
+`make measure-maps-piano-chord-progression-cached` and
+`make measure-maestro-real-chord-progression-cached` select up to eight
+annotation-derived eight-second spans containing at least two changes among
+the existing common-chord hypotheses. Each selected span is replayed through
+one `AnalysisEngine` at 50 ms hops. The script summarizes expected-label hits,
+no-label and wrong-label frames, same-state transient losses, and how quickly
+the displayed chord matches a changed expected state. These hypotheses are
+derived from simultaneously active MIDI pitches; neither corpus supplies
+human-verified chord symbols for these excerpts, so this is not symbolic-chord
+ground truth.
+
+The 16 sequences contain 2,576 frames, of which 1,312 have an eligible
+annotation-derived chord hypothesis. The analyzer matches 336/1,312 (25.6%):
+MAPS 236/715 (33.0%) and MAESTRO 100/597 (16.8%). It produces no chord label
+on 157 eligible frames and a nonmatching label on 819. Same-expected-state
+correct-loss-recovery flickers are 0. Only 56/350 (16.0%) expected label
+changes are matched within 200 ms. In total, 69/350 changes match before the
+next expected state; the mean delay among those matches is 138 ms for MAPS
+(43/207, with 37 within 200 ms) and 165 ms for MAESTRO (26/143, with 19 within
+200 ms). The expected MIDI-derived label changes frequently, so the transition
+count includes note-level harmony changes as well as longer musical changes.
+
+This confirms that zero flicker on stable chord windows does not imply reliable
+chord labels while the notes change. No detector rule passed a gain gate, so
+the product chord behavior remains unchanged. Current replay TSVs are
+`build/maps_piano_chord_progression_audit_2026-12-14.tsv` and
+`build/maestro_real_chord_progression_audit_2026-12-14.tsv`; repeat the test with
+`make test-summarize-piano-chord-progression-audit` and summarize both files
+with `make analyze-independent-piano-chord-progression-cached`.

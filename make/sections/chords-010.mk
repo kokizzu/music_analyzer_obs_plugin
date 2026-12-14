@@ -3,6 +3,9 @@
 test-summarize-piano-chord-state-audit: tests/test_summarize_piano_chord_state_audit.py scripts/summarize_piano_chord_state_audit.py
 	$(PYTHON) tests/test_summarize_piano_chord_state_audit.py
 
+test-summarize-piano-chord-progression-audit: tests/test_summarize_piano_chord_progression_audit.py scripts/summarize_piano_chord_progression_audit.py
+	$(PYTHON) tests/test_summarize_piano_chord_progression_audit.py
+
 audit-piano-chord-confirmation: scripts/audit_piano_chord_confirmation.py
 	@test -s "$(MAPS_PIANO_CHORD_STATE_AUDIT)" && test -s "$(MAESTRO_REAL_CHORD_STATE_AUDIT)" || { printf '%s\n' "missing baseline piano chord-state audits"; exit 2; }
 	@test -s "$(MAPS_PIANO_CHORD_STATE_CONFIRM1_AUDIT)" && test -s "$(MAESTRO_REAL_CHORD_STATE_CONFIRM1_AUDIT)" || { printf '%s\n' "missing cached one-frame piano chord-state trial audits"; exit 2; }
