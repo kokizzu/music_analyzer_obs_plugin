@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Verify model-enabled host options and fail-closed path overrides."""
+import atexit
 import os
 from pathlib import Path
 import shutil
@@ -8,7 +9,12 @@ import sys
 import tempfile
 
 binary, library, model = map(Path, sys.argv[1:])
-environment = dict(os.environ, SDL_VIDEODRIVER='dummy', SDL_AUDIODRIVER='dummy')
+diagnostic_root = tempfile.TemporaryDirectory(prefix='standalone-cli-diagnostics-')
+atexit.register(diagnostic_root.cleanup)
+diagnostic_home = Path(diagnostic_root.name) / 'xdg-data'
+diagnostic_log = diagnostic_home / 'kokizzu' / 'music_analyzer_obs_plugin' / 'standalone.log'
+environment = dict(os.environ, SDL_VIDEODRIVER='dummy', SDL_AUDIODRIVER='dummy',
+                   XDG_DATA_HOME=str(diagnostic_home))
 
 
 def run_with(executable, arguments, expected):
@@ -23,7 +29,8 @@ def run(arguments, expected):
 
 
 help_text = run(['--help'], 0)
-assert '--basic-pitch-runtime' in help_text and '--basic-pitch-model' in help_text
+assert '--basic-pitch-runtime' in help_text, repr(help_text)
+assert '--basic-pitch-model' in help_text, repr(help_text)
 run(['--basic-pitch-runtime'], 2)
 run(['--basic-pitch-model'], 2)
 missing_library = Path('build/__missing_basic_pitch_cli_runtime__.so')
@@ -41,9 +48,11 @@ with tempfile.TemporaryDirectory(prefix='standalone-ini-test-') as directory:
     (folder / 'MusicAnalyzer.ini').write_text(
         '[standalone]\ndebug_audio=true\nsample_rate=44100\nupdate_ms=75\n', encoding='utf-8')
     configured = run_with(executable, ['--version'], 0)
-    assert 'sample_rate=44100 update_ms=75' in configured and 'debug_audio=true' in configured, configured
+    configured_log = diagnostic_log.read_text(encoding='utf-8')
+    assert 'sample_rate=44100 update_ms=75' in configured_log and 'debug_audio=true' in configured_log, configured
     overridden = run_with(executable, ['--sample-rate', '48000', '--debug-audio=false', '--version'], 0)
-    assert 'sample_rate=48000 update_ms=75' in overridden and 'debug_audio=false' in overridden, overridden
+    overridden_log = diagnostic_log.read_text(encoding='utf-8')
+    assert 'sample_rate=48000 update_ms=75' in overridden_log and 'debug_audio=false' in overridden_log, overridden
 
 print('standalone Basic Pitch CLI: help, required values, invalid runtime/model overrides passed')
 print('standalone runtime INI: executable-relative settings and CLI precedence passed')

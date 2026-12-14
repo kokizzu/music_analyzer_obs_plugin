@@ -26,6 +26,12 @@ crash or forced termination. If the log directory is unavailable, the
 application continues with diagnostics on stderr. Windows keeps its existing
 `.log` beside the executable.
 
+Help, self-test, Basic Pitch self-test, device-list, and raw-F32LE command
+invocations keep stderr attached to the caller. This preserves usage and error
+messages and lets paced-audio tools collect their timing probes. Interactive
+standalone sessions continue to write persistent diagnostics as described
+above.
+
 OBS uses its module configuration directory instead: typically
 `~/.config/obs-studio/plugin_config/music-analyzer-obs/MusicAnalyzer.ini` on Linux.
 Use `[obs_filter]` for filter properties and `[obs_overlay]` for overlay properties.

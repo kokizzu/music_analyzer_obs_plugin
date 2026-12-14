@@ -1,11 +1,17 @@
 import sys
 from pathlib import Path
 import unittest
+from unittest.mock import patch
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'scripts'))
-from pipeline_diagnostics import summarize,instrument
+from pipeline_diagnostics import summarize,instrument,primary_metadata_for_measurement
 
 
 class PipelineTest(unittest.TestCase):
+    def test_workspace_measurement_does_not_require_primary_tool_metadata(self):
+        with patch('pipeline_diagnostics.primary_tool',side_effect=AssertionError('primary replay should not be read')) as primary:
+            self.assertIsNone(primary_metadata_for_measurement(True))
+            primary.assert_not_called()
+
     def test_source_to_present_and_analysis_are_separate(self):
         result=summarize(['MAODIAG A sample=800 sequence=1 ns=1010000000 ms=4.0',
             'MAODIAG P sequence=1 ns=1020000000 ms=1.0'],{800:1000000000})

@@ -136,9 +136,16 @@ def run_paced(binary,raw,rate,basic_pitch=False):
     return result
 
 
+def primary_metadata_for_measurement(workspace):
+    if workspace: return None
+    return primary_tool()[1]
+
+
 def main():
     parser=argparse.ArgumentParser();parser.add_argument('--workspace',action='store_true');args=parser.parse_args()
-    _,metadata=primary_tool();directory=ROOT/'build/detection_tools';directory.mkdir(exist_ok=True)
+    metadata=primary_metadata_for_measurement(args.workspace)
+    source_tree=metadata['inputs']['source_tree'] if metadata else git('rev-parse','HEAD:src').strip()
+    directory=ROOT/'build/detection_tools';directory.mkdir(exist_ok=True)
     raw=ROOT/'build/routing_duration_baseline/f3c7f7a446eed267/training-1.f32'
     expected=json.loads((raw.parent/'report.json').read_text())['recordings']['training-1'];assert digest(raw)==expected['prefix_sha256']
     print('Building isolated '+('workspace' if args.workspace else 'primary')+' standalone with timing probes',flush=True)
@@ -159,8 +166,10 @@ def main():
         standalone.write_text(instrument(standalone.read_text()))
         includes=['-I'+str(work/'src'),'-I'+str(ROOT/'build/deps/usr/include/SDL2'),'-I'+str(ROOT/'build/deps/usr/include/x86_64-linux-gnu'),
             '-I'+str(ROOT/'third_party/beat_and_tempo_tracking'),'-I'+str(ROOT/'build/onnxruntime-linux-x64-1.29.0/include')]
-        objects=[str(ROOT/p) for p,h in metadata['inputs']['objects'].items() if Path(p).name in ('BTT.o','DFT.o','Filter.o','STFT.o','Statistics.o','fastsin.o')]
-        assert len(objects)==6 and all(digest(ROOT/p)==h for p,h in metadata['inputs']['objects'].items())
+        objects=[]
+        if not args.workspace:
+            objects=[str(ROOT/p) for p,h in metadata['inputs']['objects'].items() if Path(p).name in ('BTT.o','DFT.o','Filter.o','STFT.o','Statistics.o','fastsin.o')]
+            assert len(objects)==6 and all(digest(ROOT/p)==h for p,h in metadata['inputs']['objects'].items())
         binary=work/'app';sources=['standalone.cpp','analyzer.cpp','visualizer_renderer.cpp','basic_pitch_onnx_worker.cpp','basic_pitch_onnx_runtime.cpp','basic_pitch_onnx_decoder.cpp','basic_pitch_pcm_history.cpp']
         workspace_inputs={}
         if args.workspace:
@@ -178,7 +187,7 @@ def main():
             *compile_sources,*map(str,objects),'/lib/x86_64-linux-gnu/libSDL2-2.0.so.0','-ldl','-pthread','-o',str(binary)],check=True)
         print('Measuring ten seconds of paced real-piano input through the app and renderer',flush=True)
         result=run_paced(binary,raw,44100,basic_pitch=args.workspace);result['diagnostic_binary_sha256']=digest(binary)
-    result.update(source_tree=metadata['inputs']['source_tree'],inputs={'scripts/pipeline_diagnostics.py':digest(Path(__file__)),str(raw.relative_to(ROOT)):digest(raw)},
+    result.update(source_tree=source_tree,inputs={'scripts/pipeline_diagnostics.py':digest(Path(__file__)),str(raw.relative_to(ROOT)):digest(raw)},
         scope='Instrumented committed-primary standalone, real SDL window and renderer, ten-second prerecorded piano stream paced at 50ms. Source-to-present includes controlled transport, analysis and UI presentation calls; excludes physical device/driver and display scanout. UI-coalesced frames are not audio drops. Native path; model worker tested separately.')
     if args.workspace:
         result['inputs'].update(workspace_inputs)

@@ -1480,18 +1480,25 @@ a real SDL window, requests Basic Pitch, and paces the first ten seconds of an
 existing real piano recording through stdin at 50 ms hops. Probes measure actual
 engine analysis duration and first presentation of each snapshot against the
 producer's source clock. Instrumentation preserves existing idle-history
-invalidation. Nothing changes the regular standalone binary's processing code.
+invalidation. No analyzer or renderer processing behavior changes; command-line
+help, self-tests and raw-F32LE runs keep stderr attached so callers receive
+usage/errors and the timing probes.
 
-The final run accounts for all 200 input hops: 191 analyses/presentations and
-nine explicit idle skips, with zero unaccounted controlled-stream hops. P99
-analysis is 26.271 ms; p99 source-block-to-present is 32.215 ms, maximum 119.548 ms.
-The 50/100/250 ms analysis/presentation gates pass. This includes controlled
-transport, analysis, UI rendering and presentation calls, but does not measure
+The 2026-12-14 rerun accounts for all 200 input hops: 191 analyses and first
+presentations, nine explicit idle skips, and zero unaccounted controlled-stream
+hops. P99 analysis is 21.440 ms (23.156 ms maximum); p99 presentation call time
+is 10.951 ms; p99 source-block-to-present is 28.371 ms (118.122 ms maximum).
+Producer write p99 is 0.060 ms and pacing lateness p99 is 0.076 ms. All 50/100/250
+ms analysis/presentation gates pass. This includes controlled transport,
+analysis, UI rendering and presentation calls, but does not measure
 physical-device/driver latency, display scanout or model-evidence age. Those
 fields remain unknown rather than being reported as zero audio drops. Workspace
 source/object hashes are recorded, so this cannot be mistaken for a clean-primary
 app build qualification. `make test-pipeline-diagnostics` covers timing clocks,
-coalesced presentations, invalid data and explicit idle-hop accounting.
+coalesced presentations, invalid data, workspace metadata isolation and
+explicit idle-hop accounting. The Basic Pitch standalone target now links the
+defined `ANALYZER_TEST_OBJ` set; its earlier undefined object-list variable
+prevented the measurement target from reaching replay.
 
 `make register-detection-regressions` retains three stable failure anchors:
 wrong-row piano, repeated strike with an earlier pedal-supported tone, and the

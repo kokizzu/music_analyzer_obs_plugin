@@ -9,8 +9,8 @@ $(BUILD_DIR)/standalone.o $(BUILD_DIR)/standalone_bass_guitar.o: src/runtime_ini
 $(BUILD_DIR)/standalone_basic_pitch.o: src/standalone.cpp src/analyzer.hpp src/visualizer_renderer.hpp src/runtime_ini.hpp src/windows_input_capture.hpp src/capture_queue.hpp src/windows_hardware_control.hpp $(APP_ICON_HEADER) $(SDL2_DEP) scripts/run_with_duration.sh FORCE | $(BUILD_DIR)
 	$(SHELL) scripts/run_with_duration.sh standalone_basic_pitch_compile $(CXX) $(CXXFLAGS) $(SDL2_CFLAGS) -DMAO_ENABLE_BASIC_PITCH -DMAO_STANDALONE_WITH_SDL=1 -DMAO_STANDALONE_VERSION=\"$(STANDALONE_VERSION)\" -Isrc -c $< -o $@
 
-$(BUILD_DIR)/music-analyzer-standalone-basic-pitch: $(ANALYZER_ONNX_TEST_OBJ) $(RENDERER_OBJ) $(BUILD_DIR)/standalone_basic_pitch.o scripts/run_with_duration.sh
-	$(SHELL) scripts/run_with_duration.sh standalone_basic_pitch_link $(CXX) -o $@ $(ANALYZER_ONNX_TEST_OBJ) $(RENDERER_OBJ) $(BUILD_DIR)/standalone_basic_pitch.o $(SDL2_LIBS) -ldl -lm -pthread
+$(BUILD_DIR)/music-analyzer-standalone-basic-pitch: $(ANALYZER_TEST_OBJ) $(RENDERER_OBJ) $(BUILD_DIR)/standalone_basic_pitch.o scripts/run_with_duration.sh
+	$(SHELL) scripts/run_with_duration.sh standalone_basic_pitch_link $(CXX) -o $@ $(ANALYZER_TEST_OBJ) $(RENDERER_OBJ) $(BUILD_DIR)/standalone_basic_pitch.o $(SDL2_LIBS) -ldl -lm -pthread
 
 .PHONY: standalone-basic-pitch test-standalone-basic-pitch run-standalone-basic-pitch test-standalone-basic-pitch-playback
 standalone-basic-pitch: check-standalone-deps $(BUILD_DIR)/music-analyzer-standalone-basic-pitch $(ONNXRUNTIME_LIBRARY) $(BASIC_PITCH_ONNX_MODEL)

@@ -2725,12 +2725,28 @@ int run_standalone(int argc, char **argv)
 
 int main(int argc, char **argv)
 {
+	bool write_run_diagnostics = true;
+	for (int i = 1; i < argc; ++i) {
+		const std::string argument = argv[i];
+		if (argument == "--help" || argument == "-h" || argument == "--self-test" ||
+		    argument == "--basic-pitch-self-test" ||
+		    argument == "--raw-f32le" || argument == "--list-hardware" ||
+		    argument == "--list-devices" ||
+		    argument == "--hardware-only") {
+			write_run_diagnostics = false;
+			break;
+		}
+	}
+	// Keep command responses and piped raw-audio diagnostics visible to callers.
+	if (write_run_diagnostics) {
 #if defined(_WIN32)
-	open_windows_diagnostic_log();
+		open_windows_diagnostic_log();
 #else
-	open_portable_diagnostic_log();
+		open_portable_diagnostic_log();
 #endif
+	}
 	const int exit_status = run_standalone(argc, argv);
-	std::fprintf(stderr, "standalone exit status: %d\n", exit_status);
+	if (write_run_diagnostics)
+		std::fprintf(stderr, "standalone exit status: %d\n", exit_status);
 	return exit_status;
 }
