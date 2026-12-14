@@ -233,3 +233,23 @@ evidence to change ranking, alias resolution or the display confidence floor;
 the disabled alias-sensitive paths and prior rejected confidence-floor trial
 should stay disabled. The JSONL evidence is in
 `build/bpm-cadence-comparison/`.
+
+# Repeated BPM candidate-to-display audit (2026-12-14)
+
+Re-ran `make test-bpm-regression` and `make measure-bpm-audio-fixtures` on the
+same matched four-fixture cohort. The deterministic checks pass: 250,000 paired
+candidate-selector cases, 3,000 cached/reference scoring cases, and the BPM
+display-stability suite. The audio sweep again covers 20 recordings at 3/6/10
+seconds in offline and live cadence (120 recording/window evaluations); every
+fixture/cadence/window group is 0/5 within 8 BPM. Only the GTZAN-Rhythm offline
+10-second pass and Candombe offline 6-second pass displayed an estimate; they
+miss by 8.59 and 31.38 BPM respectively. All other recording estimates are
+suppressed. Kraisler remains ineligible at 10 seconds.
+
+The per-frame reports separate absent candidates, below-confidence rejection,
+accepted display estimates, and candidate/label aliases. This confirms that a
+lower display confidence threshold cannot recover the wrong leading candidates
+and would repeat the previously rejected change. No BPM ranking, alias or
+threshold behavior is changed. Keep this as a failing accuracy baseline until
+a new feature demonstrates held-out gains without wrong-tempo regressions. The
+run's local JSONL diagnostics are under `build/bpm-cadence-comparison/`.
