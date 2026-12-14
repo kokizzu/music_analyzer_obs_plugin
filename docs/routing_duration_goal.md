@@ -65,8 +65,8 @@ The release percentage is early-release time divided by all expected held
 time; entirely missing notes contribute to missing duration, not early release.
 Annotation-unsupported duration is not ground-truth acoustic false-note time.
 These are coverage measurements, not evidence for a Guitar detection change;
-the held-out attack result remains poor and the very high unsupported time
-requires attribution before tuning. The current-primary report and frame
+the held-out attack result remains poor, and the high unsupported time needs
+acoustic evidence before tuning. The current-primary report and frame
 captures are under `build/guitarset_attack_duration/d981eec55c9f5235/`. The
 measure target runs the primary duration replay directly; it does not depend on
 the separate routing-candidate feature export. Raw PCM prefixes use a temporary
@@ -74,6 +74,29 @@ directory and are removed after replay. For older retained prefixes, preview
 the exact selection with `make plan-guitarset-attack-duration-cleanup`, then
 apply and verify with `make apply-guitarset-attack-duration-cleanup` and
 `make verify-guitarset-attack-duration-cleanup`.
+
+### Held-out Guitar-row attribution
+
+For the four performer-05 excerpts, compare the Guitar row with the scorer's
+`any_row` union, which includes Keyboard, Guitar, Voice, Bass, Other and
+Ambiguous. It uses the same 150 ms attack tolerance and 300 ms release grace.
+
+| Held-out metric | Guitar row | Any-row union |
+| --- | ---: | ---: |
+| Matched / missed attacks | 112 / 213 (34.46%) | 153 / 172 (47.08%) |
+| Missing annotated held-note time | 41.367 s | 21.239 s |
+| Annotation-unsupported displayed time | 137.986 s | 428.658 s |
+
+The union recovers 41 of the 213 Guitar-row missed attack matches (19.2%) in a
+different displayed row. The remaining 172 missed attacks do not appear in any
+row within the attack tolerance. Of Guitar's 41.367 seconds of missing held
+time, 20.128 seconds (48.7%) have the pitch visible elsewhere; 21.239 seconds
+remain missing across the whole display. This shows that row attribution is a
+material part of the misses, while substantial pitch coverage is still absent.
+
+The 137.986 seconds of unsupported Guitar display cannot be counted as
+acoustically false: MIDI support does not establish when the recorded guitar
+decay becomes inaudible. No Guitar detector rule is promoted from this audit.
 
 Guitar is active during 44.9–58.25 seconds per one-minute piano excerpt. All
 baseline windows finish within their 50 ms hop budget; measured per-recording
