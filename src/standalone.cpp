@@ -2,6 +2,7 @@
 #include "runtime_ini.hpp"
 #include "sdl_capture_backlog.hpp"
 #include "standalone_audio_recovery.hpp"
+#include "stereo_downmix.hpp"
 #ifdef MAO_STANDALONE_BASS_GUITAR
 #include "app_icon_bass_guitar_rgba.hpp"
 #else
@@ -1881,7 +1882,7 @@ SDL_AudioDeviceID open_live_capture_device(const Options &options, const LiveAud
 	SDL_AudioSpec desired = {};
 	desired.freq = static_cast<int>(options.sample_rate);
 	desired.format = AUDIO_F32SYS;
-	desired.channels = 1;
+	desired.channels = 2;
 	desired.samples = 1024;
 	desired.callback = nullptr;
 
@@ -2311,7 +2312,9 @@ int run_standalone(int argc, char **argv)
 	float snapshot_age = 0.0f;
 	std::vector<uint8_t> carry;
 	carry.reserve(sizeof(float));
-	std::vector<uint8_t> capture_bytes(65536);
+	std::vector<float> capture_samples(65536 / sizeof(float));
+	std::vector<float> mono_capture;
+	mono_capture.reserve(capture_samples.size());
 	ProcessMetricsTracker metrics_tracker;
 	ProcessMetrics process_metrics;
 	if (metrics_tracker.update(&process_metrics))
@@ -2632,24 +2635,34 @@ int run_standalone(int argc, char **argv)
 				SDL_ClearQueuedAudio(session.capture);
 				reset_visual_state();
 				window_changed = true;
-			} else if (queued >= sizeof(float)) {
-				const uint32_t wanted =
-					std::min<uint32_t>(queued, static_cast<uint32_t>(capture_bytes.size()));
+			} else if (capture_spec.channels > 0 && queued >= capture_spec.channels * sizeof(float)) {
+				const uint32_t frame_bytes = capture_spec.channels * sizeof(float);
+				const uint32_t dequeue_capacity =
+					static_cast<uint32_t>(capture_samples.size() * sizeof(float)) / frame_bytes * frame_bytes;
+				const uint32_t wanted = std::min<uint32_t>(queued, dequeue_capacity);
 				SDL_ClearError();
-				const uint32_t got = SDL_DequeueAudio(session.capture, capture_bytes.data(), wanted);
+				const uint32_t got = SDL_DequeueAudio(session.capture, capture_samples.data(), wanted);
 				if (got != wanted || SDL_GetError()[0])
 					std::fprintf(stderr, "SDL dequeue warning: t=%u device=%u wanted=%u got=%u error=%s\n",
 						SDL_GetTicks(), session.capture, wanted, got, SDL_GetError());
-				if (got > 0) {
+				if (got >= frame_bytes) {
+					const std::size_t frame_count = got / frame_bytes;
+					const std::size_t usable_bytes = frame_count * frame_bytes;
+					if (usable_bytes != got)
+						std::fprintf(stderr, "SDL dequeue returned an incomplete audio frame: got=%u frame_bytes=%u\n",
+							     got, frame_bytes);
+					const auto downmix_mode = mao::downmix_interleaved_f32(
+						capture_samples.data(), frame_count, capture_spec.channels, mono_capture);
 					if (options.debug_audio) {
 						double block_sum = 0, block_squares = 0;
 						float block_min = 0, block_max = 0;
-						uint32_t zeros = 0, invalid = 0, clipped = 0;
-						for (uint32_t offset = 0; offset + sizeof(float) <= got; offset += sizeof(float)) {
-							float value = 0.0f;
-							std::memcpy(&value, capture_bytes.data() + offset, sizeof(value));
-							if (!std::isfinite(value)) { ++invalid; value = 0.0f; }
-							if (offset == 0) block_min = block_max = value;
+						uint32_t invalid = 0;
+						for (std::size_t i = 0; i < frame_count * capture_spec.channels; ++i)
+							invalid += !std::isfinite(capture_samples[i]);
+						uint32_t zeros = 0, clipped = 0;
+						for (std::size_t frame = 0; frame < mono_capture.size(); ++frame) {
+							const float value = mono_capture[frame];
+							if (frame == 0) block_min = block_max = value;
 							block_min = std::min(block_min, value);
 							block_max = std::max(block_max, value);
 							block_sum += value;
@@ -2660,17 +2673,25 @@ int run_standalone(int argc, char **argv)
 							diagnostic_peak = std::max(diagnostic_peak, std::fabs(value));
 							++diagnostic_frames;
 						}
-						const double count = static_cast<double>(got / sizeof(float));
-						std::fprintf(stderr, "SDL block: t=%u device=%u queued_bytes=%u wanted=%u got=%u remaining=%u frames=%.0f min=%.9f max=%.9f mean=%.9f rms=%.9f zeros=%u invalid=%u clipped=%u\n",
+						const double count = static_cast<double>(mono_capture.size());
+						const char *downmix_label = downmix_mode == mao::StereoDownmixMode::SelectLeft ? "left" :
+							downmix_mode == mao::StereoDownmixMode::SelectRight ? "right" :
+							downmix_mode == mao::StereoDownmixMode::Mono ? "mono" : "average";
+						std::fprintf(stderr, "SDL block: t=%u device=%u queued_bytes=%u wanted=%u got=%u remaining=%u frames=%zu channels=%u downmix=%s min=%.9f max=%.9f mean=%.9f rms=%.9f zeros=%u invalid=%u clipped=%u\n",
 							SDL_GetTicks(), session.capture, queued, wanted, got, SDL_GetQueuedAudioSize(session.capture),
-							count, static_cast<double>(block_min), static_cast<double>(block_max),
+							mono_capture.size(), static_cast<unsigned>(capture_spec.channels), downmix_label,
+							static_cast<double>(block_min), static_cast<double>(block_max),
 							count ? block_sum / count : 0, count ? std::sqrt(block_squares / count) : 0,
 							zeros, invalid, clipped);
 					}
-					const auto analysis_start = std::chrono::steady_clock::now();
-					feed_audio_bytes(&analyzer, &carry, capture_bytes.data(), got, &snapshot_changed);
-					diagnostic_analysis_ms += std::chrono::duration<double, std::milli>(
-						std::chrono::steady_clock::now() - analysis_start).count();
+					if (!mono_capture.empty()) {
+						const auto analysis_start = std::chrono::steady_clock::now();
+						feed_audio_bytes(&analyzer, &carry,
+							reinterpret_cast<const uint8_t *>(mono_capture.data()),
+							mono_capture.size() * sizeof(float), &snapshot_changed);
+						diagnostic_analysis_ms += std::chrono::duration<double, std::milli>(
+							std::chrono::steady_clock::now() - analysis_start).count();
+					}
 				}
 			}
 		}

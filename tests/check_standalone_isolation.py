@@ -116,8 +116,9 @@ def main():
             "standalone ffmpeg shutdown must drain child stdout while waiting")
     require(sigkill_index >= 0 and close_index > sigkill_index,
             "standalone ffmpeg shutdown must not close stdout pipe before killing child")
-    require("std::vector<uint8_t> capture_bytes(65536)" in standalone,
-            "standalone SDL capture loop must reuse its audio byte buffer")
+    require("std::vector<float> capture_samples(65536 / sizeof(float))" in standalone and
+            "mono_capture.reserve(capture_samples.size())" in standalone,
+            "standalone SDL capture loop must reuse aligned capture and downmix buffers")
     require("carry.reserve(sizeof(float))" in standalone,
             "standalone audio byte carry must reserve partial-float storage")
     require("key_requests_source_cycle" in standalone and "SDLK_SPACE" in standalone,

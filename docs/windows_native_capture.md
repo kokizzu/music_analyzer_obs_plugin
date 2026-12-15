@@ -13,8 +13,9 @@ actual Windows device; Wine verification does not establish TEYUN compatibility.
 
 The worker retains at most 250 ms of mono audio. If analysis falls behind, it
 discards the oldest samples and logs the exact number dropped. Per-channel RMS
-and peak measurements are recorded with `--debug-audio` before averaging the channels; compare these
-with the main-thread heartbeat RMS to identify possible phase cancellation.
+and peak measurements are recorded with `--debug-audio` before averaging the
+channels; compare these with the main-thread heartbeat RMS to identify possible
+phase cancellation.
 
 Verbose diagnostic logging is off by default; use `--debug-audio` to opt in.
 Startup, device changes, recovery, warnings, errors, and shutdown remain logged.
@@ -29,6 +30,7 @@ Verification targets:
 
 - `make test-capture-queue`: ordering and bounded-overflow behavior.
 - `make test-sdl-capture-backlog`: 250 ms SDL queue budget and slow-consumer reset policy.
+- `make test-stereo-downmix`: mono, in-phase, anti-phase, and isolated-channel conversion.
 - `make test-windows-native-capture`: Wine native input packet delivery,
   failed-name selection, preserved fallback rate, and close/reopen lifecycle.
 - `make package-windows-standalone`: both Windows executable self-tests.
@@ -46,6 +48,11 @@ stays visible and retries with backoff; a later audio-device-added event causes
 an immediate retry. On Linux, the FFmpeg Pulse/PipeWire speaker monitor is
 reopened when its output device is removed or its stream ends. Windows native
 WASAPI input and loopback retain their existing endpoint recovery paths.
+
+SDL capture requests two channels and converts them to mono before analysis.
+Normal in-phase input is averaged; a nearly silent side or severe anti-phase
+cancellation selects the stronger channel. `--debug-audio` reports the chosen
+downmix mode.
 
 The SDL queued-audio path has a 250 ms budget based on the opened format. If a
 slow consumer lets it exceed that age, the standalone logs the queued size,
