@@ -384,6 +384,27 @@ and the focused trace analyzer case passed nine checks. These are MIDI-derived
 hypotheses rather than human-verified chord symbols, so the evidence does not
 justify a ranking change or establish human chord accuracy.
 
+# Analyzer, PCM, and worker sanitizer audit (2026-12-15)
+
+The focused C++ checks were rebuilt in a private temporary build directory with
+GCC 11, AddressSanitizer, and UndefinedBehaviorSanitizer; the repository's
+default `g++` points to GCC 13. Direct input safety passed all nine cases, the
+PCM spectral cache passed 258 checks, tempo-engine context passed 13 lifecycle
+checks, and the Basic Pitch decoder, PCM history, Vocal fusion (70 checks), and
+ONNX worker targets all exited successfully without sanitizer reports. The
+installed ONNX runtime and model were reused. Leak detection was disabled for
+the ONNX process, so this run does not establish leak freedom.
+
+Building the much larger `tests/analyzer_cases.cpp` with GCC 11, both
+sanitizers, and debug information kept `cc1plus` at full CPU for over 11
+minutes. That compile was canceled before the test binary existed; it was a
+cost issue, not a sanitizer finding. The smaller analyzer input-safety target
+then reused the already built instrumented analyzer object and passed in the
+focused suite, which completed in about 46 seconds. The chord-candidate trace
+group had separately passed nine checks in the normal GCC 13 build. Avoid
+repeating the full GCC 11 `-g` case-suite build; use focused targets or omit
+debug symbols if a broader sanitizer run becomes necessary.
+
 # Human-grounded chord progression data (2026-12-15)
 
 The local `build/` filename inventory and the mounted
