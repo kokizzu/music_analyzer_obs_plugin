@@ -6,6 +6,8 @@ import subprocess
 import sys
 import math
 import struct
+import shutil
+import tempfile
 
 source = Path('src/standalone.cpp').read_text()
 defaults = re.findall(r'bool debug_audio = (true|false);', source)
@@ -26,10 +28,34 @@ if '--runtime' in sys.argv:
             args = ['wine', str(build / 'portable' / (name + '.exe')), '--raw-f32le', str(fixture)]
             if debug:
                 args.append('--debug-audio')
-            subprocess.run(args, env=env, check=True, timeout=120, capture_output=True)
-            latest = (build / 'portable' / (name + '.log')).read_text(errors='replace').split('=== Windows diagnostic run ')[-1]
+            result = subprocess.run(args, env=env, check=True, timeout=120, capture_output=True, text=True)
+            latest = result.stderr
             assert 'standalone startup:' in latest, name
             assert ('analysis gate:' in latest) == debug, (name, debug)
             assert ('analysis result:' in latest) == debug, (name, debug)
             assert ('debug_audio=true' if debug else 'debug_audio=false') in latest
             print(f'{name}: debug={debug} runtime logging passed')
+        with tempfile.TemporaryDirectory(prefix='standalone-log-rotation-', dir=build) as temporary:
+            fixture_dir = Path(temporary)
+            executable = build / 'portable' / (name + '.exe')
+            shutil.copy2(executable, fixture_dir / executable.name)
+            shutil.copy2(build / 'portable' / 'SDL2.dll', fixture_dir / 'SDL2.dll')
+            log_path = fixture_dir / (name + '.log')
+            fixture_line = b'rotation-test-filler\n'
+            log_path.write_bytes(fixture_line * (2 * 1024 * 1024 // len(fixture_line) + 1) +
+                                 b'\n=== Windows diagnostic run fixture (incomplete) ===\n')
+            subprocess.run(['wine', str(fixture_dir / executable.name), '--version'], env=env,
+                           check=True, timeout=120, capture_output=True)
+            rotated = Path(str(log_path) + '.1')
+            assert rotated.is_file(), f'{name}: oversized Windows log was not rotated'
+            old_log = rotated.read_text(errors='replace')
+            assert 'Windows diagnostic run fixture (incomplete)' in old_log, name
+            assert 'Windows diagnostic log rotated' in log_path.read_text(errors='replace'), name
+            current = log_path.read_bytes()
+            log_path.write_bytes(fixture_line * (2 * 1024 * 1024 // len(fixture_line) + 1) + current)
+            subprocess.run(['wine', str(fixture_dir / executable.name), '--version'], env=env,
+                           check=True, timeout=120, capture_output=True)
+            backup_two = Path(str(log_path) + '.2')
+            assert backup_two.is_file(), f'{name}: second rotation did not preserve two backups'
+            assert 'Windows diagnostic run fixture (incomplete)' in backup_two.read_text(errors='replace'), name
+            print(f'{name}: Windows log rotation retained crash evidence')

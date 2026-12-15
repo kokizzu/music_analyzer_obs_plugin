@@ -10,6 +10,8 @@ import tempfile
 import time
 from pathlib import Path
 
+ROTATE_BYTES = 2 * 1024 * 1024
+
 
 def fail(message: str) -> None:
     raise SystemExit(f"test_standalone_diagnostics: {message}")
@@ -46,10 +48,17 @@ def main() -> int:
         if not log_path.is_file():
             fail(f"Windows standalone did not create its adjacent log: {log_path}")
         with log_path.open("rb") as log:
-            log.seek(previous_size)
+            log.seek(previous_size if previous_size < ROTATE_BYTES else 0)
             appended = log.read().decode("utf-8", errors="replace")
         if "Windows diagnostic run" not in appended or "standalone exit status: 0" not in appended:
             fail("Windows standalone did not append its run header and exit status")
+        with log_path.open("ab") as log:
+            filler_line = b"rotation-test-filler\n"
+            log.write(filler_line * (ROTATE_BYTES // len(filler_line) + 1))
+        run_version(binary, os.environ.copy())
+        rotated_path = Path(str(log_path) + ".1")
+        if not rotated_path.is_file() or "Windows diagnostic log rotated" not in log_path.read_text(encoding="utf-8"):
+            fail("Windows standalone did not rotate an oversized log")
         print("test_standalone_diagnostics: Windows log exit marker passed")
         return 0
 
@@ -116,14 +125,42 @@ def main() -> int:
                 process.kill()
                 process.wait(timeout=5)
 
+        # Make the crash-containing log oversized without pushing the last run
+        # header outside the scanner's tail window. This remains isolated to
+        # the temporary preference directory above.
+        crash_log = log_path.read_bytes()
+        filler_line = b"rotation-test-filler\n"
+        filler = filler_line * (ROTATE_BYTES // len(filler_line) + 1)
+        log_path.write_bytes(filler + crash_log)
         run_version(binary, env)
         final_log = log_path.read_text(encoding="utf-8")
         if "previous standalone run ended without an exit record" not in final_log:
             fail("next launch did not diagnose the killed standalone run")
-        if final_log.count("standalone exit status: 0") != 2:
-            fail("normal run exit records were not preserved across launches")
-        if final_log.count("standalone exit status: 2") != 1:
-            fail("nonzero exit record was not preserved across launches")
+        rotated_path = Path(str(log_path) + ".1")
+        if not rotated_path.is_file():
+            fail("oversized diagnostic log was not rotated to the first backup")
+        rotated_log = rotated_path.read_text(encoding="utf-8")
+        latest_start = rotated_log.rfind("standalone run started")
+        latest_exit = rotated_log.rfind("standalone exit status:")
+        if latest_start < 0 or latest_start < latest_exit:
+            fail("rotation did not retain the most recent incomplete run evidence")
+        active_before_second_rotation = log_path.read_bytes()
+        log_path.write_bytes(filler + active_before_second_rotation)
+        run_version(binary, env)
+        backup_two = Path(str(log_path) + ".2")
+        backup_one = Path(str(log_path) + ".1")
+        if not backup_two.is_file() or not backup_one.is_file():
+            fail("second rotation did not retain both recent log segments")
+        retained_crash = backup_two.read_text(encoding="utf-8")
+        latest_start = retained_crash.rfind("standalone run started")
+        latest_exit = retained_crash.rfind("standalone exit status:")
+        if latest_start < 0 or latest_start < latest_exit:
+            fail("second rotation discarded recent incomplete-run evidence")
+        combined_log = retained_crash + backup_one.read_text(encoding="utf-8") + log_path.read_text(encoding="utf-8")
+        if combined_log.count("standalone exit status: 0") != 3:
+            fail("normal run exit records were not preserved across rotation")
+        if combined_log.count("standalone exit status: 2") != 1:
+            fail("nonzero exit record was not preserved across rotation")
 
     print("test_standalone_diagnostics: persistent exit and crash markers passed")
     return 0

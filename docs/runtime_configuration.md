@@ -24,7 +24,10 @@ redirecting diagnostics. Each run records its start and exit code; the next
 launch warns when the previous run has no exit record, which can indicate a
 crash or forced termination. If the log directory is unavailable, the
 application continues with diagnostics on stderr. Windows keeps its existing
-`.log` beside the executable.
+`.log` beside the executable. Before each launch, a log at or above 2 MiB is
+rotated to `.1`; an existing `.1` moves to `.2`, retiring the older `.2`. This
+keeps up to two recent segments beside the active log. A single long run can
+exceed 2 MiB until the next launch performs rotation.
 
 Help, self-test, Basic Pitch self-test, device-list, and raw-F32LE command
 invocations keep stderr attached to the caller. This preserves usage and error

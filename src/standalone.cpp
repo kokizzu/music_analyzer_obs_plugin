@@ -1,6 +1,7 @@
 #include "analyzer.hpp"
 #include "runtime_ini.hpp"
 #include "sdl_capture_backlog.hpp"
+#include "standalone_diagnostics.hpp"
 #include "standalone_audio_recovery.hpp"
 #include "stereo_downmix.hpp"
 #ifdef MAO_STANDALONE_BASS_GUITAR
@@ -116,6 +117,9 @@ void open_portable_diagnostic_log()
 		}
 		std::fclose(previous_log);
 	}
+	std::error_code rotation_error;
+	const mao::DiagnosticLogRotation rotation =
+		mao::rotate_standalone_diagnostic_log(log_path.c_str(), rotation_error);
 
 	FILE *log = std::fopen(log_path.c_str(), "ab");
 	if (!log) {
@@ -135,6 +139,11 @@ void open_portable_diagnostic_log()
 	std::fprintf(stderr, "\n=== standalone run started pid=%lu version=%s ===\n",
 		     static_cast<unsigned long>(getpid()), MAO_STANDALONE_VERSION);
 	std::fprintf(stderr, "standalone diagnostic log: %s\n", log_path.c_str());
+	if (rotation == mao::DiagnosticLogRotation::Rotated)
+		std::fprintf(stderr, "standalone diagnostic log rotated; up to two previous segments are retained\n");
+	else if (rotation == mao::DiagnosticLogRotation::Failed)
+		std::fprintf(stderr, "standalone diagnostic log rotation failed: %s; existing log retained\n",
+			     rotation_error.message().c_str());
 	if (previous_run_incomplete)
 		std::fprintf(stderr,
 			     "previous standalone run ended without an exit record; it may have crashed or been force-terminated\n");
@@ -159,6 +168,9 @@ void open_windows_diagnostic_log()
 	}
 	if (log_path.empty())
 		log_path = "music-analyzer-windows.log";
+	std::error_code rotation_error;
+	const mao::DiagnosticLogRotation rotation =
+		mao::rotate_standalone_diagnostic_log(log_path.c_str(), rotation_error);
 
 	FILE *stream = nullptr;
 	if (freopen_s(&stream, log_path.c_str(), "a", stderr) != 0 || !stream) {
@@ -178,6 +190,11 @@ void open_windows_diagnostic_log()
 			static_cast<unsigned>(now.wMinute), static_cast<unsigned>(now.wSecond),
 			static_cast<unsigned>(now.wMilliseconds), static_cast<unsigned long>(GetCurrentProcessId()),
 			MAO_STANDALONE_VERSION);
+	if (rotation == mao::DiagnosticLogRotation::Rotated)
+		std::fprintf(stderr, "Windows diagnostic log rotated; up to two previous segments are retained\n");
+	else if (rotation == mao::DiagnosticLogRotation::Failed)
+		std::fprintf(stderr, "Windows diagnostic log rotation failed: %s; existing log retained\n",
+			     rotation_error.message().c_str());
 }
 #endif
 
