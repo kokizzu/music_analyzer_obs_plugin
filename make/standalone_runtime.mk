@@ -36,9 +36,12 @@ test-windows-basic-pitch: prepare-windows-basic-pitch scripts/windows_basic_pitc
 test-windows-basic-pitch-app: prepare-windows-standalone prepare-windows-basic-pitch windows-standalone scripts/windows_basic_pitch.py
 	$(PYTHON) scripts/windows_basic_pitch.py app-test
 
-.PHONY: test-runtime-ini test-runtime-ini-windows test-standalone-idle-contract test-standalone-diagnostics test-standalone-latency test-sdl-capture-recovery
+.PHONY: test-runtime-ini test-runtime-ini-windows test-standalone-cli-parser test-standalone-idle-contract test-standalone-diagnostics test-standalone-latency test-sdl-capture-recovery
 test-runtime-ini: scripts/test_runtime_ini.py src/runtime_ini.hpp tests/runtime_ini.cpp
 	$(PYTHON) scripts/test_runtime_ini.py
+
+test-standalone-cli-parser: $(STANDALONE_BIN) tests/test_standalone_cli_parser.py
+	$(PYTHON) tests/test_standalone_cli_parser.py "$(STANDALONE_BIN)"
 
 test-runtime-ini-windows: prepare-windows-standalone prepare-windows-basic-pitch windows-standalone scripts/test_runtime_ini_windows.py
 	$(PYTHON) scripts/test_runtime_ini_windows.py
@@ -99,7 +102,7 @@ test-capture-queue: scripts/test_capture_queue.py tests/capture_queue.cpp src/ca
 test-windows-native-capture: scripts/test_windows_native_capture.py tests/windows_native_capture.cpp src/windows_input_capture.hpp src/capture_queue.hpp
 	$(PYTHON) scripts/test_windows_native_capture.py
 # Reviewed-path publication helpers for the standalone runtime slice.
-standalone-runtime-commit-paths := GNUmakefile make/standalone_runtime.mk make/sections/core-003.mk src/standalone.cpp src/sdl_capture_backlog.hpp src/stereo_downmix.hpp src/standalone_diagnostics.hpp src/standalone_latency.hpp src/standalone_pcm_ingest.hpp src/standalone_audio_recovery.hpp src/runtime_ini.hpp src/windows_loopback.hpp src/windows_input_capture.hpp scripts/windows_standalone.py scripts/windows_basic_pitch.py scripts/verify_windows_runtime_bundle.py scripts/test_runtime_ini.py scripts/test_runtime_ini_windows.py scripts/test_capture_queue.py scripts/test_windows_native_capture.py scripts/test_quiet_audio_default.py scripts/verify_verbose_audio_logs.py docs/runtime_configuration.md docs/windows_standalone.md docs/windows_basic_pitch_evaluation.md docs/windows_native_capture.md MusicAnalyzer.ini.example tests/runtime_ini.cpp tests/capture_queue.cpp tests/windows_native_capture.cpp tests/test_standalone_basic_pitch_cli.py tests/test_standalone_basic_pitch_playback.py tests/test_standalone_diagnostics.py tests/standalone_latency.cpp tests/standalone_pcm_ingestion.cpp tests/check_standalone_isolation.py tests/standalone_audio_recovery.cpp tests/sdl_capture_backlog.cpp tests/stereo_downmix.cpp
+standalone-runtime-commit-paths := GNUmakefile make/standalone_runtime.mk make/sections/core-003.mk make/sections/drums-003.mk src/standalone.cpp src/sdl_capture_backlog.hpp src/stereo_downmix.hpp src/standalone_diagnostics.hpp src/standalone_latency.hpp src/standalone_pcm_ingest.hpp src/standalone_audio_recovery.hpp src/runtime_ini.hpp src/windows_loopback.hpp src/windows_input_capture.hpp scripts/windows_standalone.py scripts/windows_basic_pitch.py scripts/verify_windows_runtime_bundle.py scripts/test_runtime_ini.py scripts/test_runtime_ini_windows.py scripts/test_capture_queue.py scripts/test_windows_native_capture.py scripts/test_quiet_audio_default.py scripts/verify_verbose_audio_logs.py docs/runtime_configuration.md docs/next_detection_improvements.md docs/windows_standalone.md docs/windows_basic_pitch_evaluation.md docs/windows_native_capture.md MusicAnalyzer.ini.example tests/runtime_ini.cpp tests/capture_queue.cpp tests/windows_native_capture.cpp tests/test_standalone_basic_pitch_cli.py tests/test_standalone_cli_parser.py tests/test_standalone_basic_pitch_playback.py tests/test_standalone_diagnostics.py tests/standalone_latency.cpp tests/standalone_pcm_ingestion.cpp tests/check_standalone_isolation.py tests/standalone_audio_recovery.cpp tests/sdl_capture_backlog.cpp tests/stereo_downmix.cpp
 
 stage-standalone-runtime-changes: COMMIT_MESSAGE=--stage-only
 stage-standalone-runtime-changes: COMMIT_PATHS=$(standalone-runtime-commit-paths)

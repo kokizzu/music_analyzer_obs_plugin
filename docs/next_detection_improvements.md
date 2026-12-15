@@ -471,3 +471,28 @@ the focused ambiguous-chord analyzer group passed. `make standalone
 test-standalone-isolation test-standalone-self-test-complete` passed, including
 bounded PCM parity and the normal SDL dummy-device self-test. The new metadata
 does not change chord ranking or the analyzer's existing ambiguity gates.
+
+## Generated parser and PCM boundary coverage (2026-12-15)
+
+Added fixed-seed generated regression cases without changing runtime behavior.
+The INI suite checks all accepted boolean spellings, rejected spellings without
+mutating the output value, 128 generated section/key/value entries, ten
+malformed rows, quoted comment characters, and a 64 KiB value. The standalone
+CLI suite exercises the normal executable entry point with generated values
+inside and outside every numeric option range, malformed/overflow values,
+boolean aliases, repeated options, conflicting input modes, and an isolated
+INI file where invalid values must retain defaults. Seeds are printed by the
+tests so any generated case can be reproduced.
+
+The PCM decoder suite checks 128 deterministic chunk partitions over generated
+IEEE-754 sample bits, including signed zero, subnormal and largest finite
+values, infinities, and NaN payloads. It compares decoded finite samples
+bit-for-bit, checks that non-finite samples become zero, carries incomplete
+one-to-three-byte tails through completion, enforces the 1,024-sample block
+bound, and verifies invalid carry/null-input calls fail without mutating state
+or invoking the consumer.
+
+`make -s test-runtime-ini test-standalone-pcm-ingestion
+test-standalone-cli-parser` passed. These tests guard parser error handling and
+chunk/rate boundaries; they do not imply improved detection accuracy or alter
+the analyzer's supported sample-rate range.

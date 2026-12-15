@@ -1,5 +1,5 @@
 
-STANDALONE_TEST_TARGETS := test-standalone-isolation test-standalone-version-complete test-standalone-version-bass-guitar test-standalone-self-test-complete test-standalone-self-test-bass-guitar
+STANDALONE_TEST_TARGETS := test-standalone-isolation test-standalone-cli-parser test-standalone-version-complete test-standalone-version-bass-guitar test-standalone-self-test-complete test-standalone-self-test-bass-guitar
 .PHONY: $(STANDALONE_TEST_TARGETS)
 
 test-standalone: android-check scripts/run_with_duration.sh
