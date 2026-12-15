@@ -98,6 +98,35 @@ The 137.986 seconds of unsupported Guitar display cannot be counted as
 acoustically false: MIDI support does not establish when the recorded guitar
 decay becomes inaudible. No Guitar detector rule is promoted from this audit.
 
+### Cross-row Guitar attack-promotion screen (2026-12-15)
+
+`make audit-guitarset-attack-row-promotion` re-scores the frozen 16-recording
+primary replay after separately unioning Keyboard, Voice, Bass, Other,
+Ambiguous, or all non-Guitar display pitches into Guitar. The audit verifies
+the baseline report, annotation and captured-frame hashes before scoring. It
+reports attacks still absent from the all-row union, unmatched predicted
+attacks, and annotation-unsupported note seconds for each cohort. These last
+two are label-based false-positive proxies, not acoustic false-positive
+labels.
+
+| Cohort | Attacks absent from all rows | Keyboard promotion: Δ matched / Δ unmatched / Δ unsupported seconds | Ambiguous promotion: Δ matched / Δ unmatched / Δ unsupported seconds | All-row promotion: Δ matched / Δ unmatched / Δ unsupported seconds |
+| --- | ---: | ---: | ---: | ---: |
+| Training, performers 00/01 | 512 | +10 / +1,661 / +404.706 | +65 / +2,352 / +224.634 | +15 / +3,427 / +611.998 |
+| Calibration, performer 02 | 244 | +7 / +580 / +216.437 | +18 / +436 / +88.303 | +4 / +848 / +292.944 |
+| Held out, performer 05 | 172 | +23 / +641 / +204.347 | +41 / +728 / +95.052 | +41 / +1,080 / +290.672 |
+
+Voice and Other promotions did not change the Guitar scores. Bass produced no
+matched-attack gain and added unmatched predictions. No row-promotion change
+was retained: even the held-out Ambiguous promotion's 41 additional matches
+came with 728 additional unmatched predicted attacks and 95.052 extra
+annotation-unsupported seconds. The all-row union does expose which attacks
+are already visible outside Guitar, but copying those displays into Guitar is
+rejected. Do not retry broad row promotion without a new source-confidence or
+ownership discriminator and fresh held-out controls.
+The current audit output is
+`build/guitarset_attack_row_promotion/3171f8f39a3723fc/report.json`; no analyzer
+behavior changed.
+
 Guitar is active during 44.9–58.25 seconds per one-minute piano excerpt. All
 baseline windows finish within their 50 ms hop budget; measured per-recording
 p99 times are 20.03–25.01 ms. This is a direct-engine throughput benchmark on a
