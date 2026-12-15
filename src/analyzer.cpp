@@ -43129,6 +43129,13 @@ AnalysisSnapshot AnalysisEngine::analyze(const float *samples, std::size_t count
 		hard_cap_drum_level(Crash, 0.28f);
 		hard_cap_drum_level(Ride, 0.28f);
 	}
+	// MDB and STAR share a weak, low-band false Rim activation. Keep the guard
+	// narrow so measured Rim events and stronger Rim candidates stay visible.
+	const bool suppress_full_mix_low_band_weak_rim_bleed =
+		music_analyzer::should_suppress_full_mix_low_band_weak_rim_bleed(
+			drum_detection_enabled, drum_level_[Rim], drum_bands[Rim]);
+	if (suppress_full_mix_low_band_weak_rim_bleed)
+		hard_cap_drum_level(Rim, 0.28f);
 	// Generic speaker mixes can also reach a visible level through a recovery
 	// path without passing the class-specific shape trigger. Suppress only that
 	// unsupported, below-threshold combination; named kits and corroborated hits

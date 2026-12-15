@@ -57,6 +57,14 @@ inline bool should_suppress_generic_tonal_drum_bleed(bool full_mix,
     return full_mix && !named_drum_source && tonal_soft_drum_suppressed;
 }
 
+inline bool should_suppress_full_mix_low_band_weak_rim_bleed(bool full_mix,
+                                                             float rim_level,
+                                                             float rim_band)
+{
+	return full_mix && rim_level > 0.30f && rim_level <= 0.72f &&
+		rim_band <= 30.28f;
+}
+
 inline bool should_suppress_generic_cymbal_cluster_bleed(bool full_mix,
                                                           bool named_drum_source,
                                                           float hihat_level,

@@ -3,8 +3,9 @@
 The benchmark tooling and exact tempo-scoring optimization are implemented.
 Native spectral Voice verification is experimental, disabled locally by default
 and not integrated into the published primary analyzer.
-The BPM accuracy, chord and drum proposals have not passed their improvement
-gates. A cached-data screen is not a live accuracy improvement.
+The BPM and chord accuracy proposals have not passed their improvement gates.
+A narrow weak-Rim rule passed same-source MDB, STAR and BabySlakh replays with
+no annotated-hit loss; cached-data screens alone remain exploratory.
 
 | Area | Work and current evidence | Remaining work |
 | --- | --- | --- |
@@ -12,7 +13,7 @@ gates. A cached-data screen is not a live accuracy improvement.
 | BPM lock and recovery | Deterministic same-engine replay now measures cold lock, live tempo change, silence clear and relock in 50 ms hops. | The immediate displayed BPM flips from a brief 140 BPM lock to 71 BPM during a sustained 140 BPM passage even though phase BPM stays at 140. Display accuracy through this transition remains unresolved. |
 | Native timbre | Pure native 100 ms cepstral extractor and two-stage bounded forest; native inference matches 2,940 capture cases. Local integrated replay removes 81 wrong Voice cells; full single-note audit removes 1,107 with no correct Voice losses. | Clean primary replay has no held-out gain, so integration is not promoted. |
 | Chord ambiguity | Defining-tone/chroma reranking introduces three wrong labels; rejected. Strict source-agreement alternative produces no gains; rejected. | No new chord rule is promoted. Existing progression scores use MIDI-derived chord hypotheses; obtain human chord-symbol labels paired with audio before tuning. |
-| Drum discrimination | Band/body, attack/decay, periodicity and spectral-shape classifiers tested on independent 29k/Virtuosity samples: no accepted changes. Current full-mix baseline: MDB 144/192 events (75.00% recall, 56.03% precision), 72.83% false-positive windows; STAR 38/56 events (67.86% recall, 80.85% precision), 31.25% false-positive windows. | A soft Kick / Tom-body trial reduced MDB and STAR false predictions but lost two annotated BabySlakh Kick hits, so it was reverted. MDB remains over the 70% cap; see the 2026-12-15 trial record. |
+| Drum discrimination | Current full-mix baseline: MDB 144/192 events (75.00% recall, 56.03% precision), 72.83% false-positive windows; STAR 38/56 events (67.86% recall, 80.85% precision), 31.25% false-positive windows. A weak low-band Rim rule now improves precision and F1 across MDB, STAR and BabySlakh without losing labeled hits. | MDB remains above the 70% false-positive-window cap. The earlier soft Kick / Tom-body rule remains rejected because it lost two BabySlakh Kick hits. |
 | Sustained playback | Complete throughput and paced replay with 100 ms windows / 50 ms hops, timing, CPU, RSS, deadlines, transitions and reversals. MIDI-supported duration scoring measured on MAPS. | Broader labelled duration coverage remains useful. |
 
 Commands:
@@ -443,6 +444,43 @@ rows, two skipped, and the configured gate passed. The temporary rule excluded
 one-shot sources; the full one-shot corpus was not replayed with the rejected
 trial. The current HF/IDMT protected attribute files remain stale and cannot
 serve as current safety evidence.
+
+## 2026-12-15 weak low-band Rim suppression (retained)
+
+The fresh MDB/STAR context screen found 361 cross-real two-feature candidates.
+The top Kick/Tom-body candidate is the previously rejected rule above and was
+not retried. The selected separate Rim rule caps a full-mix Rim level when
+`0.30 < level <= 0.72` and `Rim band <= 30.28`. Its current full one-shot
+screen is available through `make audit-cached-drum-false-positive-contexts-one-shot`,
+which uses only the fresh full-gate attributes rather than mixing in stale
+HF/IDMT rows. It found 35/361 contexts with no lost correct one-shot primary;
+the selected Rim rule suppresses six false activations across MDB (five) and
+STAR (one). The full attribute export has all 504 expected Rim samples, and
+none matches the rule. Of 18,328 exported rows, 54 match the rule; all 54 have
+a different expected primary class, so the rule removes false Rim actives
+without changing a labeled Rim hit.
+
+The runtime rule was A/B tested with the standard E-GMD source names held
+constant. MDB retained 144/192 hits while false predictions fell from 113 to
+110 (precision 56.03% to 56.69%, F1 64.14% to 64.57%); its 67/92 false-positive
+windows are unchanged and still exceed the 70% cap. STAR retained 38/56 hits,
+with false predictions 9 to 8, precision 80.85% to 82.61%, F1 73.79% to 74.51%,
+and false-positive windows unchanged at 5/16. BabySlakh retained 171/259 hits,
+with false predictions 68 to 62, precision 71.55% to 73.39%, F1 68.67% to
+69.51%, and false-positive windows 51/80 to 50/80. The selected change is
+retained because all three held-out mix replays preserved annotated hits and
+improved precision/F1.
+
+`make -s test-analyzer-internal` passed 1,040 checks. The real-mix replay
+passed 99 MDB and 23 STAR checks, and the BabySlakh replay passed 87 checks.
+The full one-shot runtime gate was not repeated: its current 18,758-usable-row
+result (two skipped) and fresh per-sample attributes were reused; every
+expected Rim sample is represented in that export and none matches the cap.
+
+Do not compare these rules by changing the evaluator's source name to
+`Generic mix`: that changes other source-dependent detector paths (MDB fell
+from 144 to 74 hits and STAR from 38 to 17 without the Rim rule). Keep the
+standard source name the same in both sides of future rule A/B runs.
 
 ## Chord uncertainty in snapshots and renderer (2026-12-15)
 

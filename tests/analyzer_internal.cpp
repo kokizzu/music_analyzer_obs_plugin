@@ -9264,6 +9264,30 @@ void check_live_drum_context_arbitration(Runner &runner)
 void check_generic_tonal_drum_bleed(Runner &runner)
 {
 	runner.expect(
+		music_analyzer::should_suppress_full_mix_low_band_weak_rim_bleed(
+			true, 0.72f, 30.28f),
+		"full-mix low-band Rim bleed: weak candidate at the measured boundary is suppressed");
+	runner.expect(
+		music_analyzer::should_suppress_full_mix_low_band_weak_rim_bleed(
+			true, 0.60f, 20.0f),
+		"full-mix low-band Rim bleed: label-independent measured weak candidate is suppressed");
+	runner.expect(
+		!music_analyzer::should_suppress_full_mix_low_band_weak_rim_bleed(
+			true, 0.73f, 20.0f),
+		"full-mix low-band Rim bleed: strong Rim candidate remains visible");
+	runner.expect(
+		!music_analyzer::should_suppress_full_mix_low_band_weak_rim_bleed(
+			true, 0.60f, 30.281f),
+		"full-mix low-band Rim bleed: stronger band evidence remains visible");
+	runner.expect(
+		!music_analyzer::should_suppress_full_mix_low_band_weak_rim_bleed(
+			true, 0.30f, 20.0f),
+		"full-mix low-band Rim bleed: inactive candidate is unchanged");
+	runner.expect(
+		!music_analyzer::should_suppress_full_mix_low_band_weak_rim_bleed(
+			false, 0.60f, 20.0f),
+		"full-mix low-band Rim bleed: non-full-mix input keeps existing behavior");
+	runner.expect(
 		music_analyzer::should_suppress_generic_tonal_drum_bleed(true, false, true),
 		"generic tonal drum bleed: full-mix unlabelled tone must be suppressed");
 	runner.expect(
