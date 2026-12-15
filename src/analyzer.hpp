@@ -193,6 +193,8 @@ struct DrumState {
 struct InstrumentState {
 	char label[256] = {};
 	float confidence = 0.0f;
+	// Chord states may retain their selected label while the current evidence is ambiguous.
+	bool uncertain = false;
 };
 
 struct NoteCell {
@@ -455,6 +457,7 @@ struct NoteTrackingState {
 struct ChordTrackingState {
 	char displayed_label[256] = {};
 	float displayed_confidence = 0.0f;
+	bool displayed_uncertain = false;
 	char pending_label[256] = {};
 	float pending_confidence = 0.0f;
 	int pending_frames = 0;

@@ -136,6 +136,7 @@ void expect_instrument_equal(Runner &runner, const mao::InstrumentState &lhs, co
 	runner.expect(std::strcmp(lhs.label, rhs.label) == 0,
 		      context + ": expected labels equal, got `" + lhs.label + "` and `" + rhs.label + "`");
 	expect_float_close(runner, lhs.confidence, rhs.confidence, 1.0e-6f, context + " confidence");
+	runner.expect(lhs.uncertain == rhs.uncertain, context + " uncertainty flag");
 }
 
 void expect_note_cell_equal(Runner &runner, const mao::NoteCell &lhs, const mao::NoteCell &rhs,
@@ -8091,6 +8092,8 @@ void check_ambiguous_same_note_full_mix_chord_ownership(Runner &runner)
 	const auto snapshot =
 		analyze_buffer_with_mode(buffer, mao::AnalysisInputMode::FullMix, "ambiguous same-note full mix", 3);
 	expect_label(runner, snapshot.global_chord.label, "C", "ambiguous same-note full mix global chord");
+	runner.expect(!snapshot.global_chord.uncertain,
+		      "ambiguous same-note full mix: clear C-major evidence should not show a conflict marker");
 	expect_label(runner, snapshot.keyboard_chord.label, "C", "ambiguous same-note full mix keyboard chord");
 	runner.expect(std::strcmp(snapshot.guitar_chord.label, "C") == 0,
 	              std::string("ambiguous same-note full mix guitar chord: expected `C`, got `") +

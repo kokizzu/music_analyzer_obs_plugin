@@ -443,3 +443,31 @@ rows, two skipped, and the configured gate passed. The temporary rule excluded
 one-shot sources; the full one-shot corpus was not replayed with the rejected
 trial. The current HF/IDMT protected attribute files remain stale and cannot
 serve as current safety evidence.
+
+## Chord uncertainty in snapshots and renderer (2026-12-15)
+
+Chord tracking now carries an `uncertain` bit into the selected chord's
+`InstrumentState`. When audible current evidence is marked uncertain, the
+tracker retains its existing label and confidence but exposes that state in
+the snapshot. Resolved evidence clears the bit; silence/reset clears it with the
+chord. Candidate selection, score ranking, confidence, and switch timing are
+unchanged. The standalone PCM snapshot comparison and frontend parity helper
+include the new field.
+
+Keyboard and guitar chord labels show a small yellow `?` marker when retained
+under uncertain evidence. The global chord section heading becomes `CHORD?`;
+the marker fits in the existing chord column and does not truncate its label.
+The internal regression injected a competing candidate at confidence 0.38 and
+margin 0.01, confirmed that the snapshot kept C and its original confidence,
+showed uncertainty, then cleared the marker after evidence resolved. A normal
+full-mix C-major snapshot remains unmarked. Synthesized multi-chord and
+weak-third sequences were also checked, but the current detector resolved
+those cases confidently; they were not used as evidence that a marker should
+appear.
+
+`make test-analyzer-internal` passed 1,034 checks, renderer tests passed 52
+checks plus six layout renders, frontend parity passed 13,234 comparisons, and
+the focused ambiguous-chord analyzer group passed. `make standalone
+test-standalone-isolation test-standalone-self-test-complete` passed, including
+bounded PCM parity and the normal SDL dummy-device self-test. The new metadata
+does not change chord ranking or the analyzer's existing ambiguity gates.

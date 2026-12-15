@@ -159,6 +159,62 @@ int run_visualizer_renderer_tests()
 	crowded_chord.confidence = kInstrumentChordDisplayConfidenceThreshold;
 	expect_true(has_displayable_instrument_chord(crowded_chord),
 		    "primary chord display should retain candidates at the confidence floor", &checks, &failures);
+	VisualizerRenderer uncertainty_renderer;
+	resize_visualizer(&uncertainty_renderer, 960, 540);
+	fill_rect(&uncertainty_renderer, 0, 0, static_cast<int>(uncertainty_renderer.width),
+		  static_cast<int>(uncertainty_renderer.height),
+		  Color{0, 0, 0, 255});
+	crowded_chord.uncertain = true;
+	draw_instrument_chord_text(&uncertainty_renderer, 100, 100, crowded_chord, 2, kWhiteTextColor);
+	bool uncertainty_marker_visible = false;
+	for (int y = 100; y < 114; ++y) {
+		for (int x = 172; x < 182; ++x) {
+			const std::size_t pixel = (static_cast<std::size_t>(y) * uncertainty_renderer.width +
+						   static_cast<std::size_t>(x)) * 4;
+			if (uncertainty_renderer.pixels[pixel] == kChordUncertaintyColor.r &&
+			    uncertainty_renderer.pixels[pixel + 1] == kChordUncertaintyColor.g &&
+			    uncertainty_renderer.pixels[pixel + 2] == kChordUncertaintyColor.b)
+				uncertainty_marker_visible = true;
+		}
+	}
+	expect_true(uncertainty_marker_visible,
+		    "retained chord labels should render a yellow uncertainty marker in the chord column", &checks,
+		    &failures);
+	AnalysisSnapshot uncertain_heading_snapshot;
+	uncertain_heading_snapshot.global_chord.uncertain = true;
+	expect_true(std::strcmp(global_chord_heading(uncertain_heading_snapshot), "CHORD?") == 0,
+		    "global chord evidence uncertainty should mark the chord heading", &checks, &failures);
+	uncertain_heading_snapshot.global_chord.uncertain = false;
+	expect_true(std::strcmp(global_chord_heading(uncertain_heading_snapshot), "CHORD") == 0,
+		    "resolved global chord evidence should keep the plain chord heading", &checks, &failures);
+	VisualizerRenderer global_uncertainty_renderer;
+	global_uncertainty_renderer.layout_mode = VisualizerLayoutMode::Complete;
+	resize_visualizer(&global_uncertainty_renderer, 960, 540);
+	AnalysisSnapshot global_uncertainty_snapshot;
+	global_uncertainty_snapshot.audio_seen = true;
+	global_uncertainty_snapshot.sequence = 1;
+	std::snprintf(global_uncertainty_snapshot.global_chord.label,
+		      sizeof(global_uncertainty_snapshot.global_chord.label), "C");
+	global_uncertainty_snapshot.global_chord.confidence = 0.80f;
+	global_uncertainty_snapshot.global_chord.uncertain = true;
+	render_visualizer(&global_uncertainty_renderer, global_uncertainty_snapshot, 0.0f);
+	const VisualLayout uncertainty_layout = visual_layout(&global_uncertainty_renderer);
+	const int uncertainty_heading_y = 164 + kCompleteContentShiftY + 22;
+	bool global_heading_marker_visible = false;
+	for (int y = uncertainty_heading_y; y < uncertainty_heading_y + 14; ++y) {
+		for (int x = uncertainty_layout.chord_x + 60; x < uncertainty_layout.chord_x + 70; ++x) {
+			const std::size_t pixel = (static_cast<std::size_t>(y) * global_uncertainty_renderer.width +
+						   static_cast<std::size_t>(x)) * 4;
+			if (global_uncertainty_renderer.pixels[pixel] == kChordUncertaintyColor.r &&
+			    global_uncertainty_renderer.pixels[pixel + 1] == kChordUncertaintyColor.g &&
+			    global_uncertainty_renderer.pixels[pixel + 2] == kChordUncertaintyColor.b)
+				global_heading_marker_visible = true;
+		}
+	}
+	expect_true(global_heading_marker_visible,
+		    "Complete layout should render the global chord uncertainty question mark", &checks,
+		    &failures);
+	crowded_chord.uncertain = false;
 	std::memset(crowded_chord.label, 'X', sizeof(crowded_chord.label));
 	compact_instrument_chord_label(compact_chord, sizeof(compact_chord), crowded_chord.label,
 				       sizeof(crowded_chord.label));

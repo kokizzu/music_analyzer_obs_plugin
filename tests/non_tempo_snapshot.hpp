@@ -43,7 +43,8 @@ inline const char *non_tempo_difference(const mao::AnalysisSnapshot &a, const ma
 		{"other_chord", &mao::AnalysisSnapshot::other_chord}};
 	for (const auto &state : states)
 		if (std::strcmp((a.*state.member).label, (b.*state.member).label) != 0 ||
-		    (a.*state.member).confidence != (b.*state.member).confidence) return state.name;
+		    (a.*state.member).confidence != (b.*state.member).confidence ||
+		    (a.*state.member).uncertain != (b.*state.member).uncertain) return state.name;
 	if (std::strcmp(a.keyboard_chord_raw_label, b.keyboard_chord_raw_label) != 0 ||
 	    a.keyboard_chord_raw_confidence != b.keyboard_chord_raw_confidence) return "keyboard_raw_chord";
 	if (std::strcmp(a.keyboard_chord_smoothed_label, b.keyboard_chord_smoothed_label) != 0 ||

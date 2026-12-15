@@ -15029,6 +15029,7 @@ void clear_instrument_state(InstrumentState &state)
 {
 	copy_text(state.label, sizeof(state.label), "--");
 	state.confidence = 0.0f;
+	state.uncertain = false;
 }
 
 void prune_note_grid_below_level(NoteGrid &grid, float min_level)
@@ -34075,6 +34076,7 @@ void write_tracked_chord(InstrumentState &state, const ChordTrackingState &track
 	}
 	copy_text(state.label, sizeof(state.label), tracking.displayed_label);
 	state.confidence = tracking.displayed_confidence;
+	state.uncertain = tracking.displayed_uncertain;
 }
 
 bool keyboard_chord_display_below_floor_should_clear(const InstrumentState &state,
@@ -34345,6 +34347,10 @@ void stabilize_chord(InstrumentState &state, ChordTrackingState &tracking, const
 	const ChordResult &raw_for_selection = raw_audio_present ? raw : empty_raw;
 	ChordResult candidate =
 		choose_chord_candidate(raw_for_selection, smoothed, preserve_raw_plain_primary);
+	const bool raw_conflict = raw_audio_present && raw.uncertain;
+	const bool smoothed_conflict = raw_audio_present && !valid_chord_result(raw_for_selection) &&
+		smoothed.uncertain;
+	tracking.displayed_uncertain = raw_conflict || smoothed_conflict;
 	if (prefer_smoothed_initial && !has_displayed && raw_valid && valid_chord_result(smoothed) &&
 		raw.root != smoothed.root && smoothed.confidence >= raw.confidence * 0.90f)
 		candidate = smoothed;

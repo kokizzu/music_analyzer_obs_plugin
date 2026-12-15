@@ -7880,6 +7880,35 @@ void check_global_chord_tracking_honors_selected_raw_change(Runner &runner)
 		"global chord raw change: aliases with different tone sets must not be treated as one suspension");
 }
 
+void check_chord_uncertainty_preserves_the_displayed_candidate(Runner &runner)
+{
+	AnalysisSnapshot snapshot = {};
+	InstrumentState &state = snapshot.global_chord;
+	ChordTrackingState tracking = {};
+	const ChordResult certain_c = make_stable_chord("C", 0);
+	for (int frame = 0; frame < kChordSwitchConfirmFrames; ++frame)
+		stabilize_chord(state, tracking, certain_c, certain_c, true, 0.05f);
+	runner.expect(std::strcmp(state.label, "C") == 0 && !state.uncertain,
+		      "chord uncertainty: a resolved candidate should display without a warning");
+
+	ChordResult competing_candidates = {};
+	copy_text(competing_candidates.label, sizeof(competing_candidates.label), "--");
+	competing_candidates.confidence = 0.38f;
+	competing_candidates.margin = 0.01f;
+	competing_candidates.uncertain = true;
+	stabilize_chord(state, tracking, competing_candidates, certain_c, true, 0.05f);
+	runner.expect(std::strcmp(state.label, "C") == 0,
+		      "chord uncertainty: a conflicting frame must not replace the held chord label");
+	runner.expect(std::fabs(state.confidence - certain_c.confidence) < 1.0e-6f,
+		      "chord uncertainty: a conflict marker must not change the selected candidate score");
+	runner.expect(state.uncertain,
+		      "chord uncertainty: a held label should expose a low-margin competing frame");
+
+	stabilize_chord(state, tracking, certain_c, certain_c, true, 0.05f);
+	runner.expect(std::strcmp(state.label, "C") == 0 && !state.uncertain,
+		      "chord uncertainty: resolved evidence should clear the warning without changing the label");
+}
+
 void check_chord_candidate_prefers_unambiguous_raw_common_chord(Runner &runner)
 {
 	ChordResult raw = make_stable_chord("G9", 7);
@@ -9700,6 +9729,7 @@ int run()
 	check_chord_tracking_replaces_same_root_quality(runner);
 	check_chord_tracking_switches_on_strong_raw_change(runner);
 	check_global_chord_tracking_honors_selected_raw_change(runner);
+	check_chord_uncertainty_preserves_the_displayed_candidate(runner);
 	check_chord_candidate_prefers_unambiguous_raw_common_chord(runner);
 	check_chord_suspension_requires_missing_third(runner);
 	check_chord_recovery_accepts_weak_keyboard_root(runner);

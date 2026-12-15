@@ -1895,7 +1895,8 @@ bool same_pcm_test_note_grid(const mao::NoteGrid &left, const mao::NoteGrid &rig
 
 bool same_pcm_test_instrument(const mao::InstrumentState &left, const mao::InstrumentState &right)
 {
-	return std::strcmp(left.label, right.label) == 0 && left.confidence == right.confidence;
+	return std::strcmp(left.label, right.label) == 0 && left.confidence == right.confidence &&
+		left.uncertain == right.uncertain;
 }
 
 bool same_pcm_test_snapshot(const mao::AnalysisSnapshot &left, const mao::AnalysisSnapshot &right)

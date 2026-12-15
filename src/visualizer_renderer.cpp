@@ -22,6 +22,7 @@ struct Color {
 static constexpr Color kLabelColor{148, 163, 184, 255};
 static constexpr Color kValueTextColor{199, 210, 224, 255};
 static constexpr Color kWhiteTextColor{248, 250, 252, 255};
+static constexpr Color kChordUncertaintyColor{255, 214, 10, 255};
 static constexpr int kCompleteContentShiftY = -10;
 static constexpr int kBassGuitarContentShiftY = -8;
 static constexpr int kHalfMusicKeyboardFirstRow = 1;
@@ -376,6 +377,14 @@ void compact_instrument_chord_label(char *output, std::size_t output_size, const
 
 bool has_displayable_instrument_chord(const InstrumentState &chord);
 
+void draw_chord_uncertainty_marker(VisualizerRenderer *visualizer, int x, int y,
+				   const InstrumentState &chord, uint32_t scale)
+{
+	if (!chord.uncertain || !has_displayable_instrument_chord(chord))
+		return;
+	draw_text(visualizer, x + static_cast<int>(36 * scale), y, "?", scale, kChordUncertaintyColor);
+}
+
 void draw_instrument_chord_text(VisualizerRenderer *visualizer, int x, int y, const InstrumentState &chord,
 				uint32_t scale, Color color)
 {
@@ -383,6 +392,7 @@ void draw_instrument_chord_text(VisualizerRenderer *visualizer, int x, int y, co
 	if (has_displayable_instrument_chord(chord))
 		compact_instrument_chord_label(compact_label, sizeof(compact_label), chord.label, sizeof(chord.label));
 	draw_chord_text(visualizer, x, y, compact_label[0] ? compact_label : "--", scale, color);
+	draw_chord_uncertainty_marker(visualizer, x, y, chord, scale);
 }
 
 int text_width(const char *text, uint32_t scale)
@@ -1116,6 +1126,7 @@ int draw_piano_keyboard(VisualizerRenderer *visualizer, const VisualLayout &layo
 
 	draw_text(visualizer, layout.label_x, y + 38, "KEYS", 2, dim);
 	draw_chord_text(visualizer, layout.chord_x, y + 16, chord_label, 2, chord_text);
+	draw_chord_uncertainty_marker(visualizer, layout.chord_x, y + 16, chord, 2);
 	draw_stable_label(visualizer, layout, y + 14, stable_label, chord_text);
 	for (int visible_row = 0; visible_row < row_count; ++visible_row) {
 		const int row = first_row + visible_row;
@@ -1215,6 +1226,7 @@ int draw_guitar_fretboard(VisualizerRenderer *visualizer, const VisualLayout &la
 	}
 	if (draw_summary_columns) {
 		draw_chord_text(visualizer, layout.chord_x, y + 16, chord_label, 2, chord_text);
+		draw_chord_uncertainty_marker(visualizer, layout.chord_x, y + 16, chord, 2);
 		draw_stable_label(visualizer, layout, y + 14, stable_label, chord_text);
 	}
 	for (int string = 0; string < kStringCount; ++string) {
@@ -1464,6 +1476,11 @@ void draw_waiting_status(VisualizerRenderer *visualizer, const AnalysisSnapshot 
 		draw_muted_mic_indicator(visualizer);
 }
 
+const char *global_chord_heading(const AnalysisSnapshot &snapshot)
+{
+	return snapshot.global_chord.uncertain ? "CHORD?" : "CHORD";
+}
+
 void render_complete_pixels(VisualizerRenderer *visualizer, const AnalysisSnapshot &snapshot, float snapshot_age)
 {
 	constexpr int y_shift = kCompleteContentShiftY;
@@ -1492,7 +1509,8 @@ void render_complete_pixels(VisualizerRenderer *visualizer, const AnalysisSnapsh
 	}
 	// The keyboard chord belongs to its own section after the visible note rows,
 	// in the same summary column that carries the compact KEY values.
-	draw_text(visualizer, layout.chord_x, row_y, "CHORD", 2, kLabelColor);
+	draw_text(visualizer, layout.chord_x, row_y, global_chord_heading(snapshot), 2,
+		  snapshot.global_chord.uncertain ? kChordUncertaintyColor : kLabelColor);
 	const int degree_root_pitch_class = pitch_class_from_note_label(snapshot.root.label);
 	row_y = draw_piano_keyboard(visualizer, layout, row_y + kKeyboardAfterRowsOffset, snapshot.keyboard_notes,
 				    snapshot.keyboard_chord,
@@ -1522,7 +1540,8 @@ void render_bass_guitar_pixels(VisualizerRenderer *visualizer, const AnalysisSna
 	int row_y = 178 + y_shift;
 	row_y = draw_instrument_rows(visualizer, layout, row_y, "BASS", snapshot.bass_notes, nullptr,
 				     visualizer->stable_labels[StableBass].label, Color{255, 59, 48, 245}, 1, true);
-	draw_text(visualizer, layout.chord_x, row_y - 8, "CHORD", 2, kLabelColor);
+	draw_text(visualizer, layout.chord_x, row_y - 8, global_chord_heading(snapshot), 2,
+		  snapshot.global_chord.uncertain ? kChordUncertaintyColor : kLabelColor);
 	const int degree_root_pitch_class = pitch_class_from_note_label(snapshot.root.label);
 	row_y = draw_piano_keyboard(visualizer, layout, row_y - 8, snapshot.keyboard_notes, snapshot.keyboard_chord,
 				    visualizer->stable_labels[StableKeyboard].label, degree_root_pitch_class,
