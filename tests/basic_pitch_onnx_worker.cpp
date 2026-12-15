@@ -16,6 +16,16 @@ static bool wait_for_worker_error(mao::BasicPitchOnnxWorker &worker)
 	return !worker.last_error().empty();
 }
 
+static bool wait_for_worker_inference(mao::BasicPitchOnnxWorker &worker, uint64_t sequence)
+{
+	for (int attempt = 0; attempt < 500; ++attempt) {
+		if (worker.stats().in_flight_sequence == sequence)
+			return true;
+		std::this_thread::sleep_for(std::chrono::milliseconds(1));
+	}
+	return false;
+}
+
 int main(int argc, char **argv)
 {
 	if (argc != 3) {
@@ -90,6 +100,36 @@ int main(int argc, char **argv)
 	    second_sequence <= first_sequence || !worker.wait_for_result(second_sequence, 5000) ||
 	    !worker.copy_latest(notes, &sequence) || sequence < second_sequence) {
 		std::fprintf(stderr, "worker returned a stale result for a later request: %s\n", worker.last_error().c_str());
+		return 1;
+	}
+	uint64_t slow_sequence = 0;
+	if (!worker.submit(waveform.data(), waveform.size(), &slow_sequence) ||
+	    !wait_for_worker_inference(worker, slow_sequence)) {
+		std::fprintf(stderr, "worker never entered the slow inference fixture\n");
+		return 1;
+	}
+	const auto before_burst = worker.stats();
+	uint64_t newest_sequence = 0;
+	for (int i = 0; i < 32; ++i) {
+		if (!worker.submit(waveform.data(), waveform.size(), &newest_sequence)) {
+			std::fprintf(stderr, "worker rejected a bounded latest-only submission\n");
+			return 1;
+		}
+	}
+	const auto burst = worker.stats();
+	if (burst.pending_sequence != newest_sequence ||
+	    burst.superseded_submissions <= before_burst.superseded_submissions) {
+		std::fprintf(stderr, "slow worker did not coalesce queued submissions to the newest sequence\n");
+		return 1;
+	}
+	if (!worker.wait_for_result(newest_sequence, 5000)) {
+		std::fprintf(stderr, "worker did not publish the newest coalesced result: %s\n", worker.last_error().c_str());
+		return 1;
+	}
+	const auto settled = worker.stats();
+	if (settled.result_sequence != newest_sequence ||
+	    settled.discarded_results <= before_burst.discarded_results) {
+		std::fprintf(stderr, "worker published stale inference output instead of the latest sequence\n");
 		return 1;
 	}
 	worker.stop();

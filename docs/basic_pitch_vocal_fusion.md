@@ -21,6 +21,13 @@ current analyzer frame:
 This keeps the native ownership and only mirrors the exact supported note into
 the Vocal grid. A stale ONNX result cannot create a note by itself.
 
+The worker keeps one inference in flight and at most one pending waveform. A
+newer submission replaces older queued work, and a completed inference is
+discarded if a newer sequence or audio context superseded it. `stats()` exposes
+the pending/in-flight/result sequences and cumulative superseded/discarded
+counts for diagnostics. The analyzer also expires a result after 500 ms based
+on both source-audio progress and wall time.
+
 ## Configure in OBS
 
 1. Run `make install-user`. It installs the validated local runtime and model

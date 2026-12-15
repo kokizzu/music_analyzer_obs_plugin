@@ -81,6 +81,8 @@ bool BasicPitchOnnxWorker::submit(const float *waveform, std::size_t count, uint
 		std::lock_guard<std::mutex> lock(mutex_);
 		if (!running_ || stop_requested_)
 			return false;
+		if (pending_sequence_ > processed_sequence_ && pending_sequence_ != in_flight_sequence_)
+			++superseded_submissions_;
 		std::copy(waveform, waveform + count, pending_.begin());
 		++pending_sequence_;
 		if (sequence)
@@ -122,6 +124,20 @@ bool BasicPitchOnnxWorker::copy_latest(BasicPitchCausalNotes &notes, uint64_t *s
 	return true;
 }
 
+BasicPitchOnnxWorker::Stats BasicPitchOnnxWorker::stats() const
+{
+	std::lock_guard<std::mutex> lock(mutex_);
+	Stats result;
+	if (running_ && !stop_requested_ && pending_sequence_ > processed_sequence_ &&
+	    pending_sequence_ != in_flight_sequence_)
+		result.pending_sequence = pending_sequence_;
+	result.in_flight_sequence = in_flight_sequence_;
+	result.superseded_submissions = superseded_submissions_;
+	result.discarded_results = discarded_results_;
+	result.result_sequence = result_sequence_;
+	return result;
+}
+
 std::string BasicPitchOnnxWorker::last_error() const
 {
 	std::lock_guard<std::mutex> lock(mutex_);
@@ -151,13 +167,15 @@ void BasicPitchOnnxWorker::run()
 				break;
 			waveform = pending_;
 			sequence = pending_sequence_;
+			in_flight_sequence_ = sequence;
 		}
 		BasicPitchOnnxOutput output;
 		if (!runtime.infer(waveform.data(), waveform.size(), output)) {
 			std::lock_guard<std::mutex> lock(mutex_);
-			if (sequence >= first_valid_sequence_)
+			if (sequence >= first_valid_sequence_ && sequence == pending_sequence_)
 				last_error_ = runtime.last_error();
 			processed_sequence_ = std::max(processed_sequence_, sequence);
+			in_flight_sequence_ = 0;
 			condition_.notify_all();
 			continue;
 		}
@@ -165,10 +183,13 @@ void BasicPitchOnnxWorker::run()
 		{
 			std::lock_guard<std::mutex> lock(mutex_);
 			processed_sequence_ = std::max(processed_sequence_, sequence);
-			if (sequence >= first_valid_sequence_) {
+			in_flight_sequence_ = 0;
+			if (sequence >= first_valid_sequence_ && sequence == pending_sequence_) {
 				latest_ = notes;
 				result_sequence_ = sequence;
 				last_error_.clear();
+			} else {
+				++discarded_results_;
 			}
 		}
 		condition_.notify_all();

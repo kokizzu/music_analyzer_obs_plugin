@@ -42,6 +42,13 @@ $(BUILD_DIR)/basic_pitch_onnx_worker_tests: $(BUILD_DIR)/basic_pitch_onnx_runtim
 test-basic-pitch-onnx-worker: $(BUILD_DIR)/basic_pitch_onnx_worker_tests $(ONNXRUNTIME_LIBRARY) $(BASIC_PITCH_ONNX_MODEL)
 	$(BUILD_DIR)/basic_pitch_onnx_worker_tests "$(ONNXRUNTIME_LIBRARY)" "$(BASIC_PITCH_ONNX_MODEL)"
 
+$(BUILD_DIR)/basic_pitch_result_timing_tests: tests/basic_pitch_result_timing.cpp src/basic_pitch_result_timing.hpp | $(BUILD_DIR)
+	$(CXX) $(CXXFLAGS) -Isrc $< -o $@
+
+.PHONY: test-basic-pitch-result-timing
+test-basic-pitch-result-timing: $(BUILD_DIR)/basic_pitch_result_timing_tests
+	$(BUILD_DIR)/basic_pitch_result_timing_tests
+
 $(BUILD_DIR)/basic_pitch_pcm_history.o: src/basic_pitch_pcm_history.cpp src/basic_pitch_pcm_history.hpp src/basic_pitch_onnx_runtime.hpp | $(BUILD_DIR)
 	$(CXX) $(CXXFLAGS) -Isrc -c $< -o $@
 

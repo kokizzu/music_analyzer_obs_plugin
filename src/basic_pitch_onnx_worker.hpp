@@ -18,6 +18,14 @@ namespace mao {
 // choosing causal two-second windows before submission.
 class BasicPitchOnnxWorker {
 public:
+	struct Stats {
+		uint64_t pending_sequence = 0;
+		uint64_t in_flight_sequence = 0;
+		uint64_t superseded_submissions = 0;
+		uint64_t discarded_results = 0;
+		uint64_t result_sequence = 0;
+	};
+
 	BasicPitchOnnxWorker(std::string runtime_library_path, std::string model_path);
 	~BasicPitchOnnxWorker();
 	BasicPitchOnnxWorker(const BasicPitchOnnxWorker &) = delete;
@@ -32,6 +40,7 @@ public:
 	bool wait_for_result(uint32_t timeout_ms);
 	bool wait_for_result(uint64_t sequence, uint32_t timeout_ms);
 	bool copy_latest(BasicPitchCausalNotes &notes, uint64_t *sequence = nullptr) const;
+	Stats stats() const;
 	std::string last_error() const;
 
 private:
@@ -49,6 +58,9 @@ private:
 	uint64_t pending_sequence_ = 0;
 	uint64_t processed_sequence_ = 0;
 	uint64_t result_sequence_ = 0;
+	uint64_t in_flight_sequence_ = 0;
+	uint64_t superseded_submissions_ = 0;
+	uint64_t discarded_results_ = 0;
 	uint64_t first_valid_sequence_ = 1;
 	bool running_ = false;
 	bool stop_requested_ = false;
