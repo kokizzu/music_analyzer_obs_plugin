@@ -135,4 +135,34 @@ public:
 		return true;
 	}
 };
+
+// Share one exact 100 ms frame transform among detectors in a single analyzer
+// call. The frame pointer, sample count and rate are bound for the cache's
+// lifetime, so a request cannot accidentally reuse results for another input.
+class FrameCepstralCache {
+	CepstralExtractor &extractor_;
+	const float *samples_;
+	std::size_t count_;
+	uint32_t rate_;
+	Cepstra values_;
+	bool attempted_ = false;
+	bool valid_ = false;
+
+public:
+	FrameCepstralCache(CepstralExtractor &extractor, const float *samples, std::size_t count, uint32_t rate)
+		: extractor_(extractor), samples_(samples), count_(count), rate_(rate)
+	{
+	}
+
+	const Cepstra *get()
+	{
+		if (!attempted_) {
+			attempted_ = true;
+			valid_ = extractor_.extract(samples_, count_, rate_, values_);
+		}
+		return valid_ ? &values_ : nullptr;
+	}
+
+	std::size_t computation_count() const { return attempted_ ? 1 : 0; }
+};
 }} // namespace mao::timbre

@@ -46814,10 +46814,11 @@ snapshot.other_notes, snapshot.ambiguous_notes);
 	snapshot.root = track_root(detection_note_powers, rms, settings, snapshot.root_candidates,
 				   sizeof(snapshot.root_candidates), snapshot.bass_notes, snapshot.global_chord,
 				   snapshot.keyboard_chord, snapshot.guitar_chord, snapshot.other_chord);
+	// The routing consumers below see this same immutable PCM window; compute
+	// its cepstra lazily and share only within this analyze call.
+	timbre::FrameCepstralCache frame_cepstra(routing_cepstra_, samples, usable, sample_rate_);
 	if (mixed_source && vocal_enabled && settings.experimental_keyboard_voice_suppression) {
 		bool changed = false;
-		bool cepstra_attempted = false, cepstra_valid = false;
-		timbre::Cepstra cepstra{};
 		const std::size_t count = std::min<std::size_t>(full_mix_ownership.debug_candidate_count,
 			full_mix_ownership.debug_candidates.size());
 		for (std::size_t i = 0; i < count; ++i) {
@@ -46846,12 +46847,8 @@ snapshot.other_notes, snapshot.ambiguous_notes);
 				candidate.vocal_tone_profile_supported)) continue;
 			// Verify a proposal against current-window spectral shape. The parent
 			// alone confuses several pure vowels with piano; never apply it alone.
-			if (!cepstra_attempted) {
-				cepstra_attempted = true;
-				timbre::CepstralExtractor extractor;
-				cepstra_valid = extractor.extract(samples, usable, sample_rate_, cepstra);
-			}
-			if (!cepstra_valid || native_mfcc_voice::lower_probability(features, cepstra) < native_mfcc_voice::threshold) continue;
+			const auto *cepstra = frame_cepstra.get();
+			if (!cepstra || native_mfcc_voice::lower_probability(features, *cepstra) < native_mfcc_voice::threshold) continue;
 			clear_note_grid_midi(snapshot.vocal_notes, candidate.midi);
 			changed = true;
 		}
@@ -46894,8 +46891,7 @@ snapshot.other_notes, snapshot.ambiguous_notes);
 	    std::abs(settings.analysis_interval_seconds - .05f) < 1e-6f) {
 		const auto &candidates = snapshot.full_mix_debug_candidates;
 		const std::size_t count = std::min(snapshot.full_mix_debug_candidate_count, candidates.size());
-		bool attempted = false, valid = false, changed = false;
-		timbre::Cepstra cepstra{};
+		bool changed = false;
 		for (std::size_t i = 0; i < count; ++i) {
 			const auto &candidate = candidates[i];
 			if (candidate.midi < kFirstMidi || candidate.midi > kLastMidi ||
@@ -46908,13 +46904,9 @@ snapshot.other_notes, snapshot.ambiguous_notes);
 			for (const auto &row : snapshot.guitar_notes.rows)
 				guitar |= row[pc].active && row[pc].midi == candidate.midi && note_cell_effective_visual_level(row[pc]) > 0;
 			if (!keys || !guitar) continue;
-			if (!attempted) {
-				attempted = true;
-				timbre::CepstralExtractor extractor;
-				valid = extractor.extract(samples, usable, sample_rate_, cepstra);
-			}
-			if (!valid) continue;
-			const auto values = piano_guitar_model::candidate_features(candidate, cepstra, candidates, count);
+			const auto *cepstra = frame_cepstra.get();
+			if (!cepstra) continue;
+			const auto values = piano_guitar_model::candidate_features(candidate, *cepstra, candidates, count);
 			if (!piano_guitar_model::should_remove_duplicate(values, candidate.vocal_tone_profile_supported)) continue;
 			clear_note_grid_midi(snapshot.guitar_notes, candidate.midi);
 			changed = true;
@@ -46940,8 +46932,6 @@ snapshot.other_notes, snapshot.ambiguous_notes);
 		routing::DuplicateConsensus<kNoteProbeCount * 2>::Mask predicted{};
 		const auto &candidates = snapshot.full_mix_debug_candidates;
 		const std::size_t count = std::min(snapshot.full_mix_debug_candidate_count, candidates.size());
-		bool attempted = false, valid = false;
-		timbre::Cepstra cepstra{};
 		const auto visible = [](const NoteGrid &grid, int midi) {
 			const int pc = midi_pitch_class(midi);
 			for (const auto &row : grid.rows)
@@ -46957,12 +46947,9 @@ snapshot.other_notes, snapshot.ambiguous_notes);
 			const bool guitar = guitar_enabled && visible(snapshot.guitar_notes, candidate.midi);
 			const bool voice = vocal_enabled && visible(snapshot.vocal_notes, candidate.midi);
 			if (!guitar && !voice) continue;
-			if (!attempted) {
-				attempted = true;
-				valid = routing_cepstra_.extract(samples, usable, sample_rate_, cepstra);
-			}
-			if (!valid) continue;
-			const auto values = piano_guitar_model::candidate_features(candidate, cepstra, candidates, count);
+			const auto *cepstra = frame_cepstra.get();
+			if (!cepstra) continue;
+			const auto values = piano_guitar_model::candidate_features(candidate, *cepstra, candidates, count);
 			if (!piano_guitar_model::should_remove_duplicate(values, candidate.vocal_tone_profile_supported)) continue;
 			const std::size_t index = static_cast<std::size_t>(candidate.midi - kFirstMidi);
 			predicted[index] = guitar;
