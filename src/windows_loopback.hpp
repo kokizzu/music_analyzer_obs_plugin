@@ -502,7 +502,7 @@ public:
 						frames ? std::sqrt(channel_squares_[ch] / frames) : 0.0, static_cast<double>(channel_peaks_[ch]));
 			}
 			// Release the OS capture buffer before potentially expensive DSP work.
-			for (UINT32 frame = 0; frame < frames; ++frame) feed(samples_[frame]);
+			feed(samples_.data(), frames);
 		}
 		return true;
 	}

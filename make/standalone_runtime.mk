@@ -4,9 +4,9 @@
 run-standalone: $(STANDALONE_BIN) scripts/run_with_duration.sh
 	$(RUN_WITH_DURATION) standalone $(STANDALONE_BIN)
 
-$(BUILD_DIR)/standalone.o $(BUILD_DIR)/standalone_bass_guitar.o: src/runtime_ini.hpp src/windows_input_capture.hpp src/capture_queue.hpp
+$(BUILD_DIR)/standalone.o $(BUILD_DIR)/standalone_bass_guitar.o: src/runtime_ini.hpp src/windows_input_capture.hpp src/windows_loopback.hpp src/capture_queue.hpp
 
-$(BUILD_DIR)/standalone_basic_pitch.o: src/standalone.cpp src/analyzer.hpp src/visualizer_renderer.hpp src/runtime_ini.hpp src/standalone_diagnostics.hpp src/standalone_latency.hpp src/windows_input_capture.hpp src/capture_queue.hpp src/windows_hardware_control.hpp $(APP_ICON_HEADER) $(SDL2_DEP) scripts/run_with_duration.sh FORCE | $(BUILD_DIR)
+$(BUILD_DIR)/standalone_basic_pitch.o: src/standalone.cpp src/analyzer.hpp src/visualizer_renderer.hpp src/runtime_ini.hpp src/standalone_diagnostics.hpp src/standalone_latency.hpp src/standalone_pcm_ingest.hpp src/windows_input_capture.hpp src/windows_loopback.hpp src/capture_queue.hpp src/windows_hardware_control.hpp $(APP_ICON_HEADER) $(SDL2_DEP) scripts/run_with_duration.sh FORCE | $(BUILD_DIR)
 	$(SHELL) scripts/run_with_duration.sh standalone_basic_pitch_compile $(CXX) $(CXXFLAGS) $(SDL2_CFLAGS) -DMAO_ENABLE_BASIC_PITCH -DMAO_STANDALONE_WITH_SDL=1 -DMAO_STANDALONE_VERSION=\"$(STANDALONE_VERSION)\" -Isrc -c $< -o $@
 
 $(BUILD_DIR)/music-analyzer-standalone-basic-pitch: $(ANALYZER_TEST_OBJ) $(RENDERER_OBJ) $(BUILD_DIR)/standalone_basic_pitch.o scripts/run_with_duration.sh
@@ -55,6 +55,13 @@ $(BUILD_DIR)/standalone_latency_tests: tests/standalone_latency.cpp src/standalo
 test-standalone-latency: $(BUILD_DIR)/standalone_latency_tests
 	$(BUILD_DIR)/standalone_latency_tests
 
+$(BUILD_DIR)/standalone_pcm_ingestion_tests: tests/standalone_pcm_ingestion.cpp src/standalone_pcm_ingest.hpp | $(BUILD_DIR)
+	$(CXX) $(CXXFLAGS) -Isrc $< -o $@
+
+.PHONY: test-standalone-pcm-ingestion
+test-standalone-pcm-ingestion: $(BUILD_DIR)/standalone_pcm_ingestion_tests
+	$(BUILD_DIR)/standalone_pcm_ingestion_tests
+
 $(BUILD_DIR)/standalone_audio_recovery_tests: tests/standalone_audio_recovery.cpp src/standalone_audio_recovery.hpp | $(BUILD_DIR)
 	$(CXX) $(CXXFLAGS) -Isrc $< -o $@
 
@@ -92,7 +99,7 @@ test-capture-queue: scripts/test_capture_queue.py tests/capture_queue.cpp src/ca
 test-windows-native-capture: scripts/test_windows_native_capture.py tests/windows_native_capture.cpp src/windows_input_capture.hpp src/capture_queue.hpp
 	$(PYTHON) scripts/test_windows_native_capture.py
 # Reviewed-path publication helpers for the standalone runtime slice.
-standalone-runtime-commit-paths := GNUmakefile make/standalone_runtime.mk make/sections/core-003.mk src/standalone.cpp src/sdl_capture_backlog.hpp src/stereo_downmix.hpp src/standalone_diagnostics.hpp src/standalone_latency.hpp src/standalone_audio_recovery.hpp src/runtime_ini.hpp scripts/windows_standalone.py scripts/windows_basic_pitch.py scripts/verify_windows_runtime_bundle.py scripts/test_runtime_ini.py scripts/test_runtime_ini_windows.py scripts/test_capture_queue.py scripts/test_windows_native_capture.py scripts/test_quiet_audio_default.py scripts/verify_verbose_audio_logs.py docs/runtime_configuration.md docs/windows_standalone.md docs/windows_basic_pitch_evaluation.md docs/windows_native_capture.md MusicAnalyzer.ini.example tests/runtime_ini.cpp tests/capture_queue.cpp tests/windows_native_capture.cpp tests/test_standalone_basic_pitch_cli.py tests/test_standalone_basic_pitch_playback.py tests/test_standalone_diagnostics.py tests/standalone_latency.cpp tests/check_standalone_isolation.py tests/standalone_audio_recovery.cpp tests/sdl_capture_backlog.cpp tests/stereo_downmix.cpp
+standalone-runtime-commit-paths := GNUmakefile make/standalone_runtime.mk make/sections/core-003.mk src/standalone.cpp src/sdl_capture_backlog.hpp src/stereo_downmix.hpp src/standalone_diagnostics.hpp src/standalone_latency.hpp src/standalone_pcm_ingest.hpp src/standalone_audio_recovery.hpp src/runtime_ini.hpp src/windows_loopback.hpp src/windows_input_capture.hpp scripts/windows_standalone.py scripts/windows_basic_pitch.py scripts/verify_windows_runtime_bundle.py scripts/test_runtime_ini.py scripts/test_runtime_ini_windows.py scripts/test_capture_queue.py scripts/test_windows_native_capture.py scripts/test_quiet_audio_default.py scripts/verify_verbose_audio_logs.py docs/runtime_configuration.md docs/windows_standalone.md docs/windows_basic_pitch_evaluation.md docs/windows_native_capture.md MusicAnalyzer.ini.example tests/runtime_ini.cpp tests/capture_queue.cpp tests/windows_native_capture.cpp tests/test_standalone_basic_pitch_cli.py tests/test_standalone_basic_pitch_playback.py tests/test_standalone_diagnostics.py tests/standalone_latency.cpp tests/standalone_pcm_ingestion.cpp tests/check_standalone_isolation.py tests/standalone_audio_recovery.cpp tests/sdl_capture_backlog.cpp tests/stereo_downmix.cpp
 
 stage-standalone-runtime-changes: COMMIT_MESSAGE=--stage-only
 stage-standalone-runtime-changes: COMMIT_PATHS=$(standalone-runtime-commit-paths)

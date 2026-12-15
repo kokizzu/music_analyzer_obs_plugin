@@ -3,6 +3,7 @@
 #include "sdl_capture_backlog.hpp"
 #include "standalone_diagnostics.hpp"
 #include "standalone_latency.hpp"
+#include "standalone_pcm_ingest.hpp"
 #include "standalone_audio_recovery.hpp"
 #include "stereo_downmix.hpp"
 #ifdef MAO_STANDALONE_BASS_GUITAR
@@ -911,6 +912,7 @@ void add_midi_note(std::array<float, mao::kAnalysisWindow> *buffer, int midi, fl
 }
 
 bool run_idle_throttle_self_test();
+bool run_pcm_block_parity_self_test();
 
 bool configure_basic_pitch(Options &options)
 {
@@ -1395,6 +1397,8 @@ bool run_self_test()
 	}
 	if (!run_idle_throttle_self_test())
 		return false;
+	if (!run_pcm_block_parity_self_test())
+		return false;
 
 	std::puts("standalone self-test: ok");
 	return true;
@@ -1705,6 +1709,18 @@ public:
 		return true;
 	}
 
+	bool process_samples(const float *samples, std::size_t count)
+	{
+		if (!samples)
+			return false;
+		bool snapshot_changed = false;
+		for (std::size_t index = 0; index < count; ++index) {
+			if (process_sample(samples[index]))
+				snapshot_changed = true;
+		}
+		return snapshot_changed;
+	}
+
 	mao::BoundedLatencySummary::Summary take_analysis_latency_summary()
 	{
 		const auto summary = analysis_latency_.summarize();
@@ -1854,37 +1870,132 @@ bool feed_audio_bytes(StandaloneAnalyzer *analyzer, std::vector<uint8_t> *carry,
 {
 	if (!analyzer || !carry || !data || !snapshot_changed)
 		return false;
-
-	std::size_t offset = 0;
-	if (!carry->empty()) {
-		while (offset < byte_count && carry->size() < sizeof(float))
-			carry->push_back(data[offset++]);
-		if (carry->size() == sizeof(float)) {
-			float sample = 0.0f;
-			std::memcpy(&sample, carry->data(), sizeof(float));
-			if (!std::isfinite(sample))
-				sample = 0.0f;
-			if (analyzer->process_sample(sample))
+	return mao::standalone_pcm::decode_f32le_blocks(
+		*carry, data, byte_count, [&](const float *samples, std::size_t count) {
+			if (analyzer->process_samples(samples, count))
 				*snapshot_changed = true;
-			carry->clear();
+		});
+}
+
+bool same_pcm_test_note_cell(const mao::NoteCell &left, const mao::NoteCell &right)
+{
+	return std::strcmp(left.label, right.label) == 0 && left.level == right.level &&
+		left.visual_level == right.visual_level && left.midi == right.midi && left.active == right.active;
+}
+
+bool same_pcm_test_note_grid(const mao::NoteGrid &left, const mao::NoteGrid &right)
+{
+	for (std::size_t index = 0; index < left.cells.size(); ++index)
+		if (!same_pcm_test_note_cell(left.cells[index], right.cells[index])) return false;
+	for (std::size_t row = 0; row < left.rows.size(); ++row)
+		for (std::size_t index = 0; index < left.rows[row].size(); ++index)
+			if (!same_pcm_test_note_cell(left.rows[row][index], right.rows[row][index])) return false;
+	return true;
+}
+
+bool same_pcm_test_instrument(const mao::InstrumentState &left, const mao::InstrumentState &right)
+{
+	return std::strcmp(left.label, right.label) == 0 && left.confidence == right.confidence;
+}
+
+bool same_pcm_test_snapshot(const mao::AnalysisSnapshot &left, const mao::AnalysisSnapshot &right)
+{
+	if (left.sequence != right.sequence || left.audio_frames != right.audio_frames ||
+	    left.analyzed_windows != right.analyzed_windows || left.dropped_windows != right.dropped_windows ||
+	    left.audio_seen != right.audio_seen || std::strcmp(left.source, right.source) != 0 ||
+	    left.rms != right.rms || left.peak != right.peak || left.low_energy != right.low_energy ||
+	    left.mid_energy != right.mid_energy || left.high_energy != right.high_energy ||
+	    left.estimated_bpm != right.estimated_bpm || left.bpm_confidence != right.bpm_confidence ||
+	    left.immediate_source_bpm != right.immediate_source_bpm ||
+	    left.immediate_source_bpm_confidence != right.immediate_source_bpm_confidence ||
+	    left.extended_source_bpm != right.extended_source_bpm ||
+	    left.extended_source_bpm_confidence != right.extended_source_bpm_confidence ||
+	    left.phase_estimated_bpm != right.phase_estimated_bpm ||
+	    left.phase_bpm_confidence != right.phase_bpm_confidence ||
+	    !same_pcm_test_instrument(left.root, right.root) ||
+	    std::strcmp(left.root_candidates, right.root_candidates) != 0 ||
+	    !same_pcm_test_instrument(left.global_chord, right.global_chord) ||
+	    !same_pcm_test_instrument(left.bass, right.bass) || !same_pcm_test_note_grid(left.bass_notes, right.bass_notes) ||
+	    !same_pcm_test_instrument(left.guitar, right.guitar) || !same_pcm_test_note_grid(left.guitar_notes, right.guitar_notes) ||
+	    !same_pcm_test_instrument(left.guitar_chord, right.guitar_chord) ||
+	    !same_pcm_test_instrument(left.guitar_raw_chord, right.guitar_raw_chord) ||
+	    !same_pcm_test_instrument(left.guitar_smoothed_chord, right.guitar_smoothed_chord) ||
+	    !same_pcm_test_note_grid(left.guitar_chord_analysis_notes, right.guitar_chord_analysis_notes) ||
+	    !same_pcm_test_note_grid(left.guitar_chord_smoothed_notes, right.guitar_chord_smoothed_notes) ||
+	    !same_pcm_test_instrument(left.keyboard, right.keyboard) ||
+	    !same_pcm_test_note_grid(left.keyboard_notes, right.keyboard_notes) ||
+	    !same_pcm_test_instrument(left.keyboard_chord, right.keyboard_chord) ||
+	    !same_pcm_test_note_grid(left.keyboard_chord_analysis_notes, right.keyboard_chord_analysis_notes) ||
+	    !same_pcm_test_note_grid(left.keyboard_chord_smoothed_notes, right.keyboard_chord_smoothed_notes) ||
+	    !same_pcm_test_note_grid(left.ambiguous_notes, right.ambiguous_notes) ||
+	    !same_pcm_test_instrument(left.vocal, right.vocal) || !same_pcm_test_note_grid(left.vocal_notes, right.vocal_notes) ||
+	    !same_pcm_test_instrument(left.other, right.other) || !same_pcm_test_note_grid(left.other_notes, right.other_notes))
+		return false;
+	for (std::size_t index = 0; index < left.drums.size(); ++index)
+		if (std::strcmp(left.drums[index].label, right.drums[index].label) != 0 ||
+		    left.drums[index].level != right.drums[index].level ||
+		    left.drums[index].active != right.drums[index].active)
+			return false;
+	return true;
+}
+
+bool run_pcm_block_parity_self_test()
+{
+	constexpr std::array<uint32_t, 5> sample_rates = {22050, 32000, 44100, 48000, 96000};
+	constexpr std::array<std::size_t, 5> chunk_pattern = {4096, 7, 8191, 3, 2049};
+	for (uint32_t sample_rate : sample_rates) {
+		Options options;
+		options.sample_rate = sample_rate;
+		options.update_ms = 25;
+		options.window_ms = 100;
+		options.source_name = "PCM block parity self-test";
+		StandaloneAnalyzer sample_at_a_time(options);
+		StandaloneAnalyzer in_blocks(options);
+		std::vector<float> pcm(sample_rate / 2 + 37);
+		std::vector<uint8_t> encoded;
+		encoded.reserve(pcm.size() * sizeof(float));
+		for (std::size_t index = 0; index < pcm.size(); ++index) {
+			const double time = static_cast<double>(index) / sample_rate;
+			pcm[index] = static_cast<float>(0.21 * std::sin(2.0 * kPi * 110.0 * time) +
+						       0.13 * std::sin(2.0 * kPi * 220.0 * time) +
+						       0.08 * std::sin(2.0 * kPi * 440.0 * time));
+			(void)sample_at_a_time.process_sample(pcm[index]);
+			uint32_t bits = 0;
+			std::memcpy(&bits, &pcm[index], sizeof(bits));
+			for (unsigned int shift = 0; shift < 32; shift += 8)
+				encoded.push_back(static_cast<uint8_t>((bits >> shift) & 0xff));
+		}
+		std::vector<uint8_t> carry;
+		std::size_t offset = 0;
+		std::size_t chunk_index = 0;
+		while (offset < encoded.size()) {
+			const std::size_t count = std::min(chunk_pattern[chunk_index++ % chunk_pattern.size()],
+							   encoded.size() - offset);
+			if (!mao::standalone_pcm::decode_f32le_blocks(
+				    carry, encoded.data() + offset, count,
+				    [&](const float *samples, std::size_t sample_count) {
+					    (void)in_blocks.process_samples(samples, sample_count);
+				    })) {
+				std::fprintf(stderr, "standalone self-test: PCM decoder rejected a chunk at %u Hz\n", sample_rate);
+				return false;
+			}
+			offset += count;
+		}
+		const auto &sample_snapshot = sample_at_a_time.snapshot();
+		const auto &block_snapshot = in_blocks.snapshot();
+		if (sample_snapshot.audio_frames == 0 || sample_snapshot.audio_frames != block_snapshot.audio_frames ||
+		    sample_snapshot.analyzed_windows == 0 || sample_snapshot.analyzed_windows != block_snapshot.analyzed_windows ||
+		    !carry.empty() || !same_pcm_test_snapshot(sample_snapshot, block_snapshot)) {
+			std::fprintf(stderr,
+				     "standalone self-test: block PCM changed output at %u Hz (frames=%llu/%llu windows=%llu/%llu)\n",
+				     sample_rate, static_cast<unsigned long long>(sample_snapshot.audio_frames),
+				     static_cast<unsigned long long>(block_snapshot.audio_frames),
+				     static_cast<unsigned long long>(sample_snapshot.analyzed_windows),
+				     static_cast<unsigned long long>(block_snapshot.analyzed_windows));
+			return false;
 		}
 	}
-
-	const std::size_t usable = ((byte_count - offset) / sizeof(float)) * sizeof(float);
-	for (std::size_t local = 0; local < usable; local += sizeof(float)) {
-		float sample = 0.0f;
-		std::memcpy(&sample, data + offset + local, sizeof(float));
-		if (!std::isfinite(sample))
-			sample = 0.0f;
-		if (analyzer->process_sample(sample))
-			*snapshot_changed = true;
-	}
-
-	offset += usable;
-	if (offset < byte_count) {
-		carry->clear();
-		carry->insert(carry->end(), data + offset, data + byte_count);
-	}
+	std::printf("standalone PCM ingestion: sample/block parity passed at 22050, 32000, 44100, 48000, and 96000 Hz\n");
 	return true;
 }
 
@@ -2603,8 +2714,8 @@ int run_standalone(int argc, char **argv)
 			}
 		}
 		if (loopback.active()) {
-			if (loopback.endpoint_changed() || !loopback.pump([&](float sample) {
-				if (analyzer.process_sample(sample)) snapshot_changed = true;
+			if (loopback.endpoint_changed() || !loopback.pump([&](const float *samples, std::size_t count) {
+				if (analyzer.process_samples(samples, count)) snapshot_changed = true;
 			})) {
 				if (!loopback_reconnect_pending) {
 					std::fprintf(stderr, "WASAPI speaker loopback lost; attempting automatic recovery\n");
@@ -2625,8 +2736,9 @@ int run_standalone(int argc, char **argv)
 				++diagnostic_frames;
 				diagnostic_squares += static_cast<double>(sample) * sample;
 				diagnostic_peak = std::max(diagnostic_peak, std::fabs(sample));
-				if (analyzer.process_sample(sample)) snapshot_changed = true;
 			}
+			if (analyzer.process_samples(native_samples.data(), native_samples.size()))
+				snapshot_changed = true;
 			if (options.debug_audio)
 				diagnostic_analysis_ms += std::chrono::duration<double, std::milli>(
 					std::chrono::steady_clock::now() - begin).count();
@@ -2754,9 +2866,8 @@ int run_standalone(int argc, char **argv)
 					if (!mono_capture.empty()) {
 						const auto analysis_start = options.debug_audio ? std::chrono::steady_clock::now() :
 							std::chrono::steady_clock::time_point{};
-						feed_audio_bytes(&analyzer, &carry,
-							reinterpret_cast<const uint8_t *>(mono_capture.data()),
-							mono_capture.size() * sizeof(float), &snapshot_changed);
+						if (analyzer.process_samples(mono_capture.data(), mono_capture.size()))
+							snapshot_changed = true;
 						if (options.debug_audio)
 							diagnostic_analysis_ms += std::chrono::duration<double, std::milli>(
 								std::chrono::steady_clock::now() - analysis_start).count();

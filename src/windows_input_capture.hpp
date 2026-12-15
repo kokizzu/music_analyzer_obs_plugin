@@ -90,7 +90,9 @@ public:
 					if (endpoint.endpoint_changed() && !reopen())
 						break;
 					block.clear();
-					if (!endpoint.wait_input() || !endpoint.pump([&](float sample) { block.push_back(sample); })) {
+					if (!endpoint.wait_input() || !endpoint.pump([&](const float *samples, std::size_t count) {
+							block.insert(block.end(), samples, samples + count);
+						})) {
 						std::fprintf(stderr, "WASAPI native input failed: t=%lu source=%s\n", static_cast<unsigned long>(GetTickCount()), name.c_str());
 						if (!reopen())
 							break;
