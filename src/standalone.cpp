@@ -1944,6 +1944,7 @@ bool run_pcm_block_parity_self_test()
 {
 	constexpr std::array<uint32_t, 5> sample_rates = {22050, 32000, 44100, 48000, 96000};
 	constexpr std::array<std::size_t, 5> chunk_pattern = {4096, 7, 8191, 3, 2049};
+	std::size_t matching_boundaries = 0;
 	for (uint32_t sample_rate : sample_rates) {
 		Options options;
 		options.sample_rate = sample_rate;
@@ -1951,6 +1952,7 @@ bool run_pcm_block_parity_self_test()
 		options.window_ms = 100;
 		options.source_name = "PCM block parity self-test";
 		StandaloneAnalyzer sample_at_a_time(options);
+		StandaloneAnalyzer randomized_callbacks(options);
 		StandaloneAnalyzer in_blocks(options);
 		std::vector<float> pcm(sample_rate / 2 + 37);
 		std::vector<uint8_t> encoded;
@@ -1960,11 +1962,55 @@ bool run_pcm_block_parity_self_test()
 			pcm[index] = static_cast<float>(0.21 * std::sin(2.0 * kPi * 110.0 * time) +
 						       0.13 * std::sin(2.0 * kPi * 220.0 * time) +
 						       0.08 * std::sin(2.0 * kPi * 440.0 * time));
-			(void)sample_at_a_time.process_sample(pcm[index]);
 			uint32_t bits = 0;
 			std::memcpy(&bits, &pcm[index], sizeof(bits));
 			for (unsigned int shift = 0; shift < 32; shift += 8)
 				encoded.push_back(static_cast<uint8_t>((bits >> shift) & 0xff));
+		}
+		const std::size_t hop_samples =
+			static_cast<std::size_t>(sample_rate) * options.update_ms / 1000;
+		uint32_t random_state = 0x4d414f31u ^ sample_rate;
+		std::size_t sample_offset = 0;
+		std::size_t boundary_index = 0;
+		while (sample_offset + hop_samples <= pcm.size()) {
+			const std::size_t boundary = sample_offset + hop_samples;
+			while (sample_offset < boundary)
+				(void)sample_at_a_time.process_sample(pcm[sample_offset++]);
+
+			std::size_t callback_offset = boundary - hop_samples;
+			while (callback_offset < boundary) {
+				random_state = random_state * 1664525u + 1013904223u;
+				const std::size_t available = std::min<std::size_t>(boundary - callback_offset, 2048);
+				const std::size_t chunk_samples = 1 + random_state % available;
+				const bool changed = randomized_callbacks.process_samples(pcm.data() + callback_offset,
+										 chunk_samples);
+				callback_offset += chunk_samples;
+				if (changed != (callback_offset == boundary)) {
+					std::fprintf(stderr,
+						     "standalone self-test: randomized callback split changed hop timing at %u Hz boundary %zu\n",
+						     sample_rate, boundary_index);
+					return false;
+				}
+			}
+			if (!same_pcm_test_snapshot(sample_at_a_time.snapshot(), randomized_callbacks.snapshot())) {
+				std::fprintf(stderr,
+					     "standalone self-test: randomized callback changed analyzer output at %u Hz boundary %zu\n",
+					     sample_rate, boundary_index);
+				return false;
+			}
+			++boundary_index;
+			++matching_boundaries;
+		}
+		if (sample_offset < pcm.size()) {
+			const std::size_t remaining = pcm.size() - sample_offset;
+			for (std::size_t index = sample_offset; index < pcm.size(); ++index)
+				(void)sample_at_a_time.process_sample(pcm[index]);
+			if (randomized_callbacks.process_samples(pcm.data() + sample_offset, remaining)) {
+				std::fprintf(stderr,
+					     "standalone self-test: final partial callback unexpectedly crossed a hop at %u Hz\n",
+					     sample_rate);
+				return false;
+			}
 		}
 		std::vector<uint8_t> carry;
 		std::size_t offset = 0;
@@ -1983,10 +2029,12 @@ bool run_pcm_block_parity_self_test()
 			offset += count;
 		}
 		const auto &sample_snapshot = sample_at_a_time.snapshot();
+		const auto &randomized_snapshot = randomized_callbacks.snapshot();
 		const auto &block_snapshot = in_blocks.snapshot();
 		if (sample_snapshot.audio_frames == 0 || sample_snapshot.audio_frames != block_snapshot.audio_frames ||
 		    sample_snapshot.analyzed_windows == 0 || sample_snapshot.analyzed_windows != block_snapshot.analyzed_windows ||
-		    !carry.empty() || !same_pcm_test_snapshot(sample_snapshot, block_snapshot)) {
+		    !carry.empty() || !same_pcm_test_snapshot(sample_snapshot, block_snapshot) ||
+		    !same_pcm_test_snapshot(sample_snapshot, randomized_snapshot)) {
 			std::fprintf(stderr,
 				     "standalone self-test: block PCM changed output at %u Hz (frames=%llu/%llu windows=%llu/%llu)\n",
 				     sample_rate, static_cast<unsigned long long>(sample_snapshot.audio_frames),
@@ -1996,7 +2044,8 @@ bool run_pcm_block_parity_self_test()
 			return false;
 		}
 	}
-	std::printf("standalone PCM ingestion: sample/block parity passed at 22050, 32000, 44100, 48000, and 96000 Hz\n");
+	std::printf("standalone PCM ingestion: sample/block/randomized-callback parity passed at 22050, 32000, 44100, 48000, and 96000 Hz (%zu analysis boundaries)\n",
+		    matching_boundaries);
 	return true;
 }
 

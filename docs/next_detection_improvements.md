@@ -540,3 +540,13 @@ measured C++ allocations/window.
 `make test-pcm-tempo-engine-context` passed 13 lifecycle checks, and frontend
 parity passed 13,234 comparisons. These checks were repeated after reverting
 the candidate.
+
+## Randomized callback chunk parity (2026-12-15)
+
+The standalone self-test compares the full snapshot from sample-at-a-time PCM
+with fixed-seed randomized `process_samples` callback partitions at each
+matching 25 ms analysis boundary. The same continuous 500 ms tone mix is
+checked at 22.05, 32, 44.1, 48 and 96 kHz; 100 boundary snapshots match across
+RMS/peaks, notes and rows, chords, roots, BPM fields, drums and sequence/frame
+counters. The existing little-endian decoder block path is also compared at the
+final boundary. `make -s test-standalone-self-test-complete` passed.
