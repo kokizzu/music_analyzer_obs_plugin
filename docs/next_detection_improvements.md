@@ -345,11 +345,44 @@ count includes note-level harmony changes as well as longer musical changes.
 
 This confirms that zero flicker on stable chord windows does not imply reliable
 chord labels while the notes change. No detector rule passed a gain gate, so
-the product chord behavior remains unchanged. Current replay TSVs are
-`build/maps_piano_chord_progression_audit_2026-12-14.tsv` and
-`build/maestro_real_chord_progression_audit_2026-12-14.tsv`; repeat the test with
-`make test-summarize-piano-chord-progression-audit` and summarize both files
-with `make analyze-independent-piano-chord-progression-cached`.
+the product chord behavior remains unchanged. The original 2026-12-14 replay
+TSVs remain as a baseline; current replay outputs are
+`build/maps_piano_chord_progression_audit.tsv` and
+`build/maestro_real_chord_progression_audit.tsv`. Repeat the summarizer checks
+with `make test-summarize-piano-chord-progression-audit` and
+`make analyze-independent-piano-chord-progression-cached`.
+
+# Offline chord-candidate evidence and replay inputs (2026-12-15)
+
+The cached MAPS and MAESTRO progression targets now record each frame's center
+sample, displayed/raw/smoothed chord and confidence, strict/recovered/smoothed
+template winner and strongest incompatible alternative, uncertainty/margin,
+debug reasons, and the MIDI pitches and levels used by the chord paths. Candidate
+tracing is an opt-in `AnalysisSettings` diagnostic and remains disabled in the
+OBS and standalone runtime defaults. A focused analyzer case confirms that
+enabling it preserves the displayed/raw/smoothed labels, confidence and
+uncertainty.
+
+Each replay also writes an inputs TSV containing the exact recording and
+sequence IDs, start sample, sample rate, source frame count, replay duration,
+hop, analysis window, input mode, and audio/MIDI paths. The companion JSON
+manifest records hashes for the analyzer binary, input and trace TSVs, and
+every selected audio/MIDI file. It validates sequence identity, frame order,
+sample timing, file presence, and replay bounds. The manifest includes the
+Make target, sample root, and sequence limit for repeating the corpus replay; the
+`package-*-chord-candidate-evidence-cached` targets can revalidate and package
+existing outputs without rescanning audio.
+
+Both normal replay targets passed: eight sequences and 1,288 traced frames per
+corpus. The two-corpus progression summarizer retained the earlier results
+exactly
+(combined 336/1,312 eligible-frame matches, 157 no-label frames, 819 wrong-label
+frames, and no same-state transient losses). Replay stages took 48.46 s for
+MAPS and 35.20 s for MAESTRO; the full two-corpus run, including packaging,
+took 124 s. `make test-chord-candidate-evidence` passed three manifest checks,
+and the focused trace analyzer case passed nine checks. These are MIDI-derived
+hypotheses rather than human-verified chord symbols, so the evidence does not
+justify a ranking change or establish human chord accuracy.
 
 # Human-grounded chord progression data (2026-12-15)
 

@@ -2625,6 +2625,41 @@ void check_chord_margin_and_simplification(Runner &runner)
 	}
 }
 
+void check_chord_candidate_trace(Runner &runner)
+{
+	const auto buffer = mao_test::make_midi_notes({60, 64, 67}, 0.34f);
+	const auto baseline = analyze_buffer_with_mode(buffer, mao::AnalysisInputMode::IsolatedKeyboard,
+						       "chord candidate trace", 2);
+	mao::AnalysisSettings settings = mao_test::default_settings();
+	settings.input_mode = mao::AnalysisInputMode::IsolatedKeyboard;
+	settings.trace_chord_candidate_evidence = true;
+	mao::AnalysisEngine engine;
+	mao::AnalysisSnapshot traced = {};
+	for (int frame = 0; frame < 2; ++frame)
+		traced = engine.analyze(buffer.data(), buffer.size(), settings, "chord candidate trace", 0);
+
+	runner.expect(std::strstr(traced.keyboard_chord_strict_candidate_trace, "best=") != nullptr,
+		      "chord candidate trace: strict template winner is recorded");
+	runner.expect(std::strstr(traced.keyboard_chord_strict_candidate_trace, "alternative=") != nullptr,
+		      "chord candidate trace: strongest incompatible alternative is recorded");
+	runner.expect(std::strcmp(traced.keyboard_chord_recovered_candidate_trace, "") != 0 &&
+			      std::strcmp(traced.keyboard_chord_smoothed_candidate_trace, "") != 0,
+		      "chord candidate trace: recovered and smoothed paths both produce evidence");
+	expect_instrument_equal(runner, baseline.keyboard_chord, traced.keyboard_chord,
+				"chord candidate trace does not change the displayed chord");
+	runner.expect(std::strcmp(baseline.keyboard_chord_raw_label,
+				  traced.keyboard_chord_raw_label) == 0 &&
+			      std::strcmp(baseline.keyboard_chord_smoothed_label,
+					  traced.keyboard_chord_smoothed_label) == 0,
+		      "chord candidate trace does not change raw or smoothed chord candidates");
+	expect_float_close(runner, baseline.keyboard_chord_raw_confidence,
+			   traced.keyboard_chord_raw_confidence, 1.0e-6f,
+			   "chord candidate trace does not change raw chord confidence");
+	expect_float_close(runner, baseline.keyboard_chord_smoothed_confidence,
+			   traced.keyboard_chord_smoothed_confidence, 1.0e-6f,
+			   "chord candidate trace does not change smoothed chord confidence");
+}
+
 void check_chord_evidence_separate_from_visual_fade(Runner &runner)
 {
 	mao::AnalysisEngine engine;
@@ -9724,6 +9759,16 @@ int main()
 			return 1;
 		}
 		std::printf("analyzer_cases extended-chords: %d checks passed\n", runner.checks);
+		return 0;
+	}
+	if (case_group && std::strcmp(case_group, "chord-candidate-trace") == 0) {
+		check_chord_candidate_trace(runner);
+		if (runner.failures != 0) {
+			std::fprintf(stderr, "analyzer_cases chord-candidate-trace: %d/%d checks failed\n",
+				     runner.failures, runner.checks);
+			return 1;
+		}
+		std::printf("analyzer_cases chord-candidate-trace: %d checks passed\n", runner.checks);
 		return 0;
 	}
 	if (case_group && std::strcmp(case_group, "full-mix-chord-extension") == 0) {

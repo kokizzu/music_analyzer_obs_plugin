@@ -14294,7 +14294,8 @@ bool chord_extension_tones_are_strong(const std::array<float, 12> &chroma, uint1
 
 ChordResult detect_chord(const std::array<float, 12> &chroma, int bass_pitch_class = -1,
 			 bool allow_extensions = true, bool simplify_weak_extensions = true,
-			 bool allow_altered_triads = false, bool allow_weak_recovery = false)
+			 bool allow_altered_triads = false, bool allow_weak_recovery = false,
+			 char *candidate_trace = nullptr, std::size_t candidate_trace_size = 0)
 {
 	ChordResult best;
 	float best_score = 0.0f;
@@ -14534,10 +14535,14 @@ ChordResult detect_chord(const std::array<float, 12> &chroma, int bass_pitch_cla
 	}
 
 	float competing_score = 0.0f;
+	const ChordCandidate *competing_candidate = nullptr;
 	for (const ChordCandidate &candidate : candidates) {
 		if (chord_candidate_compatible(candidate, best_candidate))
 			continue;
-		competing_score = std::max(competing_score, candidate.score);
+		if (candidate.score > competing_score) {
+			competing_score = candidate.score;
+			competing_candidate = &candidate;
+		}
 	}
 
 	best.confidence = chroma_sum > 0.0f ? std::clamp(best_score / (chroma_sum + 1.0e-6f), 0.0f, 1.0f) : 0.0f;
@@ -14547,6 +14552,14 @@ ChordResult detect_chord(const std::array<float, 12> &chroma, int bass_pitch_cla
 	best.uncertain = best.confidence < 0.34f ||
 			 (competing_score > 0.0f && best.confidence < kChordMarginConfidenceCeiling &&
 			  best.margin < kChordCandidateMarginFloor);
+	if (candidate_trace && candidate_trace_size > 0) {
+		const char *best_label = best_candidate.label[0] ? best_candidate.label : "--";
+		const char *alternative_label = competing_candidate ? competing_candidate->label : "--";
+		std::snprintf(candidate_trace, candidate_trace_size,
+			      "best=%s:%.4f;alternative=%s:%.4f;confidence=%.4f;margin=%.4f;uncertain=%d;templates=%zu",
+			      best_label, best_score, alternative_label, competing_score, best.confidence,
+			      best.margin, best.uncertain ? 1 : 0, candidates.size());
+	}
 	if (best.uncertain) {
 		best.root = -1;
 		best.tones.fill(false);
@@ -18725,8 +18738,12 @@ ChordResult simplify_weak_keyboard_altered_dominant(const std::array<float, 12> 
 
 ChordResult detect_keyboard_chord_from_grid(const NoteGrid &grid, bool allow_extensions, int preferred_root = -1,
 								    char *debug_reason = nullptr, std::size_t debug_reason_size = 0,
-								    float weak_tone_ratio = 0.12f, bool allow_weak_recovery = false)
+							    float weak_tone_ratio = 0.12f, bool allow_weak_recovery = false,
+							    char *candidate_trace = nullptr,
+							    std::size_t candidate_trace_size = 0)
 {
+	if (candidate_trace && candidate_trace_size > 0)
+		candidate_trace[0] = '\0';
 	static constexpr int kKeyboardHandSpanSemitones = 24;
 	const NoteCandidateList notes =
 		allow_extensions ? note_grid_candidates(grid) :
@@ -18820,6 +18837,7 @@ ChordResult detect_keyboard_chord_from_grid(const NoteGrid &grid, bool allow_ext
 							 preferred_root % 12 :
 							 compact_keyboard_shape ? lowest_pitch_class : -1;
 		ChordResult chord;
+		char cluster_candidate_trace[160] = {};
 		// The smoothed keyboard grid can retain real chord tones while also
 		// retaining adjacent spectral spill from a piano attack.  Keep the raw
 		// path strict, but let a bounded run reach the normal chord scorer after
@@ -18828,10 +18846,11 @@ ChordResult detect_keyboard_chord_from_grid(const NoteGrid &grid, bool allow_ext
 		const bool bounded_smoothed_recovery =
 			allow_weak_recovery && distinct_pitch_classes >= 3 && chromatic_run <= 6;
 		if (distinct_pitch_classes >= 2 && (chromatic_run < 4 || bounded_smoothed_recovery)) {
-			chord = simplify_weak_keyboard_ninth(chroma,
-									detect_chord(chroma, cluster_root, allow_extensions,
-											 true, false, allow_weak_recovery),
-								    allow_extensions);
+			const ChordResult template_candidate = detect_chord(
+				chroma, cluster_root, allow_extensions, true, false, allow_weak_recovery,
+				candidate_trace ? cluster_candidate_trace : nullptr,
+				candidate_trace ? sizeof(cluster_candidate_trace) : 0);
+			chord = simplify_weak_keyboard_ninth(chroma, template_candidate, allow_extensions);
 		}
 		const int extension_chromatic_run = longest_chromatic_run(extension_chroma);
 		const bool bounded_smoothed_extension_recovery =
@@ -18839,16 +18858,23 @@ ChordResult detect_keyboard_chord_from_grid(const NoteGrid &grid, bool allow_ext
 			extension_chromatic_run <= 6;
 		if (allow_extensions && extension_distinct_pitch_classes >= 2 &&
 			(extension_chromatic_run < 4 || bounded_smoothed_extension_recovery)) {
+			char extension_candidate_trace[160] = {};
 			const ChordResult extension_chord =
-					 simplify_weak_keyboard_ninth(extension_chroma,
-										 detect_chord(extension_chroma, cluster_root,
-												 allow_extensions, true, false, allow_weak_recovery),
-							    allow_extensions);
+				simplify_weak_keyboard_ninth(
+					extension_chroma,
+					detect_chord(extension_chroma, cluster_root, allow_extensions, true, false,
+						     allow_weak_recovery,
+						     candidate_trace ? extension_candidate_trace : nullptr,
+						     candidate_trace ? sizeof(extension_candidate_trace) : 0),
+					allow_extensions);
 			if (extension_chord.root >= 0 && extension_chord.confidence >= kChordConfidenceFloor &&
 			    !extension_chord.uncertain && extension_chord.label[0] &&
 			    extension_chord.label[0] != '-' &&
 			    chord_label_has_keyboard_ninth(extension_chord.label)) {
 				chord = extension_chord;
+				if (candidate_trace && candidate_trace_size > 0)
+					copy_text(cluster_candidate_trace, sizeof(cluster_candidate_trace),
+						 extension_candidate_trace);
 				chroma = extension_chroma;
 				level_sum = extension_level_sum;
 				distinct_pitch_classes = extension_distinct_pitch_classes;
@@ -19051,6 +19077,8 @@ ChordResult detect_keyboard_chord_from_grid(const NoteGrid &grid, bool allow_ext
 		if (score > best_score) {
 			best_score = score;
 			best = chord;
+			if (candidate_trace && candidate_trace_size > 0)
+				copy_text(candidate_trace, candidate_trace_size, cluster_candidate_trace);
 		}
 	}
 
@@ -44061,7 +44089,12 @@ AnalysisSnapshot AnalysisEngine::analyze(const float *samples, std::size_t count
 									0.16f);
 			cap_note_grid_levels(keyboard_chord_grid, active_tuning_caps);
 			raw_keyboard_chord = detect_keyboard_chord_from_grid(keyboard_chord_grid, allow_extensions,
-									     keyboard_chord_root_hint);
+										     keyboard_chord_root_hint, nullptr, 0, 0.12f,
+										     false,
+										     settings.trace_chord_candidate_evidence ?
+											snapshot.keyboard_chord_strict_candidate_trace : nullptr,
+										     settings.trace_chord_candidate_evidence ?
+											sizeof(snapshot.keyboard_chord_strict_candidate_trace) : 0);
 			if (!valid_chord_result(raw_keyboard_chord))
 				raw_keyboard_chord =
 					detect_mixed_display_global_chord(note_grid_chroma(snapshot.keyboard_notes), -1);
@@ -44088,12 +44121,20 @@ AnalysisSnapshot AnalysisEngine::analyze(const float *samples, std::size_t count
 				detect_keyboard_chord_from_grid(keyboard_chord_grid, allow_extensions,
 								 keyboard_chord_root_hint, snapshot.keyboard_chord_raw_debug_reason,
 								 sizeof(snapshot.keyboard_chord_raw_debug_reason),
-								 keyboard_chord_weak_tone_ratio);
+								 keyboard_chord_weak_tone_ratio, false,
+								 settings.trace_chord_candidate_evidence ?
+									 snapshot.keyboard_chord_strict_candidate_trace : nullptr,
+								 settings.trace_chord_candidate_evidence ?
+									 sizeof(snapshot.keyboard_chord_strict_candidate_trace) : 0);
 			const ChordResult recovered_raw_keyboard_chord =
 				detect_keyboard_chord_from_grid(keyboard_chord_grid, allow_extensions,
 								 keyboard_chord_root_hint, snapshot.keyboard_chord_raw_debug_reason,
 								 sizeof(snapshot.keyboard_chord_raw_debug_reason),
-								 keyboard_chord_weak_tone_ratio, true);
+								 keyboard_chord_weak_tone_ratio, true,
+								 settings.trace_chord_candidate_evidence ?
+									 snapshot.keyboard_chord_recovered_candidate_trace : nullptr,
+								 settings.trace_chord_candidate_evidence ?
+									 sizeof(snapshot.keyboard_chord_recovered_candidate_trace) : 0);
 			raw_keyboard_chord = should_use_recovered_keyboard_chord(
 				strict_raw_keyboard_chord, recovered_raw_keyboard_chord) ?
 				recovered_raw_keyboard_chord : strict_raw_keyboard_chord;
@@ -45599,7 +45640,11 @@ AnalysisSnapshot AnalysisEngine::analyze(const float *samples, std::size_t count
 		ChordResult smoothed_keyboard_chord = detect_keyboard_chord_from_grid(
 			keyboard_chord_grid, allow_smoothed_extensions, -1,
 			snapshot.keyboard_chord_debug_reason, sizeof(snapshot.keyboard_chord_debug_reason),
-			0.12f, true);
+			0.12f, true,
+			settings.trace_chord_candidate_evidence ?
+				snapshot.keyboard_chord_smoothed_candidate_trace : nullptr,
+			settings.trace_chord_candidate_evidence ?
+				sizeof(snapshot.keyboard_chord_smoothed_candidate_trace) : 0);
 		if (mixed_source && !valid_chord_result(smoothed_keyboard_chord))
 			smoothed_keyboard_chord =
 				detect_mixed_chord_from_grid(keyboard_chord_grid,

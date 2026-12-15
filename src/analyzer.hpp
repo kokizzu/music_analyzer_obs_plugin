@@ -162,6 +162,9 @@ struct AnalysisSettings {
 	// Conservative native Voice-bleed trial. Kept off until paired integrated
 	// corpus checks establish preservation of correct native Voice cells.
 	bool experimental_keyboard_voice_suppression = false;
+	// Offline corpus-harness diagnostic. When enabled, retain the top chord
+	// template and strongest incompatible alternative for keyboard traces.
+	bool trace_chord_candidate_evidence = false;
 	// Optional Basic Pitch mirror configuration.  These paths are deliberately
 	// empty by default: model loading and inference remain outside OBS's audio
 	// callback and the feature stays disabled unless the user supplies both
@@ -406,6 +409,9 @@ struct AnalysisSnapshot {
 	char keyboard_chord_raw_debug_reason[96] = {};
 	char keyboard_chord_smoothed_debug_reason[96] = {};
 	char keyboard_chord_debug_reason[96] = {};
+	char keyboard_chord_strict_candidate_trace[160] = {};
+	char keyboard_chord_recovered_candidate_trace[160] = {};
+	char keyboard_chord_smoothed_candidate_trace[160] = {};
 	InstrumentState vocal = {};
 	NoteGrid vocal_notes = {};
 	InstrumentState other = {};

@@ -1629,7 +1629,19 @@ void print_chord_state_audit_header(std::ostream &out)
 
 void print_chord_progression_audit_header(std::ostream &out)
 {
-	out << "recording\tsequence\tframe\ttime_seconds\texpected_chords\tkeyboard_chord\tchord_hit\n";
+	out << "recording\tsequence\tframe\ttime_seconds\tcenter_sample\texpected_chords"
+	       "\tkeyboard_chord\tkeyboard_confidence\tkeyboard_raw_chord\tkeyboard_raw_confidence"
+	       "\tstrict_template_evidence\trecovered_template_evidence"
+	       "\tkeyboard_smoothed_chord\tkeyboard_smoothed_confidence\tsmoothed_template_evidence"
+	       "\tkeyboard_chord_reason\tkeyboard_raw_chord_reason\tkeyboard_smoothed_chord_reason"
+	       "\tkeyboard_analysis_midis\tkeyboard_analysis_levels"
+	       "\tkeyboard_smoothed_midis\tkeyboard_smoothed_levels\tchord_hit\n";
+}
+
+void print_chord_progression_input_header(std::ostream &out)
+{
+	out << "recording\tsequence\tstart_sample\tsample_rate\taudio_frame_count\tduration_seconds"
+	       "\thop_seconds\tanalysis_window_seconds\tinput_mode\taudio_path\tmidi_path\n";
 }
 
 bool keyboard_chord_hit(const mao::AnalysisSnapshot &snapshot, const CandidateWindow &candidate)
@@ -1748,8 +1760,8 @@ bool find_annotated_chord_progression(const Recording &recording, double &start_
 	return best_score >= 0;
 }
 
-bool append_chord_progression_audit_sequence(std::ostream &out, const Recording &recording,
-					     std::string &error)
+bool append_chord_progression_audit_sequence(std::ostream &out, std::ostream *replay_inputs,
+						     const Recording &recording, std::string &error)
 {
 	static constexpr double kProgressionSeconds = 8.0;
 	static constexpr double kStepSeconds = 0.05;
@@ -1764,6 +1776,14 @@ bool append_chord_progression_audit_sequence(std::ostream &out, const Recording 
 	settings.sample_rate = recording.sample_rate;
 	settings.analysis_interval_seconds = static_cast<float>(kStepSeconds);
 	settings.input_mode = mao::AnalysisInputMode::IsolatedKeyboard;
+	settings.trace_chord_candidate_evidence = true;
+	if (replay_inputs) {
+		*replay_inputs << recording.id << '\t' << sequence << '\t' << start_sample << '\t'
+			       << recording.sample_rate << '\t' << recording.frame_count << '\t'
+			       << kProgressionSeconds << '\t' << kStepSeconds << '\t'
+			       << settings.analysis_window_seconds << "\tIsolatedKeyboard\t"
+			       << recording.audio_path << '\t' << recording.midi_path << '\n';
+	}
 	out << std::fixed << std::setprecision(3);
 	for (int frame = 0; frame <= static_cast<int>(kProgressionSeconds / kStepSeconds); ++frame) {
 		const double seconds = start_seconds + static_cast<double>(frame) * kStepSeconds;
@@ -1781,7 +1801,20 @@ bool append_chord_progression_audit_sequence(std::ostream &out, const Recording 
 		const mao::AnalysisSnapshot snapshot =
 			engine.analyze(buffer.data(), buffer.size(), settings, "MAESTRO piano", 0);
 		out << recording.id << '\t' << sequence << '\t' << frame << '\t' << seconds << '\t'
-		    << join_labels(expected.chord_labels) << '\t' << snapshot.keyboard_chord.label << '\t'
+		    << expected.center_sample << '\t' << join_labels(expected.chord_labels) << '\t'
+		    << snapshot.keyboard_chord.label << '\t' << snapshot.keyboard_chord.confidence << '\t'
+		    << snapshot.keyboard_chord_raw_label << '\t' << snapshot.keyboard_chord_raw_confidence << '\t'
+		    << snapshot.keyboard_chord_strict_candidate_trace << '\t'
+		    << snapshot.keyboard_chord_recovered_candidate_trace << '\t'
+		    << snapshot.keyboard_chord_smoothed_label << '\t' << snapshot.keyboard_chord_smoothed_confidence << '\t'
+		    << snapshot.keyboard_chord_smoothed_candidate_trace << '\t'
+		    << snapshot.keyboard_chord_debug_reason << '\t'
+		    << snapshot.keyboard_chord_raw_debug_reason << '\t'
+		    << snapshot.keyboard_chord_smoothed_debug_reason << '\t'
+		    << grid_midi_list(snapshot.keyboard_chord_analysis_notes) << '\t'
+		    << grid_pitch_level_list(snapshot.keyboard_chord_analysis_notes) << '\t'
+		    << grid_midi_list(snapshot.keyboard_chord_smoothed_notes) << '\t'
+		    << grid_pitch_level_list(snapshot.keyboard_chord_smoothed_notes) << '\t'
 		    << (expected.chord_labels.empty() ? 0 : keyboard_chord_hit(snapshot, expected) ? 1 : 0) << '\n';
 	}
 	return true;
@@ -2080,6 +2113,18 @@ int main()
 		}
 		print_chord_progression_audit_header(chord_progression_audit_file);
 	}
+	const char *chord_progression_inputs_path_env =
+		std::getenv("MUSIC_ANALYZER_MAESTRO_CHORD_PROGRESSION_INPUTS_TSV");
+	std::ofstream chord_progression_inputs_file;
+	if (chord_progression_inputs_path_env && *chord_progression_inputs_path_env) {
+		chord_progression_inputs_file.open(chord_progression_inputs_path_env);
+		if (!chord_progression_inputs_file) {
+			std::fprintf(stderr, "analyzer_maestro: failed to open chord-progression inputs TSV `%s`\n",
+				     chord_progression_inputs_path_env);
+			return 1;
+		}
+		print_chord_progression_input_header(chord_progression_inputs_file);
+	}
 	const int chord_progression_audit_max_sequences = resolve_positive_int_env(
 		"MUSIC_ANALYZER_MAESTRO_CHORD_PROGRESSION_AUDIT_MAX_SEQUENCES", 8);
 	const int required_chord_progression_sequences = resolve_nonnegative_int_env(
@@ -2127,8 +2172,10 @@ int main()
 		if (chord_progression_audit_file.is_open() && inspect_only &&
 		    chord_progression_audit_sequences < chord_progression_audit_max_sequences) {
 			std::string progression_error;
-			if (append_chord_progression_audit_sequence(chord_progression_audit_file, recording,
-							    progression_error)) {
+			if (append_chord_progression_audit_sequence(
+				    chord_progression_audit_file,
+				    chord_progression_inputs_file.is_open() ? &chord_progression_inputs_file : nullptr,
+				    recording, progression_error)) {
 				++chord_progression_audit_sequences;
 			} else if (!progression_error.empty()) {
 				++read_failures;
