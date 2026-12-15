@@ -496,3 +496,21 @@ or invoking the consumer.
 test-standalone-cli-parser` passed. These tests guard parser error handling and
 chunk/rate boundaries; they do not imply improved detection accuracy or alter
 the analyzer's supported sample-rate range.
+
+## Analyzer source split (evaluated, deferred 2026-12-15)
+
+The analyzer source is 47,062 lines. Before changing it, the focused baseline
+passed: `make -s test-analyzer-internal test-analyzer-frontend-parity
+test-visualizer-renderer`. A source audit found 154 files under `scripts/` and
+`tests/` that mention `analyzer.cpp`, including 71 matching lines for direct
+reads, line-range inspection, hashing, trial rewrites, and compilation.
+Examples include the BPM source contracts, `inspect_analyzer_section.py`, and
+trial builders that copy and compile `analyzer.cpp` on its own.
+
+Moving the implementation into include fragments would preserve a single
+translation unit and therefore would not reduce analyzer compile cost, while
+breaking these source inspection and replay workflows unless they are migrated
+first. The split was not applied. Do not retry this include-fragment split
+until a shared analyzer-source manifest/expander and its readers, hash inputs,
+and trial builders can move together; then reassess whether separate
+translation units provide a measured benefit.
