@@ -33,7 +33,11 @@ Help, self-test, Basic Pitch self-test, device-list, and raw-F32LE command
 invocations keep stderr attached to the caller. This preserves usage and error
 messages and lets paced-audio tools collect their timing probes. Interactive
 standalone sessions continue to write persistent diagnostics as described
-above.
+above. With `--debug-audio`, the standalone also reports per-second and
+shutdown percentile summaries for analysis, rendering, and presentation. Each
+summary retains at most 64 samples; normal runs skip those timing reads and
+sample updates. `make test-standalone-latency` verifies the bounded percentile
+window.
 
 OBS uses its module configuration directory instead: typically
 `~/.config/obs-studio/plugin_config/music-analyzer-obs/MusicAnalyzer.ini` on Linux.

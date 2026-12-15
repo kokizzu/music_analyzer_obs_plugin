@@ -4,6 +4,8 @@
 from __future__ import annotations
 
 import os
+import math
+import struct
 import subprocess
 import sys
 import tempfile
@@ -85,6 +87,35 @@ def main() -> int:
         first_log = log_path.read_text(encoding="utf-8")
         if "standalone run started" not in first_log or "standalone exit status: 0" not in first_log:
             fail("normal --version run did not record its start and exit status")
+
+        raw_path = root / "latency-summary-test.f32"
+        with raw_path.open("wb") as raw:
+            for sample in range(48000):
+                raw.write(struct.pack("<f", 0.25 * math.sin(2.0 * math.pi * 440.0 * sample / 48000.0)))
+        for debug_audio in (False, True):
+            arguments = [str(binary), "--raw-f32le", str(raw_path), "--no-hardware"]
+            if debug_audio:
+                arguments.append("--debug-audio")
+            result = subprocess.run(
+                arguments,
+                check=False,
+                env=env,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                timeout=30,
+            )
+            if result.returncode != 0:
+                fail(f"raw-audio debug={debug_audio} exited {result.returncode}: {result.stderr.strip()}")
+            summaries = [line for line in result.stderr.splitlines() if line.startswith("latency summary:")]
+            if bool(summaries) != debug_audio:
+                fail(f"debug={debug_audio} emitted unexpected latency summaries")
+            if debug_audio:
+                for stage in ("analysis", "render", "present"):
+                    if not any(f"stage={stage} " in line and "samples=0 " not in line and
+                               "retained=0 " not in line and "p95_ms=" in line and "p99_ms=" in line
+                               for line in summaries):
+                        fail(f"debug-audio omitted bounded {stage} latency percentiles")
 
         invalid = subprocess.run(
             [str(binary), "--invalid-diagnostic-test-option"],

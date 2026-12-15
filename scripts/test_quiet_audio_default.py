@@ -34,6 +34,15 @@ if '--runtime' in sys.argv:
             assert ('analysis gate:' in latest) == debug, (name, debug)
             assert ('analysis result:' in latest) == debug, (name, debug)
             assert ('debug_audio=true' if debug else 'debug_audio=false') in latest
+            assert ('latency summary:' in latest) == debug, (name, debug)
+            if debug:
+                for stage in ('analysis', 'render', 'present'):
+                    lines = [line for line in latest.splitlines()
+                             if f'latency summary: stage={stage} ' in line]
+                    assert any(re.search(r'\bsamples=[1-9]\d*\b', line) and
+                               re.search(r'\bretained=[1-9]\d*\b', line) and
+                               all(key in line for key in ('p50_ms=', 'p95_ms=', 'p99_ms=', 'max_ms='))
+                               for line in lines), (name, stage)
             print(f'{name}: debug={debug} runtime logging passed')
         with tempfile.TemporaryDirectory(prefix='standalone-log-rotation-', dir=build) as temporary:
             fixture_dir = Path(temporary)

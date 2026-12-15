@@ -2,6 +2,7 @@
 #include "runtime_ini.hpp"
 #include "sdl_capture_backlog.hpp"
 #include "standalone_diagnostics.hpp"
+#include "standalone_latency.hpp"
 #include "standalone_audio_recovery.hpp"
 #include "stereo_downmix.hpp"
 #ifdef MAO_STANDALONE_BASS_GUITAR
@@ -218,6 +219,14 @@ uint32_t default_height_for_layout(mao::VisualizerLayoutMode layout)
 {
 	return layout == mao::VisualizerLayoutMode::BassGuitar ? mao::kBassGuitarVisualizerHeight :
 								  mao::kDefaultVisualizerHeight;
+}
+
+void log_latency_summary(const char *stage, const mao::BoundedLatencySummary::Summary &summary)
+{
+	std::fprintf(stderr,
+		     "latency summary: stage=%s samples=%llu retained=%zu p50_ms=%.3f p95_ms=%.3f p99_ms=%.3f max_ms=%.3f\n",
+		     stage, static_cast<unsigned long long>(summary.total_samples), summary.retained_samples,
+		     summary.p50_ms, summary.p95_ms, summary.p99_ms, summary.max_ms);
 }
 
 const char *layout_name(mao::VisualizerLayoutMode layout)
@@ -1600,6 +1609,7 @@ public:
 		sequence_ = 0;
 		audio_frames_ = 0;
 		analyzed_windows_ = 0;
+		analysis_latency_.reset();
 		cpu_percent_ = -1.0f;
 		ram_mb_ = -1.0f;
 		seen_nonsilent_audio_ = false;
@@ -1672,7 +1682,8 @@ public:
 			return false;
 		}
 
-		const auto analysis_begin = std::chrono::steady_clock::now();
+		const auto analysis_begin = debug_audio_ ? std::chrono::steady_clock::now() :
+			std::chrono::steady_clock::time_point{};
 		snapshot_ = engine_.analyze(window_.data(), window_samples_, settings_, source_name_.c_str(), 0);
 		snapshot_.sequence = ++sequence_;
 		snapshot_.audio_seen = true;
@@ -1681,13 +1692,24 @@ public:
 		apply_runtime_metrics();
 		if (silent_window)
 			silent_skip_windows_ = 0;
-		if (debug_audio_)
+		if (debug_audio_) {
+			const double analysis_ms = std::chrono::duration<double, std::milli>(
+				std::chrono::steady_clock::now() - analysis_begin).count();
+			analysis_latency_.record(analysis_ms);
 			std::fprintf(stderr, "analysis result: t=%u sequence=%llu duration_ms=%.3f rms=%.9f idle=%d root=%s confidence=%.4f\n",
 				SDL_GetTicks(), static_cast<unsigned long long>(sequence_),
-				std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - analysis_begin).count(),
+				analysis_ms,
 				static_cast<double>(snapshot_.rms), idle_silence() ? 1 : 0, snapshot_.root.label,
 				static_cast<double>(snapshot_.root.confidence));
+		}
 		return true;
+	}
+
+	mao::BoundedLatencySummary::Summary take_analysis_latency_summary()
+	{
+		const auto summary = analysis_latency_.summarize();
+		analysis_latency_.reset();
+		return summary;
 	}
 
 	void set_runtime_metrics(float cpu_percent, float ram_mb)
@@ -1750,6 +1772,7 @@ private:
 	float ram_mb_ = -1.0f;
 	bool seen_nonsilent_audio_ = false;
 	bool debug_audio_ = false;
+	mao::BoundedLatencySummary analysis_latency_;
 	std::string source_name_;
 	mao::AnalysisSnapshot snapshot_ = {};
 };
@@ -2345,10 +2368,32 @@ int run_standalone(int argc, char **argv)
 	double diagnostic_loop_ms = 0.0;
 	uint32_t diagnostic_queue_max = 0;
 	int diagnostic_previous_status = -1;
+	mao::BoundedLatencySummary render_latency;
+	mao::BoundedLatencySummary present_latency;
 	auto last_present = last_tick;
 	const auto frame_interval =
 		std::chrono::duration<float>(1.0f / static_cast<float>(std::max<uint32_t>(1, options.fps)));
 	const auto idle_frame_interval = std::chrono::duration<float>(kStandaloneIdleFrameSeconds);
+	auto render_visualizer_timed = [&](float age) {
+		if (!options.debug_audio) {
+			mao::render_visualizer(&visualizer, analyzer.snapshot(), age);
+			return;
+		}
+		const auto begin = std::chrono::steady_clock::now();
+		mao::render_visualizer(&visualizer, analyzer.snapshot(), age);
+		render_latency.record(std::chrono::duration<double, std::milli>(
+			std::chrono::steady_clock::now() - begin).count());
+	};
+	auto present_timed = [&]() {
+		if (!options.debug_audio) {
+			present(&session, visualizer);
+			return;
+		}
+		const auto begin = std::chrono::steady_clock::now();
+		present(&session, visualizer);
+		present_latency.record(std::chrono::duration<double, std::milli>(
+			std::chrono::steady_clock::now() - begin).count());
+	};
 	auto reset_visual_state = [&]() {
 		diagnostic_tick = std::chrono::steady_clock::now();
 		diagnostic_frames = 0;
@@ -2357,18 +2402,20 @@ int run_standalone(int argc, char **argv)
 		diagnostic_analysis_ms = 0;
 		diagnostic_loop_ms = 0;
 		diagnostic_queue_max = 0;
+		render_latency.reset();
+		present_latency.reset();
 		analyzer.reset(options);
 		visualizer = mao::VisualizerRenderer();
 		visualizer.layout_mode = options.layout_mode;
 		visualizer.show_vocal_row = options.show_vocal_row;
 		mao::resize_visualizer(&visualizer, options.width, options.height);
-		mao::render_visualizer(&visualizer, analyzer.snapshot(), 0.0f);
+		render_visualizer_timed(0.0f);
 		rendered_sequence = analyzer.snapshot().sequence;
 		snapshot_age = 0.0f;
 		carry.clear();
 		eof = false;
 		update_window_title(&session, options);
-		present(&session, visualizer);
+		present_timed();
 		last_present = std::chrono::steady_clock::now();
 	};
 	bool sdl_source_reconnect_pending = false;
@@ -2571,7 +2618,8 @@ int run_standalone(int argc, char **argv)
 		if (native_input_selected) {
 			native_samples.clear();
 			native_input.drain(native_samples);
-			const auto begin = std::chrono::steady_clock::now();
+			const auto begin = options.debug_audio ? std::chrono::steady_clock::now() :
+				std::chrono::steady_clock::time_point{};
 			diagnostic_queue_max = std::max(diagnostic_queue_max, static_cast<uint32_t>(native_samples.size() * sizeof(float)));
 			for (float sample : native_samples) {
 				++diagnostic_frames;
@@ -2579,7 +2627,9 @@ int run_standalone(int argc, char **argv)
 				diagnostic_peak = std::max(diagnostic_peak, std::fabs(sample));
 				if (analyzer.process_sample(sample)) snapshot_changed = true;
 			}
-			diagnostic_analysis_ms += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - begin).count();
+			if (options.debug_audio)
+				diagnostic_analysis_ms += std::chrono::duration<double, std::milli>(
+					std::chrono::steady_clock::now() - begin).count();
 			if (native_input.failed()) {
 				std::fprintf(stderr, "native capture stopped; reopening selected source\n");
 				if (open_live_source(live_source_index)) reset_visual_state();
@@ -2702,42 +2752,51 @@ int run_standalone(int argc, char **argv)
 							zeros, invalid, clipped);
 					}
 					if (!mono_capture.empty()) {
-						const auto analysis_start = std::chrono::steady_clock::now();
+						const auto analysis_start = options.debug_audio ? std::chrono::steady_clock::now() :
+							std::chrono::steady_clock::time_point{};
 						feed_audio_bytes(&analyzer, &carry,
 							reinterpret_cast<const uint8_t *>(mono_capture.data()),
 							mono_capture.size() * sizeof(float), &snapshot_changed);
-						diagnostic_analysis_ms += std::chrono::duration<double, std::milli>(
-							std::chrono::steady_clock::now() - analysis_start).count();
+						if (options.debug_audio)
+							diagnostic_analysis_ms += std::chrono::duration<double, std::milli>(
+								std::chrono::steady_clock::now() - analysis_start).count();
 					}
 				}
 			}
 		}
 
-		const auto diagnostic_now = std::chrono::steady_clock::now();
-		if (options.debug_audio && diagnostic_now - diagnostic_tick >= std::chrono::seconds(1)) {
-			const double elapsed = std::chrono::duration<double>(diagnostic_now - diagnostic_tick).count();
-			int capture_status = session.capture ? static_cast<int>(SDL_GetAudioDeviceStatus(session.capture)) : -1;
+		if (options.debug_audio) {
+			const auto diagnostic_now = std::chrono::steady_clock::now();
+			if (diagnostic_now - diagnostic_tick >= std::chrono::seconds(1)) {
+				const double elapsed = std::chrono::duration<double>(diagnostic_now - diagnostic_tick).count();
+				int capture_status = session.capture ? static_cast<int>(SDL_GetAudioDeviceStatus(session.capture)) : -1;
 #if defined(_WIN32)
-			if (native_input_selected) capture_status = native_input.failed() ? 0 : 1;
+				if (native_input_selected) capture_status = native_input.failed() ? 0 : 1;
 #endif
-			std::fprintf(stderr,
-				"capture heartbeat: uptime_ms=%u source=%s elapsed=%.3f status=%d frames=%llu rms=%.6f peak=%.6f queue_max_ms=%.1f analysis_ms=%.1f loop_max_ms=%.1f sequence=%llu idle=%d snapshot_rms=%.6f\n",
-				SDL_GetTicks(), options.source_name.c_str(), elapsed,
-				capture_status,
-				static_cast<unsigned long long>(diagnostic_frames),
-				diagnostic_frames ? std::sqrt(diagnostic_squares / diagnostic_frames) : 0.0,
-				static_cast<double>(diagnostic_peak),
-				1000.0 * diagnostic_queue_max / (sizeof(float) * options.sample_rate),
-				diagnostic_analysis_ms, diagnostic_loop_ms,
-				static_cast<unsigned long long>(analyzer.snapshot().sequence),
-				analyzer.idle_silence() ? 1 : 0, static_cast<double>(analyzer.snapshot().rms));
-			diagnostic_tick = diagnostic_now;
-			diagnostic_frames = 0;
-			diagnostic_squares = 0;
-			diagnostic_peak = 0;
-			diagnostic_analysis_ms = 0;
-			diagnostic_loop_ms = 0;
-			diagnostic_queue_max = 0;
+				std::fprintf(stderr,
+					"capture heartbeat: uptime_ms=%u source=%s elapsed=%.3f status=%d frames=%llu rms=%.6f peak=%.6f queue_max_ms=%.1f analysis_ms=%.1f loop_max_ms=%.1f sequence=%llu idle=%d snapshot_rms=%.6f\n",
+					SDL_GetTicks(), options.source_name.c_str(), elapsed,
+					capture_status,
+					static_cast<unsigned long long>(diagnostic_frames),
+					diagnostic_frames ? std::sqrt(diagnostic_squares / diagnostic_frames) : 0.0,
+					static_cast<double>(diagnostic_peak),
+					1000.0 * diagnostic_queue_max / (sizeof(float) * options.sample_rate),
+					diagnostic_analysis_ms, diagnostic_loop_ms,
+					static_cast<unsigned long long>(analyzer.snapshot().sequence),
+					analyzer.idle_silence() ? 1 : 0, static_cast<double>(analyzer.snapshot().rms));
+				log_latency_summary("analysis", analyzer.take_analysis_latency_summary());
+				log_latency_summary("render", render_latency.summarize());
+				log_latency_summary("present", present_latency.summarize());
+				render_latency.reset();
+				present_latency.reset();
+				diagnostic_tick = diagnostic_now;
+				diagnostic_frames = 0;
+				diagnostic_squares = 0;
+				diagnostic_peak = 0;
+				diagnostic_analysis_ms = 0;
+				diagnostic_loop_ms = 0;
+				diagnostic_queue_max = 0;
+			}
 		}
 
 		bool should_present = window_changed;
@@ -2747,7 +2806,7 @@ int run_standalone(int argc, char **argv)
 			if (mao::snapshot_resets_visualizer_age(analyzer.snapshot()))
 				snapshot_age = 0.0f;
 			mao::append_visualizer_drum_hits(&visualizer, analyzer.snapshot());
-			mao::render_visualizer(&visualizer, analyzer.snapshot(), snapshot_age);
+			render_visualizer_timed(snapshot_age);
 			const int hardware_root = options.hardware_test_root >= 0
 				? options.hardware_test_root : root_pitch_class_for_hardware(analyzer.snapshot());
 			hardware.update(hardware_root,
@@ -2755,12 +2814,12 @@ int run_standalone(int argc, char **argv)
 			rendered_sequence = analyzer.snapshot().sequence;
 			should_present = true;
 		} else if (should_present || std::chrono::steady_clock::now() - last_present >= present_interval) {
-			mao::render_visualizer(&visualizer, analyzer.snapshot(), snapshot_age);
+			render_visualizer_timed(snapshot_age);
 			should_present = true;
 		}
 
 		if (should_present) {
-			present(&session, visualizer);
+			present_timed();
 			last_present = std::chrono::steady_clock::now();
 		}
 
@@ -2770,6 +2829,11 @@ int run_standalone(int argc, char **argv)
 	}
 
 	hardware.stop();
+	if (options.debug_audio) {
+		log_latency_summary("analysis", analyzer.take_analysis_latency_summary());
+		log_latency_summary("render", render_latency.summarize());
+		log_latency_summary("present", present_latency.summarize());
+	}
 	std::fprintf(stderr, "standalone shutdown: uptime_ms=%u source=%s\n", SDL_GetTicks(), options.source_name.c_str());
 	return 0;
 }
