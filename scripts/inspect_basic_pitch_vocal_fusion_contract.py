@@ -5,8 +5,9 @@ from __future__ import annotations
 
 import pathlib
 
+from analyzer_source import analyzer_source_reader
 
-FILES = (pathlib.Path("src/basic_pitch_vocal_fusion.hpp"), pathlib.Path("src/analyzer.cpp"))
+FILES = (pathlib.Path("src/basic_pitch_vocal_fusion.hpp"), analyzer_source_reader())
 TERMS = ("BasicPitch", "vocal_fusion", "vocal")
 
 

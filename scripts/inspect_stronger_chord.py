@@ -3,9 +3,10 @@
 
 from pathlib import Path
 
+from analyzer_source import analyzer_source_reader
 
 def main() -> None:
-    lines = Path("src/analyzer.cpp").read_text(encoding="utf-8").splitlines()
+    lines = analyzer_source_reader().read_text(encoding="utf-8").splitlines()
     start = next(index for index, line in enumerate(lines) if line.startswith("ChordResult stronger_chord") and index > 20000)
     depth = 0
     entered = False

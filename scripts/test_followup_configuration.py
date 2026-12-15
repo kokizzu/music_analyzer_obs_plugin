@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 from makefile_source import read_makefile
+from analyzer_source import read_analyzer_source
 
 import re
 from pathlib import Path
@@ -12,6 +13,8 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def read(relative: str) -> str:
+    if relative == "src/analyzer.cpp":
+        return read_analyzer_source(ROOT).text
     return read_makefile(ROOT / relative, encoding="utf-8")
 
 

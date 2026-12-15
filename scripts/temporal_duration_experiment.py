@@ -20,6 +20,7 @@ from midi_sustain_reference import read_intervals
 from publish_next_detection import git
 from routing_duration_baseline import ROOT, digest, primary_build
 from routing_duration_score import score
+from analyzer_source import read_analyzer_source
 
 
 BASELINE_DIR = ROOT / "build/routing_duration_baseline/f3c7f7a446eed267"
@@ -159,7 +160,7 @@ def make_plan():
         "scripts/midi_sustain_reference.py": digest(ROOT / "scripts/midi_sustain_reference.py"),
         "scripts/routing_duration_baseline.py": digest(ROOT / "scripts/routing_duration_baseline.py"),
         "tests/analyzer_sustained.cpp": digest(ROOT / "tests/analyzer_sustained.cpp"),
-        "src/analyzer.cpp": digest(ROOT / "src/analyzer.cpp"),
+        **{path: digest(ROOT / path) for path in read_analyzer_source(ROOT, revision="HEAD").file_sha256},
         "src/detection_policy.hpp": digest(ROOT / "src/detection_policy.hpp"),
     }
     protocol = dict(

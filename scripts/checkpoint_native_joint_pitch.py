@@ -12,6 +12,7 @@ from capture_joint_note_coverage import causal_windows
 from joint_pitch_reference import spectrum, fit
 from publish_next_detection import git, identity
 from routing_duration_baseline import ROOT, digest
+from analyzer_source import read_analyzer_source
 
 PATHS = ['make/routing_duration.mk', 'docs/routing_duration_goal.md', 'src/joint_piano_fit.hpp',
          'tests/joint_piano_fit_replay.cpp', 'tests/joint_piano_fit_safety.cpp',
@@ -63,7 +64,7 @@ def verify():
         total += row['frames']
     assert total == 3660
     assert 'joint_piano_fit' not in git('show', 'HEAD:src/analyzer.hpp')
-    assert 'joint_piano_fit' not in git('show', 'HEAD:src/analyzer.cpp')
+    assert 'joint_piano_fit' not in read_analyzer_source(ROOT, revision='HEAD').text
     for p in PATHS:
         if p.endswith('.py'):
             ast.parse((ROOT / p).read_text())

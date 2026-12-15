@@ -115,7 +115,7 @@ extract-real-a2s-sax-metadata: download-real-a2s-sax-samples
 list-detection-make-targets: scripts/list_detection_make_targets.py
 	$(PYTHON) scripts/list_detection_make_targets.py
 
-inspect-basic-pitch-display-fusion: scripts/inspect_basic_pitch_display_fusion.py
+inspect-basic-pitch-display-fusion: scripts/inspect_basic_pitch_display_fusion.py scripts/analyzer_source.py $(ANALYZER_SOURCE_INPUTS)
 	$(PYTHON) scripts/inspect_basic_pitch_display_fusion.py
 
 inspect-basic-pitch-replay-contract: scripts/inspect_basic_pitch_replay_contract.py

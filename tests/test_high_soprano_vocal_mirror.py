@@ -2,11 +2,15 @@
 """Guard the measured high-soprano full-mix vocal display recovery."""
 
 from pathlib import Path
+import sys
 
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts"))
+from analyzer_source import read_analyzer_source  # noqa: E402
+
 HEADER = (ROOT / "src" / "analyzer.hpp").read_text(encoding="utf-8")
-SOURCE = (ROOT / "src" / "analyzer.cpp").read_text(encoding="utf-8")
+SOURCE = read_analyzer_source(ROOT).text
 
 
 def require(condition: bool, message: str) -> None:

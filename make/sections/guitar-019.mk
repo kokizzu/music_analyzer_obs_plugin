@@ -37,15 +37,15 @@ summarize-guitar-chord-primary-attributes:
 	python3 scripts/summarize_guitar_chord_primary_attributes.py
 
 .PHONY: inspect-chord-ranking
-inspect-chord-ranking:
+inspect-chord-ranking: scripts/inspect_chord_ranking.py scripts/analyzer_source.py $(ANALYZER_SOURCE_INPUTS)
 	python3 scripts/inspect_chord_ranking.py
 
 .PHONY: inspect-chord-alias-order
-inspect-chord-alias-order:
+inspect-chord-alias-order: scripts/inspect_chord_alias_order.py scripts/analyzer_source.py $(ANALYZER_SOURCE_INPUTS)
 	python3 scripts/inspect_chord_alias_order.py
 
 .PHONY: inspect-guitar-primary-promotion
-inspect-guitar-primary-promotion:
+inspect-guitar-primary-promotion: scripts/inspect_guitar_primary_promotion.py scripts/analyzer_source.py $(ANALYZER_SOURCE_INPUTS)
 	python3 scripts/inspect_guitar_primary_promotion.py
 
 inspect-real-note-piano-guitar-attributes:

@@ -3,8 +3,9 @@
 
 from pathlib import Path
 
+from analyzer_source import analyzer_source_reader
 
-SOURCE = Path(__file__).resolve().parents[1] / "src/analyzer.cpp"
+SOURCE = analyzer_source_reader(Path(__file__).resolve().parents[1])
 NEEDLES = ("cap_drum_level(HiHat", "boost_drum_level(HiHat", "promote_drum_primary(HiHat")
 
 

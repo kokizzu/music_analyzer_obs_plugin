@@ -3,8 +3,9 @@
 
 from pathlib import Path
 
+from analyzer_source import analyzer_source_reader
 
-SOURCE = Path(__file__).resolve().parent.parent / "src" / "analyzer.cpp"
+SOURCE = analyzer_source_reader(Path(__file__).resolve().parents[1])
 RANGES = ((11165, 11355), (14645, 14730), (26145, 26270))
 
 

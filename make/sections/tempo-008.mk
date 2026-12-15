@@ -1,9 +1,9 @@
 .PHONY: test-bpm-moving-window-contract test-live-bpm-selection test-bpm-display-stability test-bpm-regression test-analyzer-bpm-dynamics test-analyzer-state-resets
 
-test-bpm-moving-window-contract: tests/test_bpm_moving_window_contract.py src/analyzer.cpp src/analyzer.hpp
+test-bpm-moving-window-contract: tests/test_bpm_moving_window_contract.py scripts/analyzer_source.py $(ANALYZER_SOURCE_INPUTS) src/analyzer.hpp
 	$(PYTHON) tests/test_bpm_moving_window_contract.py
 
-test-live-bpm-selection: tests/test_live_bpm_selection.py src/analyzer.cpp
+test-live-bpm-selection: tests/test_live_bpm_selection.py scripts/analyzer_source.py $(ANALYZER_SOURCE_INPUTS)
 	$(PYTHON) tests/test_live_bpm_selection.py
 
 $(BUILD_DIR)/bpm_display_stability_tests: tests/bpm_display_stability.cpp src/bpm_display_stability.hpp | $(BUILD_DIR)

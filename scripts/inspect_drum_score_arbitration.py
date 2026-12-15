@@ -3,6 +3,8 @@
 
 from pathlib import Path
 
+from analyzer_source import read_analyzer_source
+
 
 NEEDLES = (
     "boost_drum_level(Snare",
@@ -14,7 +16,7 @@ NEEDLES = (
 
 
 def main() -> None:
-    lines = Path("src/analyzer.cpp").read_text(encoding="utf-8").splitlines()
+    lines = read_analyzer_source(Path(__file__).resolve().parents[1]).text.splitlines()
     ranges: list[tuple[int, int]] = []
     for index, line in enumerate(lines):
         if not any(needle in line for needle in NEEDLES):

@@ -602,10 +602,44 @@ trial builders that copy and compile `analyzer.cpp` on its own.
 Moving the implementation into include fragments would preserve a single
 translation unit and therefore would not reduce analyzer compile cost, while
 breaking these source inspection and replay workflows unless they are migrated
-first. The split was not applied. Do not retry this include-fragment split
-until a shared analyzer-source manifest/expander and its readers, hash inputs,
-and trial builders can move together; then reassess whether separate
-translation units provide a measured benefit.
+first. The split was not applied. The source-inspection/hash/trial migration
+was a prerequisite and is now in place as described below; it does not itself
+reduce compile time or justify splitting the translation unit.
+
+The shared source layer was added on 2026-12-15. The canonical
+`src/analyzer_source_manifest.json` names the translation unit and ordered
+`src/analyzer_*.inc` modules. `scripts/analyzer_source.py` validates the list,
+rejects missing, unlisted, unsafe, duplicate, reordered, and nested fragments,
+expands them with compiler `#line` locations, and reports separate manifest,
+source-input, and expanded-source SHA256 values. With the current empty module
+list, expansion is byte-identical to `src/analyzer.cpp`; normal production
+compilation still uses that translation unit. The Make build graph tracks the
+manifest and any allowed module files.
+
+Shared range inspectors, source-contract tests, and analyzer-specific
+inspection scripts now read through the expander. Trial builders for routing,
+keyboard, piano voice, attack replay, and duration tracing materialize the
+validated expanded source into isolated build trees and fingerprint either the
+expanded source manifest or the full `src` tree. Scripts that stage a specific Git
+patch still target the real `src/analyzer.cpp` path explicitly; they do not
+silently write expanded text back over manifest modules.
+
+`make -s test-analyzer-source-manifest inspect-analyzer-source-manifest
+test-bpm-moving-window-contract test-live-bpm-selection
+test-high-soprano-vocal-mirror test-list-make-targets test-analyzer-internal`
+passed, along with representative source-inspection targets and
+`make -s windows-standalone verify-windows-standalone` (both Windows binaries
+passed Wine self-tests, including Basic Pitch). The expanded-source hash is
+byte-identical to the current monolithic translation unit. No analyzer split or
+behavior change was made. The earlier compile-time assessment remains: include
+expansion alone does not reduce compilation cost. A future separate-translation-unit
+split still needs its own dependency, performance, and regression evaluation.
+
+Two broader repository audits remain red on pre-existing expectations outside
+this migration: `make -s inspect-real-goal-coverage` still expects retired
+analyzer storage/Make target names, and `make -s test-followup-configuration`
+still expects an obsolete optional Basic Pitch install target. The source
+expander checks pass; these legacy assertions were not changed here.
 
 ## Analyzer per-window allocations (2026-12-15)
 

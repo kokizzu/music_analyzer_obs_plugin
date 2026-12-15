@@ -2,9 +2,9 @@
 set -eu
 
 printf '%s\n' '== source-window estimator =='
-sed -n '30157,30340p' src/analyzer.cpp
+python3 scripts/analyzer_source.py expand | sed -n '30157,30340p'
 printf '%s\n' '== final display assignment =='
-sed -n '35288,35365p' src/analyzer.cpp
+python3 scripts/analyzer_source.py expand | sed -n '35288,35365p'
 printf '%s\n' '== fallback feature flags =='
 rg -n 'kEnable(PermissiveBeatTrackerFallback|PhaseBeatTrackerConsensus|HighTempoBeatTrackerFallback|UseHighTempoPermissiveTracker)' src
 printf '%s\n' '== existing BPM regression wiring =='

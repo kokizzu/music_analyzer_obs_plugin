@@ -3,6 +3,7 @@
 
 from pathlib import Path
 
+from analyzer_source import analyzer_source_reader
 
 def print_matches(path: Path, terms: tuple[str, ...], context: int) -> None:
     lines = path.read_text(encoding="utf-8").splitlines()
@@ -32,7 +33,7 @@ def main() -> None:
         4,
     )
     print_matches(
-        Path("src/analyzer.cpp"),
+        analyzer_source_reader(),
         (
             "final_real_mix",
             "full_mix_idle_hihat_floor",

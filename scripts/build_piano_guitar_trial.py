@@ -7,6 +7,7 @@ from pathlib import Path
 import subprocess
 import tarfile
 
+from analyzer_source import materialize_expanded_analyzer, read_analyzer_source
 from publish_next_detection import git
 from routing_duration_baseline import ROOT, atomic_json, digest, primary_build
 
@@ -16,7 +17,9 @@ ASSETS = ['src/piano_guitar_features.hpp', 'src/piano_guitar_verifier.hpp', 'src
 
 def main():
     baseline, build = primary_build()
-    inputs = dict(build=build, assets={p: digest(ROOT / p) for p in ASSETS}, script_sha256=digest(Path(__file__)),
+    primary_source = read_analyzer_source(ROOT, revision='HEAD')
+    inputs = dict(build=build, analyzer_source_sha256=primary_source.source_sha256,
+                  assets={p: digest(ROOT / p) for p in ASSETS}, script_sha256=digest(Path(__file__)),
                   comparison_source_sha256=digest(ROOT / 'tests/non_tempo_snapshot.hpp'))
     key = hashlib.sha256(json.dumps(inputs, sort_keys=True).encode()).hexdigest()[:16]
     directory = ROOT / 'build/piano_guitar_trial' / key
@@ -30,6 +33,7 @@ def main():
     archive = subprocess.run(['git', 'archive', 'HEAD', 'src'], cwd=ROOT, capture_output=True, check=True).stdout
     with tarfile.open(fileobj=io.BytesIO(archive)) as stream:
         stream.extractall(directory, filter='data')
+    materialize_expanded_analyzer(directory, primary_source)
     cpp, header = (directory / 'src' / name for name in ('analyzer.cpp', 'analyzer.hpp'))
     original, settings = cpp.read_text(), header.read_text()
     integrated = 'experimental_piano_guitar_filter' in settings

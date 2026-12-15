@@ -3,9 +3,10 @@
 
 from pathlib import Path
 
+from analyzer_source import analyzer_source_reader
 
 def main() -> int:
-    lines = Path("src/analyzer.cpp").read_text().splitlines()
+    lines = analyzer_source_reader().read_text().splitlines()
     for index, line in enumerate(lines):
         lower = line.lower()
         if "hihat" not in lower or "suppress" not in lower:

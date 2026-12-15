@@ -3,6 +3,8 @@
 
 from pathlib import Path
 
+from analyzer_source import analyzer_source_reader
+
 
 ROOT = Path(__file__).resolve().parents[1]
 NEEDLES = (
@@ -13,7 +15,7 @@ NEEDLES = (
 
 
 def main() -> None:
-    path = ROOT / "src" / "analyzer.cpp"
+    path = analyzer_source_reader(ROOT)
     lines = path.read_text(encoding="utf-8").splitlines()
     for needle in NEEDLES:
         for index, line in enumerate(lines):

@@ -19,6 +19,7 @@ from pitch_continuity_control_evidence import audio_gates
 from routing_duration_baseline import ROOT,digest
 from routing_duration_score import score
 from publish_next_detection import git
+from analyzer_source import materialize_expanded_analyzer,read_analyzer_source
 
 
 def native_test(work,note_rows=3):
@@ -68,6 +69,7 @@ def inspect_native(work):
 def native_replay(work,note_rows=3,evidence_id='temporal-piano-native',compile_native=True):
     read=lambda path:json.loads(path.read_text())
     primary,metadata=primary_tool()
+    primary_source=read_analyzer_source(ROOT,revision='HEAD')
     with Store() as store:
         row=store.connection.execute("select payload from evidence where id='temporal-piano-routing-screen'").fetchone()
         study=json.loads(store.get(row[0]));assert study['decisions']['identity']=='requires_native_calibration_controls_and_heldout'
@@ -79,6 +81,7 @@ def native_replay(work,note_rows=3,evidence_id='temporal-piano-native',compile_n
             observations[name]={key:store.get(value) for key,value in entry['files'].items()}
     assets=[ROOT/'tests'/name for name in ('native_temporal_piano_pair.cpp','native_piano_route_cells.hpp','native_piano_route_cells.cpp','temporal_piano_routing.hpp','note_grid_comparison.hpp')]
     plan=dict(source_tree=metadata['inputs']['source_tree'],note_row_count=note_rows,
+        analyzer_source_sha256=primary_source.source_sha256,
         inputs={str(p.relative_to(ROOT)):digest(p) for p in assets+[Path(__file__)]},
         scope='Actual current-primary analyzer plus test-only native post-analysis projection. Frozen audio-only identity evidence; no model execution in this replay. Cell movement, summaries, capacity refusals, untouched bytes and visible survivor cells are checked. Score actual accepted native moves. Row count variants exist only in the replay copy. No live integration or production promotion.')
     plan_id=evidence_id+'-plan'
@@ -89,6 +92,7 @@ def native_replay(work,note_rows=3,evidence_id='temporal-piano-native',compile_n
             assert entry.name=='src' or (entry.name.startswith('src/') and '..' not in Path(entry.name).parts)
             if entry.isfile():
                 path=work/entry.name;path.parent.mkdir(parents=True,exist_ok=True);path.write_bytes(stream.extractfile(entry).read())
+    materialize_expanded_analyzer(work,primary_source)
     if note_rows!=3:
         header=work/'src/analyzer.hpp';source=header.read_text();anchor='constexpr std::size_t kNoteRowCount = 3;'
         assert source.count(anchor)==1

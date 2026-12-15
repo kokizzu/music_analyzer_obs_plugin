@@ -12,6 +12,7 @@ import sys
 import tarfile
 import wave
 
+from analyzer_source import materialize_expanded_analyzer, read_analyzer_source
 from midi_sustain_reference import read_intervals
 from measure_sustained_analyzer import summarize
 from publish_next_detection import git, identity
@@ -37,6 +38,7 @@ def atomic_json(path, value):
 def primary_build():
     identity()
     head = git('rev-parse', 'HEAD').strip()
+    primary_source = read_analyzer_source(ROOT, revision=head)
     sdk = list((ROOT / 'build').glob('onnxruntime-*/include/onnxruntime_c_api.h'))
     assert len(sdk) == 1, 'Need one existing local runtime SDK; no download is performed'
     harness = git('show', 'HEAD:tests/analyzer_sustained.cpp')
@@ -47,6 +49,7 @@ def primary_build():
         assert harness.count(before) == 1, 'Review changed primary harness interface: ' + before
         harness = harness.replace(before, after, 1)
     inputs = dict(source_tree=git('rev-parse', 'HEAD:src').strip(),
+                  analyzer_source_sha256=primary_source.source_sha256,
                   vendor_tree=git('rev-parse', 'HEAD:third_party').strip(),
                   harness_sha256=hashlib.sha256(harness.encode()).hexdigest(),
                   sdk_headers={p.name: digest(p) for p in sorted(sdk[0].parent.glob('*.h'))},
@@ -63,6 +66,7 @@ def primary_build():
     archive = subprocess.run(['git', 'archive', head, 'src', 'third_party'], cwd=ROOT, capture_output=True, check=True).stdout
     with tarfile.open(fileobj=io.BytesIO(archive)) as stream:
         stream.extractall(directory, filter='data')
+    materialize_expanded_analyzer(directory, primary_source)
     (directory / 'replay.cpp').write_text(harness)
     vendor = directory / 'third_party/beat_and_tempo_tracking'
     objects = []

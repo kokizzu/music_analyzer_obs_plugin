@@ -7,6 +7,7 @@ from pathlib import Path
 import subprocess
 import tarfile
 
+from analyzer_source import materialize_expanded_analyzer, read_analyzer_source
 from publish_next_detection import git, identity
 from routing_duration_baseline import ROOT, atomic_json, digest
 
@@ -49,8 +50,11 @@ def main():
                'basic_pitch_onnx_worker', 'basic_pitch_onnx_runtime', 'basic_pitch_onnx_decoder', 'basic_pitch_pcm_history')]
     sdk = list((ROOT / 'build').glob('onnxruntime-*/include/onnxruntime_c_api.h'))
     assert len(sdk) == 1
-    original_cpp, original_header = (git('show', 'HEAD:src/analyzer.' + suffix) for suffix in ('cpp', 'hpp'))
+    primary_source = read_analyzer_source(ROOT, revision='HEAD')
+    original_cpp = primary_source.text
+    original_header = git('show', 'HEAD:src/analyzer.hpp')
     inputs = dict(primary_cpp_sha256=hashlib.sha256(original_cpp.encode()).hexdigest(),
+                  primary_source_sha256=primary_source.source_sha256,
                   primary_hpp_sha256=hashlib.sha256(original_header.encode()).hexdigest(),
                   source_tree=git('rev-parse', 'HEAD:src').strip(), assets={p: digest(ROOT / p) for p in ASSETS},
                   objects={str(p.relative_to(ROOT)): digest(p) for p in objects}, script_sha256=digest(Path(__file__)),
@@ -68,6 +72,7 @@ def main():
         archive = subprocess.run(['git', 'archive', 'HEAD', 'src'], cwd=ROOT, capture_output=True, check=True).stdout
         with tarfile.open(fileobj=io.BytesIO(archive)) as stream:
             stream.extractall(directory, filter='data')
+        materialize_expanded_analyzer(directory, primary_source)
         cpp, header = candidate_sources(original_cpp, original_header)
         (directory / 'src/analyzer.cpp').write_text(cpp)
         (directory / 'src/analyzer.hpp').write_text(header)

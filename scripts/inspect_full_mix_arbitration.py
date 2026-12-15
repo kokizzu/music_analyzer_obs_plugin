@@ -2,11 +2,13 @@
 """Locate full-mix note ownership and row-projection code for review."""
 
 from pathlib import Path
+
+from analyzer_source import analyzer_source_reader
 import sys
 
 
 ROOT = Path(__file__).resolve().parents[1]
-SOURCE = ROOT / "src" / "analyzer.cpp"
+SOURCE = analyzer_source_reader(ROOT)
 FUNCTION = "bool shared_guitar_pitch_display_supported"
 
 

@@ -106,7 +106,7 @@ analyze-gaps-guitar-power-alias-candidates: build/gaps_guitar_full_attributes.ts
 	$(PYTHON) scripts/analyze_gaps_guitar_power_alias_candidates.py "$(GAPS_GUITAR_FULL_ATTRIBUTE_TSV)" $(POWER_ALIAS_ARGS)
 
 .PHONY: inspect-analyzer-symbol
-inspect-analyzer-symbol: scripts/inspect_analyzer_symbol.sh
+inspect-analyzer-symbol: scripts/inspect_analyzer_symbol.sh scripts/analyzer_source.py $(ANALYZER_SOURCE_INPUTS)
 	@test -n "$(SYMBOL)"
 	bash scripts/inspect_analyzer_symbol.sh "$(SYMBOL)"
 

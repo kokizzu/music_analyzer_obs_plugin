@@ -5,9 +5,11 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from analyzer_source import analyzer_source_reader
+
 
 ROOT = Path(__file__).resolve().parents[1]
-FILES = (ROOT / "tests/analyzer_urmp.cpp", ROOT / "src/analyzer.cpp")
+FILES = (ROOT / "tests/analyzer_urmp.cpp", analyzer_source_reader(ROOT))
 
 
 def main() -> int:

@@ -3,9 +3,11 @@
 
 from pathlib import Path
 
+from analyzer_source import analyzer_source_reader
+
 
 ROOT = Path(__file__).resolve().parents[1]
-SOURCES = (ROOT / "src" / "analyzer.cpp", ROOT / "src" / "analyzer.hpp")
+SOURCES = (analyzer_source_reader(ROOT), ROOT / "src" / "analyzer.hpp")
 TERMS = ("drumdebuguppertomsnareactivebleed",)
 CONTEXT = 36
 

@@ -3,9 +3,10 @@
 
 from pathlib import Path
 
+from analyzer_source import analyzer_source_reader
 
 def main() -> None:
-    lines = Path("src/analyzer.cpp").read_text(encoding="utf-8").splitlines()
+    lines = analyzer_source_reader().read_text(encoding="utf-8").splitlines()
     for index, line in enumerate(lines):
         if "global_chord_tracking_" not in line:
             continue

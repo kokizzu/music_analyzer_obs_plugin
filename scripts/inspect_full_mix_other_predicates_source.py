@@ -3,9 +3,10 @@
 
 from pathlib import Path
 
+from analyzer_source import analyzer_source_reader
 
 ROOT = Path(__file__).resolve().parent.parent
-SOURCE = ROOT / "src" / "analyzer.cpp"
+SOURCE = analyzer_source_reader(ROOT)
 NAMES = (
     "keyboard_owned_measured_violin_other_display_supported",
     "guitar_owned_measured_string_other_display_supported",

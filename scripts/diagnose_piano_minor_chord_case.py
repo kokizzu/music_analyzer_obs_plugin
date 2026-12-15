@@ -3,9 +3,10 @@
 
 from pathlib import Path
 
+from analyzer_source import analyzer_source_reader
 
 TESTS = Path("tests/analyzer_cases.cpp")
-ANALYZER = Path("src/analyzer.cpp")
+ANALYZER = analyzer_source_reader()
 
 
 def main() -> int:

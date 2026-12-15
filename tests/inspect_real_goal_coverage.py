@@ -5,9 +5,13 @@ import sys
 
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(ROOT, "scripts"))
+from analyzer_source import read_analyzer_source
 
 
 def read_text(path):
+    if path == "src/analyzer.cpp":
+        return read_analyzer_source(ROOT).text
     with open(os.path.join(ROOT, path), "r", encoding="utf-8") as input_file:
         return input_file.read()
 

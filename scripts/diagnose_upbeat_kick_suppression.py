@@ -3,6 +3,7 @@
 
 from pathlib import Path
 
+from analyzer_source import analyzer_source_reader
 
 def print_function(path: Path, marker: str, following_lines: int) -> None:
     lines = path.read_text(encoding="utf-8").splitlines()
@@ -18,7 +19,7 @@ def print_function(path: Path, marker: str, following_lines: int) -> None:
 
 def main() -> int:
     print_function(Path("tests/analyzer_cases.cpp"), "check_upbeat_mix_drums_and_chords", 180)
-    analyzer = Path("src/analyzer.cpp")
+    analyzer = analyzer_source_reader()
     lines = analyzer.read_text(encoding="utf-8").splitlines()
     for index, line in enumerate(lines):
         if "cap_drum_level(Kick" not in line:

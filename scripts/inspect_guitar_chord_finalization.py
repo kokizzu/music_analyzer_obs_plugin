@@ -5,16 +5,17 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from analyzer_source import analyzer_source_reader
 
 ROOT = Path(__file__).resolve().parents[1]
-SOURCE = ROOT / "src/analyzer.cpp"
+SOURCE = analyzer_source_reader(ROOT)
 START = 36280
 END = 36520
 
 
 def main() -> int:
     lines = SOURCE.read_text(encoding="utf-8").splitlines()
-    print(f"## {SOURCE.relative_to(ROOT)} lines {START}-{END}")
+    print(f"## src/analyzer.cpp (expanded) lines {START}-{END}")
     for index in range(START - 1, min(END, len(lines))):
         print(f"{index + 1:6d}: {lines[index]}")
     return 0

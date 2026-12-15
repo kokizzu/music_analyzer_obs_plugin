@@ -3,8 +3,9 @@
 
 from pathlib import Path
 
+from analyzer_source import analyzer_source_reader
 
-SOURCE = Path("src/analyzer.cpp")
+SOURCE = analyzer_source_reader()
 NEEDLES = (
     "detect_chord(",
     "promote_supported_plain_guitar_primary",

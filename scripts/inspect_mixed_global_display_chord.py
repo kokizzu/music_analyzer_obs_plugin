@@ -3,6 +3,7 @@
 
 from pathlib import Path
 
+from analyzer_source import analyzer_source_reader
 
 NAMES = ("detect_mixed_display_global_chord", "prefer_mixed_display_global_chord")
 
@@ -21,7 +22,7 @@ def print_function(lines: list[str], start: int) -> None:
 
 
 def main() -> None:
-    lines = Path("src/analyzer.cpp").read_text(encoding="utf-8").splitlines()
+    lines = analyzer_source_reader().read_text(encoding="utf-8").splitlines()
     for name in NAMES:
         start = next(index for index, line in enumerate(lines) if line.startswith("ChordResult " + name))
         print_function(lines, start)

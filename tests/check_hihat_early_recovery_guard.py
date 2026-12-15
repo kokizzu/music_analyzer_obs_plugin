@@ -2,9 +2,12 @@
 """Guard generic early-onset hi-hat recovery against tonal full-mix bleed."""
 
 from pathlib import Path
+import sys
 
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts"))
+from analyzer_source import read_analyzer_source  # noqa: E402
 
-SOURCE = Path(__file__).resolve().parents[1] / "src/analyzer.cpp"
 
 
 def require(condition: bool, message: str) -> None:
@@ -13,7 +16,7 @@ def require(condition: bool, message: str) -> None:
 
 
 def main() -> None:
-    source = SOURCE.read_text(encoding="utf-8")
+    source = read_analyzer_source(ROOT).text
     require("generic_early_onset_hihat_evidence" in source,
             "generic early-onset hi-hat recovery is not separately guarded")
     require("drum_segment_bands[HiHat] >= 1.20f" in source,

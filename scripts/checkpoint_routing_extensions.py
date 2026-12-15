@@ -9,6 +9,7 @@ import subprocess
 
 from publish_next_detection import git, identity
 from routing_duration_baseline import ROOT, digest
+from analyzer_source import read_analyzer_source
 
 PATHS = ['scripts/validate_piano_guitar_extensions.py', 'scripts/audit_voice_duration_candidates.py',
          'scripts/repair_routing_replay_checkpoints.py',
@@ -25,7 +26,9 @@ def verify():
     assert digest(build_path.parent / 'pair') == build['binary_sha256']
     assert all(digest(ROOT / path) == checksum for path, checksum in build['inputs']['assets'].items())
     for suffix in ('cpp', 'hpp'):
-        assert hashlib.sha256(git('show', 'HEAD:src/analyzer.' + suffix).encode()).hexdigest() == build[suffix + '_sha256']
+        source_hash = (read_analyzer_source(ROOT, revision='HEAD').expanded_sha256 if suffix == 'cpp'
+                       else hashlib.sha256(git('show', 'HEAD:src/analyzer.hpp').encode()).hexdigest())
+        assert source_hash == build[suffix + '_sha256']
     total_losses = 0
     for key in REPORTS:
         directory = ROOT / 'build/piano_guitar_extensions' / key

@@ -180,6 +180,7 @@ def main():
             includes[0]='-I'+str(ROOT/'src')
             workspace_inputs={str(p.relative_to(ROOT)):digest(p) for p in objects}
             workspace_inputs.update({'src/'+name:digest(ROOT/'src'/name) for name in ('standalone.cpp','analyzer.cpp','analyzer.hpp','visualizer_renderer.cpp','visualizer_renderer.hpp','basic_pitch_onnx_worker.cpp','basic_pitch_onnx_worker.hpp')})
+            workspace_inputs.update({name: digest(ROOT/name) for name in ('src/analyzer_source_manifest.json', *sorted(str(path.relative_to(ROOT)) for path in (ROOT/'src').glob('analyzer_*.inc')))})
             compile_sources=[str(standalone)]
         else:
             compile_sources=[str(work/'src'/s) for s in sources]

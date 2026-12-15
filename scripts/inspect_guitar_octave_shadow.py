@@ -3,8 +3,9 @@
 
 from pathlib import Path
 
+from analyzer_source import analyzer_source_reader
 
-SOURCE = Path("src/analyzer.cpp")
+SOURCE = analyzer_source_reader()
 MARKER = "attenuate_lower_non_guitar_pitch_class_guitar_octave_shadows"
 
 

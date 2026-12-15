@@ -1,9 +1,9 @@
 
-inspect-analyzer-drum-transient: scripts/inspect_analyzer_section.py src/analyzer.cpp
+inspect-analyzer-drum-transient: scripts/inspect_analyzer_section.py scripts/analyzer_source.py src/analyzer.cpp $(ANALYZER_SOURCE_INPUTS)
 	$(PYTHON) scripts/inspect_analyzer_section.py --topic "drum_transient ="
 
 .PHONY: inspect-analyzer-drum-transient-threshold
-inspect-analyzer-drum-transient-threshold: scripts/inspect_analyzer_section.py src/analyzer.cpp
+inspect-analyzer-drum-transient-threshold: scripts/inspect_analyzer_section.py scripts/analyzer_source.py src/analyzer.cpp $(ANALYZER_SOURCE_INPUTS)
 	$(PYTHON) scripts/inspect_analyzer_section.py --topic "kDrumTransientRatio"
 
 .PHONY: evaluate-hihat-activation-candidate

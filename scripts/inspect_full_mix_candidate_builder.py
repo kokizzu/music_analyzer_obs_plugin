@@ -4,11 +4,13 @@
 from __future__ import annotations
 
 from pathlib import Path
+
+from analyzer_source import analyzer_source_reader
 import re
 
 
 ROOT = Path(__file__).resolve().parents[1]
-SOURCE = ROOT / "src/analyzer.cpp"
+SOURCE = analyzer_source_reader(ROOT)
 SYMBOLS = (
     "build_full_mix_ownership",
     "full_mix_display_candidates",

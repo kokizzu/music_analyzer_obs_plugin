@@ -9,6 +9,7 @@ import subprocess
 
 from publish_next_detection import git, identity
 from routing_duration_baseline import ROOT, digest
+from analyzer_source import read_analyzer_source
 
 PATHS = ['make/routing_duration.mk', 'docs/routing_duration_goal.md',
          'src/experimental_piano_voice_hook.inc', 'tests/piano_voice_pair.cpp',
@@ -39,7 +40,9 @@ def verify():
     assert build['inputs']['script_sha256'] == digest(ROOT / 'scripts/build_piano_voice_trial.py')
     assert all(digest(ROOT / path) == checksum for path, checksum in build['inputs']['assets'].items())
     for suffix in ('cpp', 'hpp'):
-        assert hashlib.sha256(git('show', 'HEAD:src/analyzer.' + suffix).encode()).hexdigest() == build['inputs']['primary_' + suffix + '_sha256']
+        source_hash = (read_analyzer_source(ROOT, revision='HEAD').expanded_sha256 if suffix == 'cpp'
+                       else hashlib.sha256(git('show', 'HEAD:src/analyzer.hpp').encode()).hexdigest())
+        assert source_hash == build['inputs']['primary_' + suffix + '_sha256']
         assert digest(build_path.parent / ('src/analyzer.' + suffix)) == build[suffix + '_sha256']
     report_paths = ['build/piano_voice_pair/79e637eb626694e5/report.json',
                     'build/piano_voice_pair/8ede7313ac105261/report.json',

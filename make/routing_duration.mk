@@ -4,9 +4,9 @@ test-routing-duration-score: tests/test_routing_duration_score.py
 	$(PYTHON) tests/test_routing_duration_score.py
 
 .PHONY: build-routing-duration-primary measure-routing-duration-baseline
-build-routing-duration-primary: scripts/routing_duration_baseline.py
+build-routing-duration-primary: scripts/routing_duration_baseline.py scripts/analyzer_source.py $(ANALYZER_SOURCE_INPUTS)
 	$(PYTHON) scripts/routing_duration_baseline.py
-measure-routing-duration-baseline: scripts/routing_duration_baseline.py scripts/routing_duration_score.py
+measure-routing-duration-baseline: scripts/routing_duration_baseline.py scripts/analyzer_source.py $(ANALYZER_SOURCE_INPUTS) scripts/routing_duration_score.py
 	$(PYTHON) scripts/routing_duration_baseline.py --measure
 
 .PHONY: capture-routing-candidates
@@ -64,7 +64,7 @@ check-piano-guitar-verifier-parity: $(BUILD_DIR)/piano_guitar_verifier tests/tes
 	$(PYTHON) tests/test_piano_guitar_verifier.py --full
 
 .PHONY: build-piano-guitar-trial
-build-piano-guitar-trial: scripts/build_piano_guitar_trial.py tests/piano_guitar_pair.cpp
+build-piano-guitar-trial: scripts/build_piano_guitar_trial.py scripts/analyzer_source.py $(ANALYZER_SOURCE_INPUTS) tests/piano_guitar_pair.cpp
 	$(PYTHON) scripts/build_piano_guitar_trial.py
 
 .PHONY: measure-piano-guitar-trial measure-piano-guitar-controls

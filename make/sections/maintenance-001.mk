@@ -15,6 +15,10 @@ push-basic-pitch-other-vocal-recovery: scripts/manage_basic_pitch_other_vocal_re
 CXX ?= g++
 PYTHON ?= python3
 
+# Analyzer include fragments are restricted to this prefix so build rules can
+# track the canonical manifest and its source modules with a make wildcard.
+ANALYZER_SOURCE_INPUTS := src/analyzer_source_manifest.json $(wildcard src/analyzer_*.inc)
+
 ACTIVE_GOAL_FILE ?= $(HOME)/.codex/active_goal.txt
 .PHONY: show-active-goal
 show-active-goal: scripts/show_active_goal.sh

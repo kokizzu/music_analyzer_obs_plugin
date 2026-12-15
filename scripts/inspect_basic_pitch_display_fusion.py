@@ -6,10 +6,12 @@ from __future__ import annotations
 from pathlib import Path
 import re
 
+from analyzer_source import analyzer_source_reader
+
 
 ROOT = Path(__file__).resolve().parents[1]
 FILES = (
-    ROOT / "src/analyzer.cpp",
+    analyzer_source_reader(ROOT),
     ROOT / "src/basic_pitch_vocal_fusion.hpp",
     ROOT / "src/basic_pitch_onnx_decoder.hpp",
     ROOT / "src/basic_pitch_onnx_worker.hpp",

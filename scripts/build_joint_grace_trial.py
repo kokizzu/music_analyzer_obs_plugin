@@ -6,6 +6,7 @@ from pathlib import Path
 import shutil
 import subprocess
 
+from analyzer_source import materialize_expanded_analyzer, read_analyzer_source
 from publish_next_detection import git, identity
 from routing_duration_baseline import ROOT, atomic_json, digest
 from trace_keyboard_stages import build as build_observer
@@ -35,7 +36,9 @@ def main():
         shutil.copytree(base / 'src', directory / 'src', dirs_exist_ok=True)
         for path in assets[:3]:
             shutil.copy2(ROOT / path, directory / 'src' / Path(path).name)
-        cpp = (directory / 'src/analyzer.cpp').read_text()
+        primary_source = read_analyzer_source(directory)
+        cpp = primary_source.text
+        materialize_expanded_analyzer(directory, primary_source)
         header = (directory / 'src/analyzer.hpp').read_text()
         header = header.replace('#include "routing_duplicate_consensus.hpp"', '#include "routing_duplicate_consensus.hpp"\n#include "joint_piano_fit.hpp"\n#include "joint_grace_history.hpp"', 1)
         anchor = '\tbool native_piano_duplicate_consensus = true;'

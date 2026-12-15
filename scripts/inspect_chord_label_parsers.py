@@ -3,12 +3,14 @@
 
 from pathlib import Path
 
+from analyzer_source import read_analyzer_source
 
-SOURCE = Path(__file__).resolve().parents[1] / "src/analyzer.cpp"
+
+ROOT = Path(__file__).resolve().parents[1]
 
 
 def main() -> None:
-    for number, line in enumerate(SOURCE.read_text(encoding="utf-8").splitlines(), 1):
+    for number, line in enumerate(read_analyzer_source(ROOT).text.splitlines(), 1):
         lowered = line.lower()
         if "chord" in lowered and ("parse" in lowered or "template" in lowered):
             print(f"{number}: {line}")

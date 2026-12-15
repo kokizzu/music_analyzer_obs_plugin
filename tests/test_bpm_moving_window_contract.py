@@ -5,10 +5,14 @@ from __future__ import annotations
 
 import pathlib
 import re
+import sys
 
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-ANALYZER = (ROOT / "src" / "analyzer.cpp").read_text()
+sys.path.insert(0, str(ROOT / "scripts"))
+from analyzer_source import read_analyzer_source  # noqa: E402
+
+ANALYZER = read_analyzer_source(ROOT).text
 HEADER = (ROOT / "src" / "analyzer.hpp").read_text()
 
 

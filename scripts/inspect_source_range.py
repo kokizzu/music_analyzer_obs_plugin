@@ -6,6 +6,8 @@ from __future__ import annotations
 import argparse
 from pathlib import Path
 
+from analyzer_source import read_analyzer_source
+
 
 def main() -> int:
     parser = argparse.ArgumentParser()
@@ -13,7 +15,12 @@ def main() -> int:
     parser.add_argument("start", type=int)
     parser.add_argument("end", type=int)
     args = parser.parse_args()
-    lines = args.source.read_text(encoding="utf-8", errors="replace").splitlines()
+    repo_root = Path(__file__).resolve().parents[1]
+    if args.source.resolve() == (repo_root / "src/analyzer.cpp").resolve():
+        source_text = read_analyzer_source(repo_root).text
+    else:
+        source_text = args.source.read_text(encoding="utf-8", errors="replace")
+    lines = source_text.splitlines()
     start = max(1, args.start)
     end = min(len(lines), args.end)
     print(f"source_range source={args.source} start={start} end={end}")

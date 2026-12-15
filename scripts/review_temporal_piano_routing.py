@@ -7,6 +7,7 @@ import subprocess
 from pathlib import Path
 
 from checkpoint_temporal_piano_routing import STAGED_PATHS
+from analyzer_source import read_analyzer_source
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -83,7 +84,7 @@ if group == "analyzer-reference":
     header = (ROOT / "src/analyzer.hpp").read_text()
     print("===== NoteTrackingState =====")
     print(block(header, "struct NoteTrackingState"))
-    source = (ROOT / "src/analyzer.cpp").read_text()
+    source = read_analyzer_source(ROOT).text
     for marker in ("void smooth_note_grid_envelope(", "void update_note_tracking_from_levels("):
         print(f"===== {marker} =====")
         print(block(source, marker))

@@ -3,6 +3,7 @@
 
 from pathlib import Path
 
+from analyzer_source import analyzer_source_reader
 
 SYMBOLS = (
     "tracked_bass_midi_",
@@ -16,7 +17,7 @@ SYMBOLS = (
 
 
 def main() -> int:
-    lines = Path("src/analyzer.cpp").read_text().splitlines()
+    lines = analyzer_source_reader().read_text().splitlines()
     for symbol in SYMBOLS:
         print(f"# {symbol}")
         hits = [index for index, line in enumerate(lines) if symbol in line]

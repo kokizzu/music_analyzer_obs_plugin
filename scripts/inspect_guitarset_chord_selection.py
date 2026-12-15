@@ -3,8 +3,9 @@
 
 from pathlib import Path
 
+from analyzer_source import analyzer_source_reader
 
-lines = Path("src/analyzer.cpp").read_text(encoding="utf-8").splitlines()
+lines = analyzer_source_reader().read_text(encoding="utf-8").splitlines()
 for start, end in ((16620, 16770), (17080, 17275)):
     print(f"--- {start}-{end} ---")
     for number in range(start, min(len(lines), end) + 1):

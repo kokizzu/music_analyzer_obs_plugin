@@ -5,8 +5,9 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from analyzer_source import analyzer_source_reader
 
-SOURCE = Path(__file__).resolve().parents[1] / "src" / "analyzer.cpp"
+SOURCE = analyzer_source_reader(Path(__file__).resolve().parents[1])
 
 
 def main() -> int:

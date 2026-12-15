@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 import shutil
 import subprocess
+from analyzer_source import read_analyzer_source
 from publish_next_detection import git,identity
 from routing_duration_baseline import ROOT,atomic_json,digest
 
@@ -15,6 +16,7 @@ def read(path):
 
 def build():
     identity()
+    primary_source=read_analyzer_source(ROOT,revision='HEAD')
     base=ROOT/'build/pitch_attack_display_native/381fe8745f049c1b'
     previous=read(base/'build.json')
     assert digest(base/'pair')==previous['binary_sha256']
@@ -25,6 +27,7 @@ def build():
     assert all(digest(ROOT/p)==h for p,h in support['inputs'].items())
     assets=['src/piano_attack_continuity.hpp','tests/piano_attack_continuity.cpp','scripts/replay_pitch_attack_continuity.py']
     inputs=dict(base_build_sha256=digest(base/'build.json'),source_tree=git('rev-parse','HEAD:src').strip(),
+        analyzer_source_sha256=primary_source.source_sha256,
         assets={p:digest(ROOT/p) for p in assets},support_sha256=digest(source_support),
         hypothesis='Strict first-hit seed, at most three 50 ms display hops, continuing current spectral/neural support, no analytical mutation or visible-row eviction')
     directory=ROOT/'build/pitch_attack_continuity_native'/hashlib.sha256(json.dumps(inputs,sort_keys=True).encode()).hexdigest()[:16]
@@ -40,7 +43,7 @@ def build():
         member='\trouting::DuplicateConsensus<kNoteProbeCount * 2> routing_duplicate_consensus_;'
         assert header.count(member)==1
         header=header.replace(member,member+'\n\tstd::unique_ptr<joint::AttackDisplayContinuity> attack_display_continuity_;',1)
-        cpp=(base/'src/analyzer.cpp').read_text().replace(old,flag).replace('#include "piano_attack_display.hpp"','#include "piano_attack_continuity.hpp"',1)
+        cpp=read_analyzer_source(base).text.replace(old,flag).replace('#include "piano_attack_display.hpp"','#include "piano_attack_continuity.hpp"',1)
         reset='void AnalysisEngine::reset_analysis_state()\n{'
         assert cpp.count(reset)==1
         cpp=cpp.replace(reset,reset+'\n\tif (attack_display_continuity_) attack_display_continuity_->reset();',1)

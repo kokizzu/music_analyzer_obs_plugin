@@ -9,6 +9,7 @@ from pathlib import Path
 import subprocess
 import tarfile
 import numpy as np
+from analyzer_source import materialize_expanded_analyzer,read_analyzer_source
 from evaluate_guitar_duplicate_model import lower_probability
 from piano_context_features import features
 from publish_next_detection import git,identity
@@ -21,10 +22,11 @@ def read(path):
 
 def build():
     identity()
+    primary_source=read_analyzer_source(ROOT,revision='HEAD')
     old=ROOT/'build/pitch_attack_envelope_native/9bf32267d49cc8fb/build.json'
     objects=read(old)['inputs']['objects']
     assert all(digest(ROOT/p)==h for p,h in objects.items())
-    inputs=dict(source_tree=git('rev-parse','HEAD:src').strip(),objects=objects,
+    inputs=dict(source_tree=git('rev-parse','HEAD:src').strip(),analyzer_source_sha256=primary_source.source_sha256,objects=objects,
         assets={p:digest(ROOT/p) for p in ('tests/piano_context_pcm.cpp','tests/pitch_primary_replay.cpp','scripts/build_pitch_heldout_tools.py')})
     directory=ROOT/'build/pitch_heldout_tools'/hashlib.sha256(json.dumps(inputs,sort_keys=True).encode()).hexdigest()[:16]
     directory.mkdir(parents=True,exist_ok=True)
@@ -39,6 +41,7 @@ def build():
                 if entry.isfile():
                     target=directory/entry.name;target.parent.mkdir(parents=True,exist_ok=True)
                     target.write_bytes(stream.extractfile(entry).read())
+        materialize_expanded_analyzer(directory,primary_source)
         include=['-I'+str(directory/'src'),'-I'+str(ROOT/'build/onnxruntime-linux-x64-1.29.0/include'),
                  '-I'+str(ROOT/'build/routing_duration_primary/02001c66f49dc729/third_party/beat_and_tempo_tracking')]
         subprocess.run(['g++','-O2','-std=c++17',*include,str(ROOT/'tests/piano_context_pcm.cpp'),'-o',str(directory/'features')],check=True)

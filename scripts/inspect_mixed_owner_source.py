@@ -3,10 +3,11 @@
 
 from pathlib import Path
 
+from analyzer_source import analyzer_source_reader
 
 def main() -> int:
     root = Path(__file__).resolve().parents[1]
-    source = root / "src" / "analyzer.cpp"
+    source = analyzer_source_reader(root)
     lines = source.read_text(encoding="utf-8").splitlines()
     names = ("choose_full_mix_owner", "build_full_mix_ownership")
     for name in names:

@@ -4,6 +4,8 @@
 import sys
 from pathlib import Path
 
+from analyzer_source import read_analyzer_source
+
 
 def main() -> int:
     if len(sys.argv) != 3:
@@ -11,7 +13,8 @@ def main() -> int:
     start, end = (int(value) for value in sys.argv[1:])
     if start < 1 or end < start:
         raise SystemExit("invalid source range")
-    lines = Path("src/analyzer.cpp").read_text().splitlines()
+    root = Path(__file__).resolve().parents[1]
+    lines = read_analyzer_source(root).text.splitlines()
     for number in range(start, min(end, len(lines)) + 1):
         print(f"{number}: {lines[number - 1]}")
     return 0

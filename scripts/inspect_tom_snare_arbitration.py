@@ -4,12 +4,14 @@
 from __future__ import annotations
 
 from pathlib import Path
+
+from analyzer_source import analyzer_source_reader
 import re
 
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts/analyze_tom_snare_primary.py"
-SOURCE = ROOT / "src/analyzer.cpp"
+SOURCE = analyzer_source_reader(ROOT)
 TERMS = ("tom_snare_level", "tom_snare_band", "tom_snare_trigger", "tom_snare_shape", "tom_snare_body")
 
 

@@ -3,6 +3,7 @@
 
 from pathlib import Path
 
+from analyzer_source import analyzer_source_reader
 
 def print_matches(path: Path, marker: str, context: int) -> None:
     lines = path.read_text(encoding="utf-8").splitlines()
@@ -20,8 +21,9 @@ def print_matches(path: Path, marker: str, context: int) -> None:
 
 def main() -> int:
     print_matches(Path("tests/analyzer_cases.cpp"), "Cdim", 10)
-    print_matches(Path("src/analyzer.cpp"), "allow_extensions", 14)
-    print_matches(Path("src/analyzer.cpp"), "simplify_weak_extensions", 14)
+    analyzer = analyzer_source_reader()
+    print_matches(analyzer, "allow_extensions", 14)
+    print_matches(analyzer, "simplify_weak_extensions", 14)
     return 0
 
 

@@ -5,8 +5,9 @@ from __future__ import annotations
 
 import pathlib
 
+from analyzer_source import analyzer_source_reader
 
-SOURCE = pathlib.Path("src/analyzer.cpp")
+SOURCE = analyzer_source_reader()
 START = 10530
 END = 10680
 

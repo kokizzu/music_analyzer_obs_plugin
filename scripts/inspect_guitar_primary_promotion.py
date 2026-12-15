@@ -5,9 +5,11 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from analyzer_source import analyzer_source_reader
+
 
 ROOT = Path(__file__).resolve().parent.parent
-PATH = ROOT / "src/analyzer.cpp"
+PATH = analyzer_source_reader(ROOT)
 NAMES = (
     "float plain_guitar_component_primary_score(",
     "void promote_supported_plain_guitar_primary(",

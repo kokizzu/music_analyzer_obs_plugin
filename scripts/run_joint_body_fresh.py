@@ -16,6 +16,7 @@ from midi_sustain_reference import read_intervals
 from publish_next_detection import git
 from routing_duration_baseline import ROOT, atomic_json, digest
 from routing_duration_score import merge, score
+from analyzer_source import read_analyzer_source
 
 
 def read(path):
@@ -68,8 +69,8 @@ def main():
         primary = ROOT / 'build/routing_consensus_rollout/682b938120772cd4'
         rollout = read(primary / 'report.json')
         assert digest(primary / 'replay') == rollout['binary_sha256']
-        for name in ('analyzer.cpp', 'analyzer.hpp'):
-            assert git('show', 'HEAD:src/' + name) == (primary / 'src' / name).read_text()
+        assert read_analyzer_source(ROOT, revision='HEAD').text == (primary / 'src/analyzer.cpp').read_text()
+        assert git('show', 'HEAD:src/analyzer.hpp') == (primary / 'src/analyzer.hpp').read_text()
         frozen = dict(build=str(build_path.relative_to(ROOT)), build_sha256=digest(build_path), phases=phases,
                       script_sha256=digest(Path(__file__)), selection=selection, manifest_sha256=digest(manifest),
                       primary_binary_sha256=digest(primary / 'replay'), source_cpp_sha256=digest(primary / 'src/analyzer.cpp'),

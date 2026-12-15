@@ -3,8 +3,9 @@
 
 from pathlib import Path
 
+from analyzer_source import analyzer_source_reader
 
-SOURCE = Path("src/analyzer.cpp")
+SOURCE = analyzer_source_reader()
 RANGES = ((37525, 37620),)
 NEEDLES = (
     "clear_guitar_residue",

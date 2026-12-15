@@ -6,6 +6,7 @@ from pathlib import Path
 import shutil
 import subprocess
 
+from analyzer_source import materialize_expanded_analyzer, read_analyzer_source
 from publish_next_detection import git, identity
 from routing_duration_baseline import ROOT, atomic_json, digest
 
@@ -16,8 +17,9 @@ def main():
     source = json.loads((base / 'build.json').read_text())
     assert digest(base / 'src/analyzer.cpp') == source['cpp_sha256']
     assert digest(base / 'src/analyzer.hpp') == source['hpp_sha256']
-    current_cpp = git('show', 'HEAD:src/analyzer.cpp')
-    assert current_cpp == (ROOT / 'build/routing_consensus_rollout/682b938120772cd4/src/analyzer.cpp').read_text()
+    current_cpp = read_analyzer_source(ROOT, revision='HEAD').text
+    rollout_root = ROOT / 'build/routing_consensus_rollout/682b938120772cd4'
+    assert current_cpp == read_analyzer_source(rollout_root).text
     inputs = dict(base_sha256=digest(base / 'build.json'), script_sha256=digest(Path(__file__)),
                   assets={p: digest(ROOT / p) for p in ('src/joint_grace_body.hpp', 'tests/joint_body_pair.cpp')},
                   training_rule='Pre-existing stable-body: best Keyboard score plus .01 ownership; no profile, stability>=.75, onset<=.1, decay<=.15',
@@ -30,6 +32,8 @@ def main():
         assert state['inputs'] == inputs and digest(directory / 'pair') == state['binary_sha256']
     else:
         shutil.copytree(base / 'src', directory / 'src', dirs_exist_ok=True)
+        primary_source = read_analyzer_source(directory)
+        materialize_expanded_analyzer(directory, primary_source)
         shutil.copy2(ROOT / 'src/joint_grace_body.hpp', directory / 'src/joint_grace_body.hpp')
         cpp = (directory / 'src/analyzer.cpp').read_text().replace('experimental_joint_grace', 'experimental_joint_body')
         header = (directory / 'src/analyzer.hpp').read_text().replace('experimental_joint_grace', 'experimental_joint_body')

@@ -3,8 +3,9 @@
 
 from pathlib import Path
 
+from analyzer_source import analyzer_source_reader
 
-SOURCE = Path("src/analyzer.cpp")
+SOURCE = analyzer_source_reader()
 SECTIONS = (
     ("void smooth_note_grid_envelope(", 82),
     ("void set_instrument_note_set(", 155),

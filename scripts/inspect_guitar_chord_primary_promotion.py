@@ -3,9 +3,10 @@
 
 from pathlib import Path
 
+from analyzer_source import analyzer_source_reader
 
 ROOT = Path(__file__).resolve().parents[1]
-SOURCE = ROOT / "src/analyzer.cpp"
+SOURCE = analyzer_source_reader(ROOT)
 MARKERS = (
     "same_root_extension",
     "primary_chord",

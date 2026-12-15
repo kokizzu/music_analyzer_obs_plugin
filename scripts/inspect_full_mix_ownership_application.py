@@ -5,8 +5,9 @@ from __future__ import annotations
 
 import pathlib
 
+from analyzer_source import analyzer_source_reader
 
-SOURCE = pathlib.Path("src/analyzer.cpp")
+SOURCE = analyzer_source_reader()
 TERMS = ("best_same_midi_vocal_shadow_debug", "vocal_shadow", "full_mix_display_mirror_supported")
 
 

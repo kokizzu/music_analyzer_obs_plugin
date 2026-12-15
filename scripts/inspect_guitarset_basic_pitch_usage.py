@@ -5,8 +5,9 @@ from __future__ import annotations
 
 import pathlib
 
+from analyzer_source import analyzer_source_reader
 
-FILES = (pathlib.Path("tests/analyzer_guitarset.cpp"), pathlib.Path("src/analyzer.cpp"), pathlib.Path("src/analyzer.hpp"))
+FILES = (pathlib.Path("tests/analyzer_guitarset.cpp"), analyzer_source_reader(), pathlib.Path("src/analyzer.hpp"))
 TERMS = ("basic_pitch", "onnx", "model_path", "enable_basic")
 
 

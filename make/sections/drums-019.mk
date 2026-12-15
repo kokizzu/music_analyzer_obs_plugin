@@ -97,7 +97,7 @@ report-drum-tom-body-snare-tie-tom: build/analyzer_drum_samples
 report-drum-tom-body-snare-tie-snare: build/analyzer_drum_samples
 	DRUM_RULE_HIT_CATEGORY=snare python3 scripts/report_drum_rule_hits.py
 
-report-drum-classifier-source:
+report-drum-classifier-source: scripts/report_drum_classifier_source.py scripts/analyzer_source.py $(ANALYZER_SOURCE_INPUTS)
 	python3 scripts/report_drum_classifier_source.py
 
 report-spread-rim-ride-hihat-collisions: build/drum_spread_exact_attribute_rows_rim.tsv

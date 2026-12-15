@@ -10,13 +10,16 @@ import subprocess
 from measure_routing_consensus import load_build
 from publish_next_detection import git, identity
 from routing_duration_baseline import ROOT, atomic_json, digest
+from analyzer_source import read_analyzer_source
 
 
 def main():
     identity()
     build_path, build = load_build()
     for suffix in ('cpp', 'hpp'):
-        assert hashlib.sha256(git('show', 'HEAD:src/analyzer.' + suffix).encode()).hexdigest() == build['inputs']['primary_' + suffix + '_sha256']
+        source_hash = (read_analyzer_source(ROOT, revision='HEAD').expanded_sha256 if suffix == 'cpp'
+                       else hashlib.sha256(git('show', 'HEAD:src/analyzer.hpp').encode()).hexdigest())
+        assert source_hash == build['inputs']['primary_' + suffix + '_sha256']
     header = (build_path.parent / 'src/analyzer.hpp').read_text()
     assert header.count('\tbool native_piano_duplicate_consensus = false;') == 1
     header = header.replace('\tbool native_piano_duplicate_consensus = false;', '\tbool native_piano_duplicate_consensus = true;', 1)

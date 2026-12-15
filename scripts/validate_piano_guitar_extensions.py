@@ -11,6 +11,7 @@ import sys
 import wave
 
 from publish_next_detection import git, identity
+from analyzer_source import read_analyzer_source
 from routing_duration_baseline import ROOT, atomic_json, digest
 
 
@@ -85,7 +86,7 @@ def main():
     assert all(digest(ROOT / p) == value for p, value in build['inputs']['assets'].items())
     # This validates exactly the published implementation, not the dirty local
     # analyzer or a silently changed experimental source tree.
-    assert hashlib.sha256(git('show', 'HEAD:src/analyzer.cpp').encode()).hexdigest() == build['cpp_sha256']
+    assert read_analyzer_source(ROOT, revision='HEAD').expanded_sha256 == build['cpp_sha256']
     assert hashlib.sha256(git('show', 'HEAD:src/analyzer.hpp').encode()).hexdigest() == build['hpp_sha256']
     cases = selection(args.mode)[args.shard::args.shards]
     inputs = dict(build_sha256=digest(build_path), script_sha256=digest(Path(__file__)), cases=cases,

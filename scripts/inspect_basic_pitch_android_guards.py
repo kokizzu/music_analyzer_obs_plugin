@@ -5,11 +5,12 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from analyzer_source import analyzer_source_reader
 
 SOURCES = (
     Path("src/basic_pitch_onnx_runtime.cpp"),
     Path("src/basic_pitch_onnx_worker.cpp"),
-    Path("src/analyzer.cpp"),
+    analyzer_source_reader(),
 )
 TERMS = ("#if", "#ifdef", "#ifndef", "ONNX", "BasicPitchOnnxWorker", "__ANDROID__")
 

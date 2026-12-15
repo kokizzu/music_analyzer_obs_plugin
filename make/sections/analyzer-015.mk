@@ -142,7 +142,7 @@ report-full-mix-vocal-failures: scripts/report_full_mix_vocal_failures.py
 	python3 scripts/report_full_mix_vocal_failures.py
 
 .PHONY: inspect-vocal-display-source
-inspect-vocal-display-source: scripts/inspect_vocal_display_source.py
+inspect-vocal-display-source: scripts/inspect_vocal_display_source.py scripts/analyzer_source.py $(ANALYZER_SOURCE_INPUTS)
 	python3 scripts/inspect_vocal_display_source.py
 
 .PHONY: report-real-note-fixture-inventory

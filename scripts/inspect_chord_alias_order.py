@@ -6,9 +6,11 @@ from __future__ import annotations
 from pathlib import Path
 import re
 
+from analyzer_source import analyzer_source_reader
+
 
 ROOT = Path(__file__).resolve().parent.parent
-PATH = ROOT / "src/analyzer.cpp"
+PATH = analyzer_source_reader(ROOT)
 PATTERN = re.compile(r"(alias|merge|append|stronger).*(chord|label)|(chord|label).*(alias|merge|append|stronger)", re.I)
 
 

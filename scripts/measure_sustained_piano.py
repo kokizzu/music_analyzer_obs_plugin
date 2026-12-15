@@ -11,6 +11,7 @@ import wave
 
 from midi_sustain_reference import read_intervals
 from measure_sustained_analyzer import summarize
+from analyzer_source import read_analyzer_source
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -48,9 +49,11 @@ def main():
     with manifest.open() as stream:
         row = next(csv.DictReader(stream))
     wav, midi = fixture / row["audio_filename"], fixture / row["midi_filename"]
-    paths = [wav, midi, manifest, ROOT / "src/analyzer.cpp", ROOT / "src/analyzer.hpp",
+    source_files = read_analyzer_source(ROOT).file_sha256
+    paths = [wav, midi, manifest, ROOT / "src/analyzer.hpp",
              ROOT / "build/analyzer_sustained", Path(__file__),
              ROOT / "scripts/midi_sustain_reference.py", ROOT / "scripts/measure_sustained_analyzer.py"]
+    paths.extend(ROOT / relative for relative in source_files)
     signatures = {str(p.relative_to(ROOT)): digest(p) for p in paths}
     key = hashlib.sha256(json.dumps(signatures, sort_keys=True).encode()).hexdigest()[:12]
     directory = ROOT / "build/sustained_piano" / key

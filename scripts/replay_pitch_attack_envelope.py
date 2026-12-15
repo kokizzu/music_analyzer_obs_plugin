@@ -13,6 +13,7 @@ import shutil
 import subprocess
 import tarfile
 import numpy as np
+from analyzer_source import materialize_expanded_analyzer,read_analyzer_source
 from evaluate_guitar_duplicate_model import lower_probability
 from joint_pitch_reference import fit
 from piano_context_features import features
@@ -28,11 +29,13 @@ def read(path):
 
 def build():
     identity()
+    primary_source=read_analyzer_source(ROOT,revision='HEAD')
     assets=['tests/joint_grace_pair.cpp','tests/note_grid_comparison.hpp','tests/pitch_attack_replay_support.hpp']
     objects=ROOT/'build/routing_duration_primary/02001c66f49dc729'
     object_paths=[objects/(name+'.o') for name in ('BTT','DFT','Filter','STFT','Statistics','fastsin',
                   'basic_pitch_onnx_worker','basic_pitch_onnx_runtime','basic_pitch_onnx_decoder','basic_pitch_pcm_history')]
-    inputs=dict(source_tree=git('rev-parse','HEAD:src').strip(),script_sha256=digest(Path(__file__)),
+    inputs=dict(source_tree=git('rev-parse','HEAD:src').strip(),analyzer_source_sha256=primary_source.source_sha256,
+        script_sha256=digest(Path(__file__)),
         assets={p:digest(ROOT/p) for p in assets},objects={str(p.relative_to(ROOT)):digest(p) for p in object_paths},
         hypothesis='Audio-supported immediate confirmation; existing native envelope and downstream processing unchanged')
     directory=ROOT/'build/pitch_attack_envelope_native'/hashlib.sha256(json.dumps(inputs,sort_keys=True).encode()).hexdigest()[:16]
@@ -49,6 +52,7 @@ def build():
                     target=directory/member.name
                     target.parent.mkdir(parents=True,exist_ok=True)
                     target.write_bytes(stream.extractfile(member).read())
+        materialize_expanded_analyzer(directory,primary_source)
         header=directory/'src/analyzer.hpp'
         text=header.read_text()
         anchor='\tbool native_piano_duplicate_consensus = true;'

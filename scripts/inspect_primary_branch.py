@@ -5,12 +5,15 @@ import re
 import subprocess
 from pathlib import Path
 
+from analyzer_source import read_analyzer_source
+
 
 def git(*args):
     return subprocess.run(["git", *args], text=True, capture_output=True, timeout=60)
 
 
 def main():
+    root = Path(__file__).resolve().parents[1]
     branch = git("branch", "--show-current").stdout.strip()
     upstream = git("rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}")
     status = git("status", "--porcelain=v1")
@@ -25,12 +28,13 @@ def main():
                                error=result.stderr.strip() if result.returncode else None)
     header = git("show", "HEAD:src/analyzer.hpp").stdout
     # Plain review copies, never a branch or worktree; preserve local edits.
-    review = Path("build/primary_detection_review")
+    review = root / "build/primary_detection_review"
     review.mkdir(parents=True, exist_ok=True)
-    for name in ("analyzer.hpp", "analyzer.cpp"):
+    for name in ("analyzer.hpp",):
         result = git("show", "HEAD:src/" + name)
         assert result.returncode == 0
         (review / name).write_text(result.stdout)
+    (review / "analyzer.cpp").write_text(read_analyzer_source(root, revision="HEAD").text)
     capabilities = {name: name in header for name in ("resolve_analysis_window_samples", "vocal_notes", "other_notes", "global_chord", "experimental_pcm_tempo_correction",
                     "FullMixDebugCandidate", "onset_strength", "decay_rate", "pitch_stability", "simultaneous_onset",
                     "vocal_tone_profile_supported", "local_noise_level", "harmonic_ratios", "ownership_confidence")}

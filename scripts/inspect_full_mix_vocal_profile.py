@@ -3,8 +3,9 @@
 
 from pathlib import Path
 
+from analyzer_source import analyzer_source_reader
 
-SOURCE = Path(__file__).resolve().parents[1] / "src/analyzer.cpp"
+SOURCE = analyzer_source_reader(Path(__file__).resolve().parents[1])
 NAMES = ("full_mix_vocal_profile_supported", "measured_full_mix_sustained_voice_profile",
          "full_mix_polyphonic_vocal_profile_supported")
 

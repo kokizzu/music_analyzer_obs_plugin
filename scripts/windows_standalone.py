@@ -64,13 +64,14 @@ def build():
             subprocess.run(list(map(str,args)), cwd=ROOT, stdout=log, stderr=subprocess.STDOUT, check=True)
         sources = list((ROOT/'third_party/beat_and_tempo_tracking/src').glob('*.c'))
         sources += [ROOT/'src'/n for n in ['analyzer.cpp','visualizer_renderer.cpp','basic_pitch_onnx_runtime.cpp','basic_pitch_onnx_decoder.cpp','basic_pitch_onnx_worker.cpp','basic_pitch_pcm_history.cpp','fret_control.cpp','windows_hardware_control.cpp']]
+        analyzer_modules = [ROOT/'src/analyzer_source_manifest.json', *sorted((ROOT/'src').glob('analyzer_*.inc'))]
         for src in sources:
             obj = BUILD/(src.stem+'.o')
             print('Compiling',src.name,flush=True)
             flags = ['-Drandom=rand'] if src.suffix=='.c' else ['-std=c++17']
             stamp = obj.with_suffix('.command')
             command = [cc if src.suffix=='.c' else cxx, *common, *flags, '-c',str(src),'-o',str(obj)]
-            signature = json.dumps(command) + ''.join(hashlib.sha256(p.read_bytes()).hexdigest() for p in [src, *sorted((ROOT/'src').glob('*.hpp'))])
+            signature = json.dumps(command) + ''.join(hashlib.sha256(p.read_bytes()).hexdigest() for p in [src, *sorted((ROOT/'src').glob('*.hpp')), *analyzer_modules])
             if not obj.exists() or not stamp.exists() or read_makefile(stamp) != signature:
                 run(command)
                 stamp.write_text(signature)

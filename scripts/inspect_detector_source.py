@@ -4,6 +4,8 @@
 import argparse
 from pathlib import Path
 
+from analyzer_source import analyzer_source_reader
+
 
 def main() -> None:
     parser = argparse.ArgumentParser()
@@ -11,7 +13,7 @@ def main() -> None:
     parser.add_argument("--context", type=int, default=3)
     args = parser.parse_args()
 
-    source = Path(__file__).resolve().parents[1] / "src" / "analyzer.cpp"
+    source = analyzer_source_reader(Path(__file__).resolve().parents[1])
     lines = source.read_text(encoding="utf-8").splitlines()
     term = args.term.lower()
     emitted: set[int] = set()

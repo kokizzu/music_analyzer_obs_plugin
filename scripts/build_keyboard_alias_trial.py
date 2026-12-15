@@ -8,6 +8,7 @@ from pathlib import Path
 import subprocess
 import tarfile
 
+from analyzer_source import materialize_expanded_analyzer, read_analyzer_source
 from publish_next_detection import git, identity
 from routing_duration_baseline import ROOT, atomic_json, digest
 
@@ -93,7 +94,10 @@ def main():
                'basic_pitch_onnx_worker', 'basic_pitch_onnx_runtime', 'basic_pitch_onnx_decoder', 'basic_pitch_pcm_history')]
     sdk = list((ROOT / 'build').glob('onnxruntime-*/include/onnxruntime_c_api.h'))
     assert len(sdk) == 1
-    inputs = dict(source_tree=git('rev-parse', 'HEAD:src').strip(), assets={p: digest(ROOT / p) for p in assets},
+    primary_source = read_analyzer_source(ROOT, revision='HEAD')
+    inputs = dict(source_tree=git('rev-parse', 'HEAD:src').strip(),
+                  analyzer_source_sha256=primary_source.source_sha256,
+                  assets={p: digest(ROOT / p) for p in assets},
                   compiler=subprocess.run(['g++', '--version'], text=True, capture_output=True, check=True).stdout.splitlines()[0],
                   sdk_headers={p.name: digest(p) for p in sorted(sdk[0].parent.glob('*.h'))},
                   objects={str(p.relative_to(ROOT)): digest(p) for p in objects}, script_sha256=digest(Path(__file__)),
@@ -109,10 +113,11 @@ def main():
         archive = subprocess.run(['git', 'archive', 'HEAD', 'src'], cwd=ROOT, capture_output=True, check=True).stdout
         with tarfile.open(fileobj=io.BytesIO(archive)) as stream:
             stream.extractall(directory, filter='data')
+        materialize_expanded_analyzer(directory, primary_source)
         transform = low_fundamental_sources if args.low_fundamental else candidate_sources
         if args.coherence:
             from low_keyboard_coherence_trial import candidate_sources as transform
-        cpp, header = transform(git('show', 'HEAD:src/analyzer.cpp'), git('show', 'HEAD:src/analyzer.hpp'))
+        cpp, header = transform(primary_source.text, git('show', 'HEAD:src/analyzer.hpp'))
         (directory / 'src/analyzer.cpp').write_text(cpp)
         (directory / 'src/analyzer.hpp').write_text(header)
         if args.coherence:

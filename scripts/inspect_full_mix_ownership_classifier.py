@@ -3,8 +3,9 @@
 
 from pathlib import Path
 
+from analyzer_source import analyzer_source_reader
 
-source = Path("src/analyzer.cpp")
+source = analyzer_source_reader()
 lines = source.read_text(encoding="utf-8").splitlines()
 needles = (
     "ownership_scores.fill",

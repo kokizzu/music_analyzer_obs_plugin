@@ -11,6 +11,7 @@ import subprocess
 import tarfile
 import argparse
 
+from analyzer_source import materialize_expanded_analyzer, read_analyzer_source
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -28,7 +29,7 @@ def main():
     args = parser.parse_args()
     asset = ROOT / 'src/experimental_keyboard_voice_hook.inc'
     if args.freeze_hook:
-        local = (ROOT / 'src/analyzer.cpp').read_text()
+        local = read_analyzer_source(ROOT).text
         start = '\tif (mixed_source && vocal_enabled && settings.experimental_keyboard_voice_suppression) {'
         assert local.count(start) == 1
         hook = local[local.index(start):].split('\n#if defined(MAO_ENABLE_BASIC_PITCH)', 1)[0]
@@ -39,7 +40,8 @@ def main():
         return
     head = git('rev-parse', 'HEAD').decode().strip()
     hook = asset.read_text()
-    original = git('show', 'HEAD:src/analyzer.cpp').decode()
+    primary_source = read_analyzer_source(ROOT, revision='HEAD')
+    original = primary_source.text
     header = git('show', 'HEAD:src/analyzer.hpp').decode()
     assert 'experimental_keyboard_voice_suppression' not in original + header
     anchor = '\n\t// Keep the expensive high-tempo hypothesis outside the phase path.'
@@ -49,7 +51,8 @@ def main():
     setting = '\tint tempo_debug_probe_bpm = 0;'
     assert header.count(setting) == 1
     candidate_header = header.replace(setting, setting + '\n\t// Experimental native spectral verification; disabled pending broader evidence.\n\tbool experimental_keyboard_voice_suppression = false;', 1)
-    signatures = dict(head=head, hook_sha256=hashlib.sha256(hook.encode()).hexdigest(),
+    signatures = dict(head=head, analyzer_source_sha256=primary_source.source_sha256,
+                      hook_sha256=hashlib.sha256(hook.encode()).hexdigest(),
                       script_sha256=digest(Path(__file__)))
     runtime_headers = list((ROOT / 'build').glob('onnxruntime-*/include/onnxruntime_c_api.h'))
     assert len(runtime_headers) == 1, 'Need one existing local ONNX Runtime SDK; no download is performed'
@@ -61,6 +64,7 @@ def main():
         archive = git('archive', 'HEAD', 'src', 'tests', 'third_party')
         with tarfile.open(fileobj=io.BytesIO(archive)) as stream:
             stream.extractall(directory, filter='data')
+    materialize_expanded_analyzer(directory, primary_source)
     (directory / 'src/analyzer.cpp').write_text(candidate)
     (directory / 'src/analyzer.hpp').write_text(candidate_header)
     for name in ('native_keyboard_voice_pair.cpp', 'non_tempo_snapshot.hpp'):

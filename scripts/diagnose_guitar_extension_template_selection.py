@@ -3,10 +3,12 @@
 
 from pathlib import Path
 
+from analyzer_source import analyzer_source_reader
+
 
 ROOT = Path(__file__).resolve().parents[1]
 TESTS = ROOT / "tests/analyzer_cases.cpp"
-ANALYZER = ROOT / "src/analyzer.cpp"
+ANALYZER = analyzer_source_reader(ROOT)
 CMAKE = ROOT / "CMakeLists.txt"
 
 

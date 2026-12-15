@@ -67,7 +67,7 @@ summarize-drum-primary-routes: $(BUILD_DIR)/drum_primary_miss_attribute_rows.tsv
 	$(PYTHON) scripts/summarize_drum_primary_routes.py "$(BUILD_DIR)/drum_primary_miss_attribute_rows.tsv"
 
 .PHONY: inspect-analyzer-ride-hihat
-inspect-analyzer-ride-hihat: scripts/inspect_analyzer_section.py src/analyzer.cpp
+inspect-analyzer-ride-hihat: scripts/inspect_analyzer_section.py scripts/analyzer_source.py src/analyzer.cpp $(ANALYZER_SOURCE_INPUTS)
 	$(PYTHON) scripts/inspect_analyzer_section.py --topic "ride_hihat"
 
 .PHONY: inspect-fret-zealot
@@ -143,7 +143,7 @@ analyze-tom-snare-primary: $(BUILD_DIR)/drum_primary_miss_attribute_rows.tsv scr
 	$(PYTHON) scripts/analyze_tom_snare_primary.py
 
 .PHONY: inspect-analyzer-tom-snare
-inspect-analyzer-tom-snare: scripts/inspect_analyzer_section.py src/analyzer.cpp
+inspect-analyzer-tom-snare: scripts/inspect_analyzer_section.py scripts/analyzer_source.py src/analyzer.cpp $(ANALYZER_SOURCE_INPUTS)
 	$(PYTHON) scripts/inspect_analyzer_section.py --topic "tom_from_snare_primary_recovery"
 
 .PHONY: analyze-hihat-none
@@ -155,15 +155,15 @@ inspect-drum-debug-flags: scripts/inspect_analyzer_section.py src/analyzer.hpp
 	$(PYTHON) scripts/inspect_analyzer_section.py --source src/analyzer.hpp --topic "DrumDebug"
 
 .PHONY: inspect-analyzer-hihat-activation
-inspect-analyzer-hihat-activation: scripts/inspect_analyzer_section.py src/analyzer.cpp
+inspect-analyzer-hihat-activation: scripts/inspect_analyzer_section.py scripts/analyzer_source.py src/analyzer.cpp $(ANALYZER_SOURCE_INPUTS)
 	$(PYTHON) scripts/inspect_analyzer_section.py --topic "drum_level_[HiHat] ="
 
 .PHONY: inspect-analyzer-hihat-caps
-inspect-analyzer-hihat-caps: scripts/inspect_analyzer_section.py src/analyzer.cpp
+inspect-analyzer-hihat-caps: scripts/inspect_analyzer_section.py scripts/analyzer_source.py src/analyzer.cpp $(ANALYZER_SOURCE_INPUTS)
 	$(PYTHON) scripts/inspect_analyzer_section.py --topic "cap_drum_level(HiHat"
 
 .PHONY: inspect-analyzer-drum-activation-block
-inspect-analyzer-drum-activation-block: scripts/inspect_source_range.py src/analyzer.cpp
+inspect-analyzer-drum-activation-block: scripts/inspect_source_range.py scripts/analyzer_source.py src/analyzer.cpp $(ANALYZER_SOURCE_INPUTS)
 	$(PYTHON) scripts/inspect_source_range.py src/analyzer.cpp 31700 32200
 
 .PHONY: inspect-analyzer-drum-transient

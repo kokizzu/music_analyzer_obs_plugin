@@ -56,11 +56,11 @@ report-full-mix-piano-attributes-sample: build/analyzer_real_note_samples script
 	python3 scripts/report_full_mix_bass_attributes.py piano --shard-count=16
 
 .PHONY: inspect-full-mix-electric-piano-source
-inspect-full-mix-electric-piano-source: scripts/inspect_analyzer_section.py
+inspect-full-mix-electric-piano-source: scripts/inspect_analyzer_section.py scripts/analyzer_source.py $(ANALYZER_SOURCE_INPUTS)
 	python3 scripts/inspect_analyzer_section.py --source src/analyzer.cpp --topic "measured_other_owned_electric_piano_supported"
 
 .PHONY: inspect-full-mix-visual-boost-source
-inspect-full-mix-visual-boost-source: scripts/inspect_analyzer_section.py
+inspect-full-mix-visual-boost-source: scripts/inspect_analyzer_section.py scripts/analyzer_source.py $(ANALYZER_SOURCE_INPUTS)
 	python3 scripts/inspect_analyzer_section.py --source src/analyzer.cpp --topic "boost_existing"
 
 .PHONY: inspect-note-grid-source
@@ -68,15 +68,15 @@ inspect-note-grid-source: scripts/inspect_analyzer_section.py
 	python3 scripts/inspect_analyzer_section.py --source src/analyzer.hpp --topic "NoteGrid"
 
 .PHONY: inspect-low-electronic-keyboard-source
-inspect-low-electronic-keyboard-source: scripts/inspect_analyzer_section.py
+inspect-low-electronic-keyboard-source: scripts/inspect_analyzer_section.py scripts/analyzer_source.py $(ANALYZER_SOURCE_INPUTS)
 	python3 scripts/inspect_analyzer_section.py --source src/analyzer.cpp --topic "low_electronic"
 
 .PHONY: inspect-low-keyboard-restore-source
-inspect-low-keyboard-restore-source: scripts/inspect_analyzer_section.py
+inspect-low-keyboard-restore-source: scripts/inspect_analyzer_section.py scripts/analyzer_source.py $(ANALYZER_SOURCE_INPUTS)
 	python3 scripts/inspect_analyzer_section.py --source src/analyzer.cpp --topic "restore_full_mix_low_keyboard"
 
 .PHONY: inspect-diminished-chord-source
-inspect-diminished-chord-source: scripts/inspect_analyzer_section.py
+inspect-diminished-chord-source: scripts/inspect_analyzer_section.py scripts/analyzer_source.py $(ANALYZER_SOURCE_INPUTS)
 	python3 scripts/inspect_analyzer_section.py --source src/analyzer.cpp --topic "diminished"
 
 .PHONY: inspect-urmp-chord-report
@@ -92,11 +92,11 @@ report-urmp-chord-attributes-cached: scripts/report_urmp_chord_attributes.py
 	python3 scripts/report_urmp_chord_attributes.py
 
 .PHONY: inspect-global-chord-state-source
-inspect-global-chord-state-source: scripts/inspect_analyzer_section.py
+inspect-global-chord-state-source: scripts/inspect_analyzer_section.py scripts/analyzer_source.py $(ANALYZER_SOURCE_INPUTS)
 	python3 scripts/inspect_analyzer_section.py --source src/analyzer.cpp --topic "snapshot.global_chord"
 
 .PHONY: inspect-stabilize-chord-source
-inspect-stabilize-chord-source: scripts/inspect_analyzer_section.py
+inspect-stabilize-chord-source: scripts/inspect_analyzer_section.py scripts/analyzer_source.py $(ANALYZER_SOURCE_INPUTS)
 	python3 scripts/inspect_analyzer_section.py --source src/analyzer.cpp --topic "stabilize_chord"
 
 .PHONY: inspect-stabilize-chord-body
@@ -104,7 +104,7 @@ inspect-stabilize-chord-body: scripts/inspect_stabilize_chord_source.py
 	python3 scripts/inspect_stabilize_chord_source.py
 
 .PHONY: inspect-chord-timing-source
-inspect-chord-timing-source: scripts/inspect_analyzer_section.py
+inspect-chord-timing-source: scripts/inspect_analyzer_section.py scripts/analyzer_source.py $(ANALYZER_SOURCE_INPUTS)
 	python3 scripts/inspect_analyzer_section.py --source src/analyzer.cpp --topic "kChordHoldSeconds"
 
 .PHONY: inspect-chord-temporal-tests

@@ -9,6 +9,7 @@ from pathlib import Path
 import subprocess
 import tarfile
 
+from analyzer_source import materialize_expanded_analyzer, read_analyzer_source
 from audit_keyboard_recovery import coverage
 from midi_sustain_reference import read_intervals
 from publish_next_detection import git, identity
@@ -18,13 +19,14 @@ from routing_duration_score import merge
 
 def build():
     identity()
+    primary_source = read_analyzer_source(ROOT, revision='HEAD')
     baseline = ROOT / 'build/routing_duration_primary/02001c66f49dc729'
-    cpp = git('show', 'HEAD:src/analyzer.cpp')
+    cpp = primary_source.text
     objects = [baseline / (name + '.o') for name in ('BTT', 'DFT', 'Filter', 'STFT', 'Statistics', 'fastsin',
                'basic_pitch_onnx_worker', 'basic_pitch_onnx_runtime', 'basic_pitch_onnx_decoder', 'basic_pitch_pcm_history')]
     sdk = list((ROOT / 'build').glob('onnxruntime-*/include/onnxruntime_c_api.h'))
     assert len(sdk) == 1
-    inputs = dict(source_tree=git('rev-parse', 'HEAD:src').strip(),
+    inputs = dict(source_tree=git('rev-parse', 'HEAD:src').strip(), analyzer_source_sha256=primary_source.source_sha256,
                   assets={p: digest(ROOT / p) for p in ('tests/primary_duration_trace.cpp', 'tests/primary_duration_trace.hpp')},
                   objects={str(p.relative_to(ROOT)): digest(p) for p in objects},
                   sdk_headers={p.name: digest(p) for p in sorted(sdk[0].parent.glob('*.h'))},
@@ -41,6 +43,7 @@ def build():
     archive = subprocess.run(['git', 'archive', 'HEAD', 'src'], cwd=ROOT, capture_output=True, check=True).stdout
     with tarfile.open(fileobj=io.BytesIO(archive)) as stream:
         stream.extractall(directory, filter='data')
+    materialize_expanded_analyzer(directory, primary_source)
     anchor = '#include "analyzer.hpp"'
     assert cpp.count(anchor) == 1
     cpp = cpp.replace(anchor, anchor + '\n#include "primary_duration_trace.hpp"', 1)

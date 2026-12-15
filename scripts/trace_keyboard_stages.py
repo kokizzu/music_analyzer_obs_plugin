@@ -11,6 +11,7 @@ import re
 import subprocess
 import tarfile
 
+from analyzer_source import materialize_expanded_analyzer, read_analyzer_source
 from audit_keyboard_recovery import coverage
 from midi_sustain_reference import read_intervals
 from publish_next_detection import git, identity
@@ -45,13 +46,15 @@ def attribute(events, final):
 
 def build():
     identity()
+    primary_source = read_analyzer_source(ROOT, revision='HEAD')
     assets = ['tests/keyboard_stage_trace.hpp', 'tests/keyboard_stage_trace.cpp']
     base = ROOT / 'build/routing_duration_primary/02001c66f49dc729'
     objects = [base / (name + '.o') for name in ('BTT', 'DFT', 'Filter', 'STFT', 'Statistics', 'fastsin',
                'basic_pitch_onnx_worker', 'basic_pitch_onnx_runtime', 'basic_pitch_onnx_decoder', 'basic_pitch_pcm_history')]
     sdk = list((ROOT / 'build').glob('onnxruntime-*/include/onnxruntime_c_api.h'))
     assert len(sdk) == 1
-    inputs = dict(source_tree=git('rev-parse', 'HEAD:src').strip(), assets={p: digest(ROOT / p) for p in assets},
+    inputs = dict(source_tree=git('rev-parse', 'HEAD:src').strip(), analyzer_source_sha256=primary_source.source_sha256,
+                  assets={p: digest(ROOT / p) for p in assets},
                   objects={str(p.relative_to(ROOT)): digest(p) for p in objects}, script_sha256=digest(Path(__file__)),
                   compiler=subprocess.run(['g++', '--version'], text=True, capture_output=True, check=True).stdout.splitlines()[0],
                   sdk_headers={p.name: digest(p) for p in sorted(sdk[0].parent.glob('*.h'))})
@@ -68,6 +71,7 @@ def build():
         archive = subprocess.run(['git', 'archive', 'HEAD', 'src'], cwd=ROOT, capture_output=True, check=True).stdout
         with tarfile.open(fileobj=io.BytesIO(archive)) as stream:
             stream.extractall(directory, filter='data')
+        materialize_expanded_analyzer(directory, primary_source)
         cpp = (directory / 'src/analyzer.cpp').read_text()
         begin = cpp.index('void append_full_mix_low_keyboard_candidates(')
         end = cpp.index('\n}', begin) + 2

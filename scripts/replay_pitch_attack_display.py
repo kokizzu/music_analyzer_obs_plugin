@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 import shutil
 import subprocess
+from analyzer_source import materialize_expanded_analyzer,read_analyzer_source
 from publish_next_detection import git,identity
 from routing_duration_baseline import ROOT,atomic_json,digest
 
@@ -16,12 +17,13 @@ def read(path):
 
 def build():
     identity()
+    primary_source=read_analyzer_source(ROOT,revision='HEAD')
     base=ROOT/'build/pitch_attack_envelope_native/9bf32267d49cc8fb'
     previous=read(base/'build.json')
     assert digest(base/'pair')==previous['binary_sha256']
     assert digest(base/'src/analyzer.cpp')==previous['cpp_sha256']
     assert digest(base/'src/analyzer.hpp')==previous['hpp_sha256']
-    cpp=(base/'src/analyzer.cpp').read_text()
+    cpp=read_analyzer_source(base).text
     cpp=cpp.removeprefix('#include "pitch_attack_replay_support.hpp"\n')
     first=cpp.index('\n        std::array<float,kNoteProbeCount> replay_attack_floors;')
     anchor='\t\tsmooth_note_grid_envelope(snapshot.keyboard_notes, snapshot.keyboard, keyboard_note_tracking_, -1,'
@@ -31,10 +33,11 @@ def build():
     cpp=cpp.replace(', &replay_attack_floors)',')',1)
     header=(base/'src/analyzer.hpp').read_text().replace('\n\tbool experimental_pitch_attack_replay = false;','',1)
     # Recover and verify the exact primary inputs before building the new trial.
-    assert cpp==git('show','HEAD:src/analyzer.cpp')
+    assert cpp==primary_source.text
     assert header==git('show','HEAD:src/analyzer.hpp')
     assets=['src/piano_attack_display.hpp','tests/piano_attack_display.cpp','scripts/replay_pitch_attack_display.py']
     inputs=dict(base_build_sha256=digest(base/'build.json'),source_tree=git('rev-parse','HEAD:src').strip(),
+        analyzer_source_sha256=primary_source.source_sha256,
         assets={p:digest(ROOT/p) for p in assets},evidence_sha256=digest(base/'evidence.json'),
         hypothesis='Recover only current first-hit raw notes after final analytical processing, with no occupied-row eviction or tracking mutation')
     directory=ROOT/'build/pitch_attack_display_native'/hashlib.sha256(json.dumps(inputs,sort_keys=True).encode()).hexdigest()[:16]
@@ -42,6 +45,7 @@ def build():
     checkpoint=directory/'build.json'
     if not checkpoint.exists():
         shutil.copytree(base/'src',directory/'src',dirs_exist_ok=True)
+        materialize_expanded_analyzer(directory,primary_source)
         shutil.copy2(ROOT/'src/piano_attack_display.hpp',directory/'src/piano_attack_display.hpp')
         flag='experimental_pitch_attack_display_replay'
         setting='\tbool native_piano_duplicate_consensus = true;'

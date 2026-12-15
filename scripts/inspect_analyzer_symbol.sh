@@ -7,8 +7,8 @@ if [[ $# -ne 1 || -z $1 ]]; then
 fi
 
 if [[ $1 =~ ^lines:([0-9]+):([0-9]+)$ ]]; then
-	sed -n "${BASH_REMATCH[1]},${BASH_REMATCH[2]}p" src/analyzer.cpp
+	python3 scripts/analyzer_source.py expand | sed -n "${BASH_REMATCH[1]},${BASH_REMATCH[2]}p"
 	exit 0
 fi
 
-rg -n -C 80 --fixed-strings "$1" src/analyzer.cpp
+python3 scripts/analyzer_source.py expand | rg -n -C 80 --fixed-strings "$1"

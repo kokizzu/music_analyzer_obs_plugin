@@ -7,6 +7,7 @@ from pathlib import Path
 import subprocess
 import tarfile
 
+from analyzer_source import materialize_expanded_analyzer, read_analyzer_source
 from publish_next_detection import git, identity
 from routing_duration_baseline import ROOT, atomic_json, digest
 
@@ -20,12 +21,16 @@ def main():
     base = ROOT / 'build/piano_guitar_trial/5423eaeda3f96b38'
     baseline = ROOT / 'build/routing_duration_primary/02001c66f49dc729'
     previous = json.loads((base / 'build.json').read_text())
-    cpp, header = (git('show', 'HEAD:src/analyzer.' + suffix) for suffix in ('cpp', 'hpp'))
+    primary_source = read_analyzer_source(ROOT, revision='HEAD')
+    cpp = primary_source.text
+    header = git('show', 'HEAD:src/analyzer.hpp')
     assert hashlib.sha256(cpp.encode()).hexdigest() == previous['cpp_sha256']
     assert hashlib.sha256(header.encode()).hexdigest() == previous['hpp_sha256']
     objects = [baseline / (name + '.o') for name in ('BTT', 'DFT', 'Filter', 'STFT', 'Statistics', 'fastsin',
                'basic_pitch_onnx_worker', 'basic_pitch_onnx_runtime', 'basic_pitch_onnx_decoder', 'basic_pitch_pcm_history')]
-    inputs = dict(primary_cpp_sha256=previous['cpp_sha256'], primary_hpp_sha256=previous['hpp_sha256'],
+    inputs = dict(primary_cpp_sha256=hashlib.sha256(cpp.encode()).hexdigest(),
+                  primary_source_sha256=primary_source.source_sha256,
+                  primary_hpp_sha256=hashlib.sha256(header.encode()).hexdigest(),
                   source_commit=git('rev-parse', 'HEAD').strip(), objects={str(p.relative_to(ROOT)): digest(p) for p in objects},
                   assets={p: digest(ROOT / p) for p in ASSETS}, script_sha256=digest(Path(__file__)),
                   comparison_sha256=digest(base / 'non_tempo_snapshot.hpp'))
@@ -41,6 +46,7 @@ def main():
     archive = subprocess.run(['git', 'archive', 'HEAD', 'src'], cwd=ROOT, capture_output=True, check=True).stdout
     with tarfile.open(fileobj=io.BytesIO(archive)) as stream:
         stream.extractall(directory, filter='data')
+    materialize_expanded_analyzer(directory, primary_source)
     anchor = '\n\t// Keep the expensive high-tempo hypothesis outside the phase path.'
     assert cpp.count(anchor) == 1 and 'experimental_piano_voice_filter' not in header
     cpp = cpp.replace(anchor, '\n' + (ROOT / ASSETS[0]).read_text() + anchor, 1)

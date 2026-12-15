@@ -4,8 +4,9 @@
 import re
 from pathlib import Path
 
+from analyzer_source import analyzer_source_reader
 
-SOURCE = Path(__file__).resolve().parent.parent / "src" / "analyzer.cpp"
+SOURCE = analyzer_source_reader(Path(__file__).resolve().parents[1])
 PATTERN = re.compile(r"hihat.*(?:suppress|cap|trigger|level)|(?:suppress|cap).*hihat", re.IGNORECASE)
 
 

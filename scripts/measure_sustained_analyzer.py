@@ -16,6 +16,8 @@ import wave
 
 ROOT = Path(__file__).resolve().parents[1]
 
+from analyzer_source import read_analyzer_source
+
 
 def source_reference(base, relative, destination):
     """Resolve a fixture symlink before normalizing its parent references."""
@@ -79,8 +81,9 @@ def main():
             with (base / "maestro-v3.0.0.csv").open() as stream:
                 row = next(csv.DictReader(stream))
             selected.append((corpus, base / row["audio_filename"]))
-    source_paths = [Path("src/analyzer.cpp"), Path("tests/analyzer_sustained.cpp"),
+    source_paths = [Path("tests/analyzer_sustained.cpp"),
                     Path("build/analyzer_sustained"), Path(__file__).relative_to(ROOT)]
+    source_paths += [Path(path) for path in read_analyzer_source(ROOT).file_sha256]
     source_paths += [p.relative_to(ROOT) for p in sorted((ROOT / "src").glob("*.hpp"))]
     signatures = {str(p): digest(ROOT / p) for p in source_paths}
     capabilities = subprocess.run([str(ROOT / "build/analyzer_sustained"), "--capabilities"],

@@ -2,10 +2,15 @@
 """Guard the confidence-based live source-BPM window selection."""
 
 from pathlib import Path
+import sys
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts"))
+from analyzer_source import read_analyzer_source  # noqa: E402
 
 
 def main() -> None:
-    source = Path("src/analyzer.cpp").read_text(encoding="utf-8")
+    source = read_analyzer_source(ROOT).text
     checks = {
         "extended confidence floor":
             "constexpr float kExtendedSourceConfidenceFloor = 0.58f;" in source,
