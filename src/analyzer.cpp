@@ -22,6 +22,7 @@
 #include <cstdio>
 #include <cstring>
 #include <initializer_list>
+#include <vector>
 
 namespace mao {
 
@@ -37637,6 +37638,28 @@ AnalysisSnapshot AnalysisEngine::analyze(const float *samples, std::size_t count
 	}
 
 	const std::size_t usable = std::min(count, analysis_window_samples_);
+	std::vector<float> sanitized_samples;
+	bool needs_sanitization = false;
+	for (std::size_t i = 0; i < usable; ++i) {
+		const float sample = samples[i];
+		if (!std::isfinite(sample) || sample < -4.0f || sample > 4.0f) {
+			needs_sanitization = true;
+			break;
+		}
+	}
+	if (needs_sanitization) {
+		sanitized_samples.assign(samples, samples + usable);
+		for (float &sample : sanitized_samples) {
+			if (!std::isfinite(sample))
+				sample = 0.0f;
+			else
+				sample = std::clamp(sample, -4.0f, 4.0f);
+		}
+		samples = sanitized_samples.data();
+		// All analyzer stages operate on the same bounded window. In particular,
+		// do not pass an unsanitized tail to the optional beat tracker.
+		count = usable;
+	}
 	if (settings.experimental_pcm_tempo_correction) {
 		// Missing analysis hops invalidate continuity; never fill a gap with
 		// duplicated PCM from an overlapping window or an old context.

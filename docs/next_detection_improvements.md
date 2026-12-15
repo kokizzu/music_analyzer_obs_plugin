@@ -561,3 +561,22 @@ six-second 120 BPM kick timeline estimates 120.00 BPM (120.01 at 22.05 kHz)
 at each rate. The synthetic 22.05 kHz case has 0.347 confidence; the others
 range from 0.594 to 0.596, just below the 0.60 display floor. No display-floor
 change was made from this synthetic probe. The focused target passed 27 checks.
+
+## Direct analyzer input safety (2026-12-15)
+
+The direct `AnalysisEngine::analyze` path was exercised with quiet NaN, both
+infinities, denormals, a hard-clipped waveform, DC offset, over-range audio and
+alternating `FLT_MAX`.
+Before the fix, NaN made snapshot RMS non-finite and `FLT_MAX` made downstream
+analysis non-finite. The analyzer now takes a bounded copy only when the active
+window contains a non-finite or out-of-range value, replaces non-finite samples
+with zero, and clamps finite outliers to its existing ±4 working range. Clean
+windows remain allocation-free. `make -s test-analyzer-input-safety` passed all
+nine cases; the sample-rate sweep (27 checks) and frontend parity also passed.
+
+For equivalent 48 kHz, 4,800-sample full-mix windows, the clean path retained
+zero measured allocations. Three baseline p95 runs had a 23.371 ms median; six
+sanitized-build runs had a 21.919 ms median (individual values varied with host
+load). This scan did not show a latency regression. The repair is limited to
+malformed and out-of-range input; denormals, ordinary clipped audio and DC
+offset remain finite without separate runtime behavior changes.

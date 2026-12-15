@@ -82,6 +82,12 @@ $(BUILD_DIR)/analyzer_sample_rates.o: tests/analyzer_sample_rates.cpp src/analyz
 $(BUILD_DIR)/analyzer_sample_rates: $(ANALYZER_TEST_OBJ) $(BUILD_DIR)/analyzer_sample_rates.o
 	tmp="$@.$$$$.tmp"; $(CXX) -o "$$tmp" $^ -lm -pthread && mv "$$tmp" "$@"
 
+$(BUILD_DIR)/analyzer_input_safety.o: tests/analyzer_input_safety.cpp src/analyzer.hpp | $(BUILD_DIR)
+	tmp="$@.$$$$.tmp"; $(CXX) $(CXXFLAGS) -Isrc -c $< -o "$$tmp" && mv "$$tmp" "$@"
+
+$(BUILD_DIR)/analyzer_input_safety: $(ANALYZER_TEST_OBJ) $(BUILD_DIR)/analyzer_input_safety.o
+	tmp="$@.$$$$.tmp"; $(CXX) -o "$$tmp" $^ -lm -pthread && mv "$$tmp" "$@"
+
 $(ANALYZER_OFFLINE_BUILD_DIR)/analyzer_smoke.o: tests/analyzer_smoke.cpp src/analyzer.hpp tests/analyzer_test_utils.hpp | $(ANALYZER_OFFLINE_BUILD_DIR)
 	tmp="$@.$$$$.tmp"; $(CXX) $(CXXFLAGS) -Isrc -Itests -c $< -o "$$tmp" && mv "$$tmp" "$@"
 

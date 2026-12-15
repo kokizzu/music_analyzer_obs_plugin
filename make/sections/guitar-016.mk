@@ -87,6 +87,10 @@ test-pcm-tempo-engine-context: $(BUILD_DIR)/pcm_tempo_engine_context scripts/run
 test-analyzer-sample-rates: $(BUILD_DIR)/analyzer_sample_rates scripts/run_with_duration.sh
 	$(RUN_WITH_DURATION) analyzer_sample_rates $(BUILD_DIR)/analyzer_sample_rates
 
+.PHONY: test-analyzer-input-safety
+test-analyzer-input-safety: $(BUILD_DIR)/analyzer_input_safety scripts/run_with_duration.sh
+	$(RUN_WITH_DURATION) analyzer_input_safety $(BUILD_DIR)/analyzer_input_safety
+
 test-analyzer-internal: $(BUILD_DIR)/analyzer_internal scripts/run_with_duration.sh
 	$(RUN_WITH_DURATION) analyzer_internal $(BUILD_DIR)/analyzer_internal
 
