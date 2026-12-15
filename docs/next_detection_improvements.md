@@ -280,6 +280,44 @@ the first transient displayed lock as sustained accuracy; preserve the
 71-versus-140 result as the baseline until a display change passes labelled
 live and held-out audio evaluation.
 
+## Candidate-margin support for sustained BPM display (2026-12-15)
+
+The failing 140 BPM live-change case is now covered at the normal analyzer
+entry point. At nine seconds, the short source estimators still favor about
+70 BPM, but the phase candidate remains near 140 BPM and its score and phase
+score both lead the octave alternative. The display may correct a weak
+half/double-time source only while the displayed tempo is not already aligned
+with the phase estimate. After that correction, margin support can maintain an
+already selected, phase-aligned tempo with retained confidence of at least
+0.55. The phase estimate must have at least 0.50 confidence before lock and
+0.35 while the displayed tempo remains aligned. The phase candidate score
+must lead the harmonic alternative by at least 12%, and the phase-score margin
+must be at least 20% and large enough to clear the existing display-confidence
+floor.
+
+That margin is passed into display hysteresis as corroboration; it can shorten
+the confirmed tempo switch to 100 ms and supports confidence at the existing
+0.60 display floor. The renderer threshold is unchanged. The new test first
+reproduced the old final 71 BPM display, then passed the same 100→140 BPM
+sequence: the 0.60-visible lock occurs at 129 hops (6.45 seconds), the
+nine-second final display is 140 BPM, and the following three seconds remain
+above the floor for 30/30 final hops. The focused dynamics test passed 17
+checks, including silence clearing and 90 BPM relock. The confidence floor
+remains 0.60; a candidate margin that cannot supply enough evidence to reach
+that floor is ignored.
+
+`make test-bpm-regression` passed its six selector, scoring, cache and
+diagnostic checks; frontend parity passed 13,130 checks. The renderer target
+initially failed to link because its Make rule omitted `visualizer_renderer.o`;
+after adding that dependency, `make test-visualizer-renderer` passed 48 checks.
+The same 141-case BPM analyzer group ran four times: 336.62 s and 352.36 s
+failed the near-tie confidence guard at 0.506723 and 0.506701; 349.56 s failed
+at 0.426538; the corrected gate passed all 141 checks in 340.87 s. That is
+comparable to the 348.36-second recorded baseline and shows no broad runtime
+regression in this workload. This improvement addresses the measured
+synthetic live-change regression; it does not replace the separate
+labelled-corpus accuracy gates.
+
 # Chord state through annotated piano progressions (2026-12-14)
 
 `make measure-maps-piano-chord-progression-cached` and

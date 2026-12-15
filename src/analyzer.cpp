@@ -43357,6 +43357,66 @@ AnalysisSnapshot AnalysisEngine::analyze(const float *samples, std::size_t count
 		display_source.confidence = bpm_confidence_;
 		used_phase_candidate = true;
 	}
+	bool used_margin_supported_phase_candidate = false;
+	float margin_supported_phase_confidence = bpm_confidence_;
+	float margin_supported_phase_candidate_margin = 0.0f;
+	// A weak causal source estimate can disagree with a mature phase candidate
+	// even while the phase candidate's score is clearly ahead of its octave
+	// alternative. Require both score margins before using that ranking for the
+	// display or counting it as confidence support.
+	const bool displayed_phase_agrees = bpm_display_stability_.displayed_bpm > 0.0f &&
+		std::abs(bpm_display_stability_.displayed_bpm - phase_bpm) <=
+			std::max(8.0f, phase_bpm * 0.06f);
+	const bool weak_harmonic_source =
+		source_phase_is_harmonic && immediate_source.confidence < 0.55f;
+	const bool margin_can_support_phase = (weak_harmonic_source && !displayed_phase_agrees) ||
+		(displayed_phase_agrees && bpm_display_stability_.displayed_confidence >= 0.55f);
+	const float minimum_margin_phase_confidence = displayed_phase_agrees ? 0.35f : 0.50f;
+	if (!used_phase_candidate && margin_can_support_phase &&
+	    bpm_confidence_ >= minimum_margin_phase_confidence) {
+		const TempoDebugCandidate *phase_candidate = nullptr;
+		const TempoDebugCandidate *source_candidate = nullptr;
+		const float phase_candidate_tolerance = std::max(4.0f, phase_bpm * 0.03f);
+		const float source_candidate_tolerance = immediate_source.bpm > 0.0f ?
+			std::max(4.0f, immediate_source.bpm * 0.05f) : 4.0f;
+		const float half_tempo = phase_bpm * 0.5f;
+		const float double_tempo = phase_bpm * 2.0f;
+		const float half_tempo_tolerance = std::max(4.0f, half_tempo * 0.05f);
+		const float double_tempo_tolerance = std::max(4.0f, double_tempo * 0.05f);
+		for (std::size_t index = 0; index < snapshot.tempo_debug_candidate_count; ++index) {
+			const TempoDebugCandidate &candidate = snapshot.tempo_debug_candidates[index];
+			if (std::abs(static_cast<float>(candidate.bpm) - phase_bpm) <= phase_candidate_tolerance &&
+			    (!phase_candidate || candidate.phase_score > phase_candidate->phase_score))
+				phase_candidate = &candidate;
+			const bool supports_source_harmonic = source_phase_is_harmonic &&
+				std::abs(static_cast<float>(candidate.bpm) - immediate_source.bpm) <= source_candidate_tolerance;
+			const bool supports_phase_harmonic = !source_phase_is_harmonic &&
+				(std::abs(static_cast<float>(candidate.bpm) - half_tempo) <= half_tempo_tolerance ||
+				 std::abs(static_cast<float>(candidate.bpm) - double_tempo) <= double_tempo_tolerance);
+			if ((supports_source_harmonic || supports_phase_harmonic) &&
+			    (!source_candidate || candidate.phase_score > source_candidate->phase_score))
+				source_candidate = &candidate;
+		}
+		if (phase_candidate && source_candidate && phase_candidate->phase_score > 1.0e-6f) {
+			const float phase_candidate_margin = std::clamp(
+				(phase_candidate->phase_score - source_candidate->phase_score) /
+					phase_candidate->phase_score,
+				0.0f, 1.0f);
+			const float margin_needed_to_clear_display_floor = std::max(
+				0.20f,
+				(kBpmDisplayConfidenceThreshold - bpm_confidence_) / 0.60f);
+			if (phase_candidate->score >= source_candidate->score * 1.12f &&
+			    phase_candidate_margin >= std::max(0.20f, margin_needed_to_clear_display_floor)) {
+				display_source.bpm = phase_bpm;
+				margin_supported_phase_confidence = std::clamp(
+					bpm_confidence_ + phase_candidate_margin * 0.60f, 0.0f, 1.0f);
+				display_source.confidence = margin_supported_phase_confidence;
+				margin_supported_phase_candidate_margin = phase_candidate_margin;
+				used_phase_candidate = true;
+				used_margin_supported_phase_candidate = true;
+			}
+		}
+	}
 	// A genuinely fast groove can leave the short source estimator near 100 BPM
 	// even when the debug phase candidates contain a well-supported 180--220 BPM
 	// grid. Promote that double-time candidate only when it is independently
@@ -43397,9 +43457,14 @@ AnalysisSnapshot AnalysisEngine::analyze(const float *samples, std::size_t count
 	if (used_extended_source && display_source.confidence >= kBpmDisplayConfidenceThreshold)
 		display_confidence = std::max(display_confidence,
 					      std::min(kBpmDisplayConfidenceThreshold, display_source.confidence));
+	if (used_margin_supported_phase_candidate)
+		display_confidence = std::max(
+			display_confidence,
+			std::min(kBpmDisplayConfidenceThreshold, margin_supported_phase_confidence));
 	const float stable_display_bpm = bpm_display_stability_.update(
 		display_source.bpm, display_source.confidence, interval_seconds,
-		used_phase_candidate || used_extended_source, display_confidence);
+		used_phase_candidate || used_extended_source, display_confidence,
+		margin_supported_phase_candidate_margin);
 	snapshot.estimated_bpm = stable_display_bpm;
 	snapshot.bpm_confidence = stable_display_bpm > 0.0f ?
 		std::min(kBpmDisplayConfidenceThreshold, bpm_display_stability_.displayed_confidence) : 0.0f;

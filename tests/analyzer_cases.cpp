@@ -7113,7 +7113,30 @@ void check_bpm_lock_and_recovery(Runner &runner)
 	runner.expect(tempo_change_hop >= 0 && tempo_change_hop <= 160,
 		      "BPM dynamics: live tempo change should stabilize within 8 seconds; got hop " +
 			      std::to_string(tempo_change_hop));
+	const int visible_tempo_change_hop = first_stable_display_bpm_hop(trace, 140.0f, 7.0f, 0.60f);
+	runner.expect(visible_tempo_change_hop >= 0 && visible_tempo_change_hop <= 180,
+		      "BPM dynamics: live tempo should reach the unchanged 0.60 display floor within 9 seconds; got hop " +
+			      std::to_string(visible_tempo_change_hop));
 	expect_bpm_near(runner, changed, 140.0f, 7.0f, "BPM dynamics changed tempo phase final state");
+	expect_display_bpm_near(runner, changed, 140.0f, 7.0f,
+				"BPM dynamics sustained live tempo display", 0.60f);
+	trace.clear();
+	const mao::AnalysisSnapshot sustained =
+		run_tempo_pattern(engine, settings, 140.0f, 60, false, false, nullptr, &trace);
+	expect_display_bpm_near(runner, sustained, 140.0f, 7.0f,
+				"BPM dynamics sustained display after the nine-second regression point", 0.60f);
+	int sustained_visible_tempo_hops = 0;
+	const std::size_t sustained_window_begin = trace.size() > 30 ? trace.size() - 30 : 0;
+	for (std::size_t index = sustained_window_begin; index < trace.size(); ++index) {
+		const mao::AnalysisSnapshot &sample = trace[index];
+		if (std::fabs(sample.estimated_bpm - 140.0f) <= 7.0f && sample.bpm_confidence >= 0.60f)
+			++sustained_visible_tempo_hops;
+	}
+	std::printf("BPM dynamics: 140 BPM remained above the 0.60 display floor for %d/30 final hops\n",
+		    sustained_visible_tempo_hops);
+	runner.expect(sustained_visible_tempo_hops >= 25,
+		      "BPM dynamics: 140 BPM should remain above the unchanged 0.60 display floor for at least "
+		      "25 of the final 30 hops; got " + std::to_string(sustained_visible_tempo_hops));
 
 	mao_test::Buffer silence = {};
 	int silence_clear_hop = -1;
@@ -7139,11 +7162,14 @@ void check_bpm_lock_and_recovery(Runner &runner)
 	expect_display_bpm_near(runner, recovered, 90.0f, 7.0f, "BPM dynamics silence recovery final state");
 
 	const float hop_seconds = settings.analysis_interval_seconds;
-	std::printf("BPM dynamics (50 ms hops): cold lock %d (%.2f s), live displayed lock %d (%.2f s), "
+	std::printf("BPM dynamics (50 ms hops): cold lock %d (%.2f s), live BPM lock %d (%.2f s), "
+		    "live visible lock %d (%.2f s), "
 		    "live final display %.1f / phase %.1f BPM, silence clear %d (%.2f s), "
 		    "silence relock %d (%.2f s)\n",
 		    cold_lock_hop, cold_lock_hop * hop_seconds, tempo_change_hop,
-		    tempo_change_hop * hop_seconds, changed.estimated_bpm, changed.phase_estimated_bpm,
+		    tempo_change_hop * hop_seconds, visible_tempo_change_hop,
+		    visible_tempo_change_hop * hop_seconds,
+		    changed.estimated_bpm, changed.phase_estimated_bpm,
 		    silence_clear_hop, silence_clear_hop * hop_seconds,
 		    silence_recovery_hop, silence_recovery_hop * hop_seconds);
 }
