@@ -34933,34 +34933,20 @@ void AnalysisEngine::invalidate_audio_history()
 {
 	routing_duplicate_consensus_.reset();
 	invalidate_pcm_tempo_history();
+	reset_tempo_state();
 #if defined(MAO_ENABLE_BASIC_PITCH)
 	reset_basic_pitch_vocal_context();
 #endif
 }
 
-void AnalysisEngine::reset_analysis_state()
+void AnalysisEngine::reset_tempo_state()
 {
-	routing_duplicate_consensus_.reset();
-#if defined(MAO_ENABLE_BASIC_PITCH)
-	reset_basic_pitch_vocal_context();
-	basic_pitch_vocal_model_influenced_.fill(false);
-#endif
-	pcm_tempo_history_.reset();
-	pcm_spectral_cache_.reset();
-	pcm_tempo_slice_.clear();
-	pcm_tempo_dropped_windows_ = 0;
 	clear_permissive_beat_tracker();
-	reset_note_envelopes();
-	reset_root_window();
-	drum_average_.fill(0.0f);
-	drum_level_.fill(0.0f);
-	drum_context_.fill(0.0f);
 	previous_rms_ = 0.0f;
 	previous_tempo_band_levels_.fill(0.0f);
 	tempo_band_average_.fill(0.0f);
 	previous_tempo_chroma_.fill(0.0f);
 	previous_tempo_bass_chroma_.fill(0.0f);
-	silence_seconds_ = 0.0f;
 	tempo_events_.fill(0.0f);
 	tempo_event_strengths_.fill(0.0f);
 	tempo_event_body_strengths_.fill(0.0f);
@@ -34994,6 +34980,26 @@ void AnalysisEngine::reset_analysis_state()
 	pending_tempo_seconds_ = 0.0f;
 	bpm_display_stability_.reset();
 	audio_activity_gate_.reset();
+}
+
+void AnalysisEngine::reset_analysis_state()
+{
+	routing_duplicate_consensus_.reset();
+#if defined(MAO_ENABLE_BASIC_PITCH)
+	reset_basic_pitch_vocal_context();
+	basic_pitch_vocal_model_influenced_.fill(false);
+#endif
+	pcm_tempo_history_.reset();
+	pcm_spectral_cache_.reset();
+	pcm_tempo_slice_.clear();
+	pcm_tempo_dropped_windows_ = 0;
+	reset_tempo_state();
+	reset_note_envelopes();
+	reset_root_window();
+	drum_average_.fill(0.0f);
+	drum_level_.fill(0.0f);
+	drum_context_.fill(0.0f);
+	silence_seconds_ = 0.0f;
 }
 
 void AnalysisEngine::update_tempo(float raw_event_strength, float raw_event_body_strength,

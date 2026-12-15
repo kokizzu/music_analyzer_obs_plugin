@@ -9581,6 +9581,49 @@ void check_input_mode_change_resets_state(Runner &runner)
 	}
 }
 
+void check_audio_gap_invalidation(Runner &runner)
+{
+	{
+		mao::AnalysisEngine engine;
+		const mao::AnalysisSettings settings = tempo_test_settings();
+		const mao::AnalysisSnapshot before_gap =
+			run_tempo_pattern(engine, settings, 120.0f, 180, false, false);
+		std::printf("audio-gap tempo seed: display=%.2f/%.3f phase=%.2f/%.3f source=%.2f/%.3f\n",
+			    before_gap.estimated_bpm, before_gap.bpm_confidence,
+			    before_gap.phase_estimated_bpm, before_gap.phase_bpm_confidence,
+			    before_gap.immediate_source_bpm, before_gap.immediate_source_bpm_confidence);
+		expect_display_bpm_near(runner, before_gap, 120.0f, 6.0f, "audio-gap seeded tempo");
+
+		engine.invalidate_audio_history();
+		mao_test::Buffer silence = {};
+		const mao::AnalysisSnapshot after_gap =
+			engine.analyze(silence.data(), silence.size(), settings, "tempo test", 0);
+		runner.expect(after_gap.estimated_bpm == 0.0f && after_gap.bpm_confidence == 0.0f &&
+			      after_gap.phase_estimated_bpm == 0.0f && after_gap.phase_bpm_confidence == 0.0f,
+			      "audio-gap invalidation: stale BPM survived skipped audio (display " +
+				      std::to_string(after_gap.estimated_bpm) + ", confidence " +
+				      std::to_string(after_gap.bpm_confidence) + ")");
+	}
+
+	{
+		mao::AnalysisEngine engine;
+		mao::AnalysisSettings settings = mao_test::default_settings();
+		settings.input_mode = mao::AnalysisInputMode::IsolatedKeyboard;
+		settings.analysis_interval_seconds = 0.05f;
+		const mao_test::Buffer chord = mao_test::make_midi_notes({60, 64, 67}, 0.34f);
+		mao::AnalysisSnapshot snapshot = {};
+		for (int i = 0; i < 4; ++i)
+			snapshot = engine.analyze(chord.data(), chord.size(), settings, "audio-gap keyboard", 0);
+		expect_chord_label_present(runner, snapshot.keyboard_chord.label, "C",
+					   "audio-gap seeded keyboard chord");
+		engine.invalidate_audio_history();
+		snapshot = engine.analyze(chord.data(), chord.size(), settings, "audio-gap keyboard", 0);
+		expect_chord_label_present(runner, snapshot.keyboard_chord.label, "C",
+					   "audio-gap keeps native chord continuity");
+		expect_pitch_class(runner, snapshot.keyboard_notes, 0, "audio-gap keeps native note continuity");
+	}
+}
+
 } // namespace
 
 int main()
@@ -9595,6 +9638,20 @@ int main()
 			return 1;
 		}
 		std::printf("analyzer_cases frontend-parity: %d checks passed\n", runner.checks);
+		return 0;
+	}
+	if (case_group && std::strcmp(case_group, "state-resets") == 0) {
+		check_empty_input_resets_same_source_state(runner);
+		check_explicit_analysis_reset(runner);
+		check_source_and_sample_rate_changes_reset_state(runner);
+		check_input_mode_change_resets_state(runner);
+		check_audio_gap_invalidation(runner);
+		if (runner.failures != 0) {
+			std::fprintf(stderr, "analyzer_cases state-resets: %d/%d checks failed\n",
+				     runner.failures, runner.checks);
+			return 1;
+		}
+		std::printf("analyzer_cases state-resets: %d checks passed\n", runner.checks);
 		return 0;
 	}
 	if (case_group && std::strcmp(case_group, "bass-display-routing") == 0) {
@@ -10018,6 +10075,7 @@ int main()
 		check_explicit_analysis_reset,
 		check_source_and_sample_rate_changes_reset_state,
 		check_input_mode_change_resets_state,
+		check_audio_gap_invalidation,
 	};
 	const bool skip_urmp = std::getenv("MUSIC_ANALYZER_CASE_SKIP_URMP") != nullptr;
 	const bool skip_bpm = std::getenv("MUSIC_ANALYZER_CASE_SKIP_BPM") != nullptr;

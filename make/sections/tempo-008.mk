@@ -1,4 +1,4 @@
-.PHONY: test-bpm-moving-window-contract test-live-bpm-selection test-bpm-display-stability test-bpm-regression test-analyzer-bpm-dynamics
+.PHONY: test-bpm-moving-window-contract test-live-bpm-selection test-bpm-display-stability test-bpm-regression test-analyzer-bpm-dynamics test-analyzer-state-resets
 
 test-bpm-moving-window-contract: tests/test_bpm_moving_window_contract.py src/analyzer.cpp src/analyzer.hpp
 	$(PYTHON) tests/test_bpm_moving_window_contract.py
@@ -17,3 +17,6 @@ test-bpm-regression: test-backbeat-tempo test-bpm-moving-window-contract test-li
 
 test-analyzer-bpm-dynamics: $(BUILD_DIR)/analyzer_cases scripts/run_with_duration.sh
 	MUSIC_ANALYZER_CASE_GROUP=bpm-dynamics $(RUN_WITH_DURATION) analyzer_bpm_dynamics $(BUILD_DIR)/analyzer_cases
+
+test-analyzer-state-resets: $(BUILD_DIR)/analyzer_cases scripts/run_with_duration.sh
+	MUSIC_ANALYZER_CASE_GROUP=state-resets $(RUN_WITH_DURATION) analyzer_state_resets $(BUILD_DIR)/analyzer_cases

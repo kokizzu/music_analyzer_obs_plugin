@@ -487,6 +487,7 @@ public:
 				  const char *source_name, uint64_t dropped_windows);
 
 private:
+	void reset_tempo_state();
 	// Test harnesses can capture bounded onset histories without adding live I/O.
 	friend struct SourceTempoDiagnostics;
 	routing::DuplicateConsensus<kNoteProbeCount * 2> routing_duplicate_consensus_;

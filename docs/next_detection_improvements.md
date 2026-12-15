@@ -580,3 +580,23 @@ sanitized-build runs had a 21.919 ms median (individual values varied with host
 load). This scan did not show a latency regression. The repair is limited to
 malformed and out-of-range input; denormals, ordinary clipped audio and DC
 offset remain finite without separate runtime behavior changes.
+
+## Temporal state reset across audio gaps (2026-12-15)
+
+The existing analyzer cases seed notes/chords and verify empty-input, source,
+sample-rate and input-mode resets; the BPM dynamics case covers silence decay
+and relock. A new same-source gap regression first failed after a 120 BPM lock:
+`invalidate_audio_history()` left a 119.99 BPM / 0.60-confidence display on the
+next silent hop. The reset path now shares a tempo-only state reset with full
+engine resets. Idle-gap invalidation clears native and permissive beat histories
+and BPM display state, while preserving native note/chord tracking and clearing
+PCM/model input history.
+
+`make -s test-analyzer-state-resets` passed 54 checks, including the same-source
+gap case and sample-rate/input-mode state clears. `make -s
+test-analyzer-bpm-dynamics` passed 17 checks (silence cleared in 1.95 s and
+relock at 90 BPM took 2.25 s). `make -s test-pcm-tempo-engine-context
+test-analyzer-input-safety` passed (13 PCM lifecycle checks and all nine input
+cases). The Basic Pitch result-timing, fusion and worker targets passed, as did
+the standalone idle contract and six pipeline diagnostic tests. These cover
+retained PCM, worker context, result age, idle invalidation and skip accounting.
