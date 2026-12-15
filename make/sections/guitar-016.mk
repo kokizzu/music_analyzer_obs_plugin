@@ -71,6 +71,18 @@ test-beat-this-sidecar-client: $(BUILD_DIR)/beat_this_sidecar_client_tests tests
 test-analyzer-smoke: $(BUILD_DIR)/analyzer_smoke scripts/run_with_duration.sh
 	$(RUN_WITH_DURATION) analyzer_smoke $(BUILD_DIR)/analyzer_smoke
 
+.PHONY: measure-analyzer-allocations
+measure-analyzer-allocations: $(BUILD_DIR)/analyzer_allocation_profile scripts/run_with_duration.sh
+	$(RUN_WITH_DURATION) analyzer_allocation_profile $(BUILD_DIR)/analyzer_allocation_profile
+
+.PHONY: test-pcm-spectral-cache
+test-pcm-spectral-cache: $(BUILD_DIR)/pcm_spectral_cache_tests scripts/run_with_duration.sh
+	$(RUN_WITH_DURATION) pcm_spectral_cache $(BUILD_DIR)/pcm_spectral_cache_tests
+
+.PHONY: test-pcm-tempo-engine-context
+test-pcm-tempo-engine-context: $(BUILD_DIR)/pcm_tempo_engine_context scripts/run_with_duration.sh
+	$(RUN_WITH_DURATION) pcm_tempo_engine_context $(BUILD_DIR)/pcm_tempo_engine_context
+
 test-analyzer-internal: $(BUILD_DIR)/analyzer_internal scripts/run_with_duration.sh
 	$(RUN_WITH_DURATION) analyzer_internal $(BUILD_DIR)/analyzer_internal
 

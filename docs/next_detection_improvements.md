@@ -514,3 +514,29 @@ first. The split was not applied. Do not retry this include-fragment split
 until a shared analyzer-source manifest/expander and its readers, hash inputs,
 and trial builders can move together; then reassess whether separate
 translation units provide a measured benefit.
+
+## Analyzer per-window allocations (2026-12-15)
+
+`make measure-analyzer-allocations` profiles synthetic 48 kHz five-tone
+full-mix PCM in 4,800-sample windows at 50 ms hops. It warms each path for 70
+windows so the optional three-second history is full, then counts global C++
+`new` allocations over 100 windows and measures another 100 windows. This
+counts C++ allocations, not direct C `malloc` calls. With the feature disabled,
+the measured steady path had zero C++ allocations/window. With experimental
+PCM tempo correction enabled, the baseline measured 369 allocations and
+1,809,568 allocated bytes/window.
+
+A reusable thread-local scratch and in-place magnitude-buffer candidate cut
+that to six allocations and 4,080 bytes/window, but failed the p95 gate. Three
+baseline passes measured p95 values of 22.626, 21.956 and 22.564 ms (median
+22.564 ms); three candidate passes measured 24.363, 24.098 and 24.663 ms
+(median 24.363 ms). Candidate p50 did not regress, but its p95 median was
+1.799 ms slower. The runtime optimization was reverted. Do not retry this same
+scratch-buffer strategy; a different approach must show p95 parity on a focused
+paired stage benchmark before promotion. The normal analyzer remains at zero
+measured C++ allocations/window.
+
+`make test-pcm-spectral-cache` passed 258 exact cached-versus-reference checks,
+`make test-pcm-tempo-engine-context` passed 13 lifecycle checks, and frontend
+parity passed 13,234 comparisons. These checks were repeated after reverting
+the candidate.
