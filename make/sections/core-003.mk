@@ -76,6 +76,12 @@ $(BUILD_DIR)/pcm_tempo_engine_context.o: tests/pcm_tempo_engine_context.cpp src/
 $(BUILD_DIR)/pcm_tempo_engine_context: $(ANALYZER_TEST_OBJ) $(BUILD_DIR)/pcm_tempo_engine_context.o
 	tmp="$@.$$$$.tmp"; $(CXX) -o "$$tmp" $^ -lm -pthread && mv "$$tmp" "$@"
 
+$(BUILD_DIR)/analyzer_sample_rates.o: tests/analyzer_sample_rates.cpp src/analyzer.hpp tests/analyzer_test_utils.hpp | $(BUILD_DIR)
+	tmp="$@.$$$$.tmp"; $(CXX) $(CXXFLAGS) -Isrc -Itests -c $< -o "$$tmp" && mv "$$tmp" "$@"
+
+$(BUILD_DIR)/analyzer_sample_rates: $(ANALYZER_TEST_OBJ) $(BUILD_DIR)/analyzer_sample_rates.o
+	tmp="$@.$$$$.tmp"; $(CXX) -o "$$tmp" $^ -lm -pthread && mv "$$tmp" "$@"
+
 $(ANALYZER_OFFLINE_BUILD_DIR)/analyzer_smoke.o: tests/analyzer_smoke.cpp src/analyzer.hpp tests/analyzer_test_utils.hpp | $(ANALYZER_OFFLINE_BUILD_DIR)
 	tmp="$@.$$$$.tmp"; $(CXX) $(CXXFLAGS) -Isrc -Itests -c $< -o "$$tmp" && mv "$$tmp" "$@"
 

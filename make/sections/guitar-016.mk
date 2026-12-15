@@ -83,6 +83,10 @@ test-pcm-spectral-cache: $(BUILD_DIR)/pcm_spectral_cache_tests scripts/run_with_
 test-pcm-tempo-engine-context: $(BUILD_DIR)/pcm_tempo_engine_context scripts/run_with_duration.sh
 	$(RUN_WITH_DURATION) pcm_tempo_engine_context $(BUILD_DIR)/pcm_tempo_engine_context
 
+.PHONY: test-analyzer-sample-rates
+test-analyzer-sample-rates: $(BUILD_DIR)/analyzer_sample_rates scripts/run_with_duration.sh
+	$(RUN_WITH_DURATION) analyzer_sample_rates $(BUILD_DIR)/analyzer_sample_rates
+
 test-analyzer-internal: $(BUILD_DIR)/analyzer_internal scripts/run_with_duration.sh
 	$(RUN_WITH_DURATION) analyzer_internal $(BUILD_DIR)/analyzer_internal
 

@@ -550,3 +550,14 @@ checked at 22.05, 32, 44.1, 48 and 96 kHz; 100 boundary snapshots match across
 RMS/peaks, notes and rows, chords, roots, BPM fields, drums and sequence/frame
 counters. The existing little-endian decoder block path is also compared at the
 final boundary. `make -s test-standalone-self-test-complete` passed.
+
+## Analyzer sample-rate and Nyquist sweep (2026-12-15)
+
+`make -s test-analyzer-sample-rates` exercises the full engine at 8, 11.025,
+16, 22.05, 32, 44.1, 48, 96 and 192 kHz. A 440 Hz A4 plus its second harmonic
+appears in the Keyboard grid at all nine rates. Separate 0.48-times-sample-rate
+tones produce finite snapshots, including debug and note-grid floats. A
+six-second 120 BPM kick timeline estimates 120.00 BPM (120.01 at 22.05 kHz)
+at each rate. The synthetic 22.05 kHz case has 0.347 confidence; the others
+range from 0.594 to 0.596, just below the 0.60 display floor. No display-floor
+change was made from this synthetic probe. The focused target passed 27 checks.
