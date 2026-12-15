@@ -1,13 +1,64 @@
 #include "basic_pitch_onnx_worker.hpp"
 
+#include <chrono>
 #include <cstdio>
+#include <string>
+#include <thread>
 #include <vector>
+
+static bool wait_for_worker_error(mao::BasicPitchOnnxWorker &worker)
+{
+	for (int attempt = 0; attempt < 100; ++attempt) {
+		if (!worker.last_error().empty())
+			return true;
+		std::this_thread::sleep_for(std::chrono::milliseconds(10));
+	}
+	return !worker.last_error().empty();
+}
 
 int main(int argc, char **argv)
 {
 	if (argc != 3) {
 		std::fprintf(stderr, "usage: basic_pitch_onnx_worker_tests ONNXRUNTIME_LIBRARY BASIC_PITCH_MODEL\n");
 		return 2;
+	}
+	{
+		mao::BasicPitchOnnxWorker failed_worker(std::string(argv[1]) + ".missing-worker-test", argv[2]);
+		std::vector<float> failed_waveform(mao::BasicPitchOnnxRuntime::kInputSamples, 0.0f);
+		uint64_t failed_sequence = 0;
+		if (!failed_worker.start()) {
+			std::fprintf(stderr, "worker did not start its asynchronous load attempt\n");
+			return 1;
+		}
+		const bool submitted_during_startup =
+			failed_worker.submit(failed_waveform.data(), failed_waveform.size(), &failed_sequence);
+		if (!wait_for_worker_error(failed_worker)) {
+			std::fprintf(stderr, "worker startup failure was not reported\n");
+			failed_worker.stop();
+			return 1;
+		}
+		if (submitted_during_startup && failed_worker.wait_for_result(failed_sequence, 20)) {
+			std::fprintf(stderr, "failed inference was reported as a result\n");
+			failed_worker.stop();
+			return 1;
+		}
+		if (failed_worker.wait_for_result(20)) {
+			std::fprintf(stderr, "failed worker reported a result without inference output\n");
+			failed_worker.stop();
+			return 1;
+		}
+		if (failed_worker.submit(failed_waveform.data(), failed_waveform.size())) {
+			std::fprintf(stderr, "failed worker accepted an inference request\n");
+			failed_worker.stop();
+			return 1;
+		}
+		failed_worker.stop();
+		if (!failed_worker.start() || !wait_for_worker_error(failed_worker)) {
+			std::fprintf(stderr, "worker could not restart after a failed load\n");
+			failed_worker.stop();
+			return 1;
+		}
+		failed_worker.stop();
 	}
 	mao::BasicPitchOnnxWorker worker(argv[1], argv[2]);
 	if (!worker.start()) {

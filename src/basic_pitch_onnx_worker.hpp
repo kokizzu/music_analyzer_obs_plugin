@@ -40,6 +40,7 @@ private:
 
 	const std::string runtime_library_path_;
 	const std::string model_path_;
+	std::mutex lifecycle_mutex_;
 	mutable std::mutex mutex_;
 	std::condition_variable condition_;
 	std::thread worker_;
@@ -51,7 +52,6 @@ private:
 	uint64_t first_valid_sequence_ = 1;
 	bool running_ = false;
 	bool stop_requested_ = false;
-	bool startup_complete_ = false;
 	std::string last_error_;
 };
 

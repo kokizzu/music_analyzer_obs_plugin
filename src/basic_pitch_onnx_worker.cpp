@@ -17,16 +17,21 @@ BasicPitchOnnxWorker::~BasicPitchOnnxWorker()
 
 bool BasicPitchOnnxWorker::start()
 {
-	std::lock_guard<std::mutex> lock(mutex_);
+	std::lock_guard<std::mutex> lifecycle_lock(lifecycle_mutex_);
+	std::unique_lock<std::mutex> lock(mutex_);
 	if (running_)
 		return true;
+	if (worker_.joinable()) {
+		lock.unlock();
+		worker_.join();
+		lock.lock();
+	}
 	if (runtime_library_path_.empty() || model_path_.empty()) {
 		last_error_ = "runtime library and model paths are required";
 		return false;
 	}
 	stop_requested_ = false;
 	reset_context_locked();
-	startup_complete_ = false;
 	last_error_.clear();
 	running_ = true;
 	worker_ = std::thread(&BasicPitchOnnxWorker::run, this);
@@ -35,17 +40,20 @@ bool BasicPitchOnnxWorker::start()
 
 void BasicPitchOnnxWorker::stop()
 {
+	std::lock_guard<std::mutex> lifecycle_lock(lifecycle_mutex_);
 	{
 		std::lock_guard<std::mutex> lock(mutex_);
-		if (!running_)
+		if (!running_ && !worker_.joinable())
 			return;
-		stop_requested_ = true;
+		if (running_)
+			stop_requested_ = true;
 	}
 	condition_.notify_all();
 	if (worker_.joinable())
 		worker_.join();
 	std::lock_guard<std::mutex> lock(mutex_);
 	running_ = false;
+	stop_requested_ = false;
 }
 
 void BasicPitchOnnxWorker::reset_context_locked()
@@ -86,19 +94,21 @@ bool BasicPitchOnnxWorker::wait_for_result(uint32_t timeout_ms)
 {
 	std::unique_lock<std::mutex> lock(mutex_);
 	const uint64_t sequence = pending_sequence_;
-	return condition_.wait_for(lock, std::chrono::milliseconds(timeout_ms), [this, sequence] {
+	condition_.wait_for(lock, std::chrono::milliseconds(timeout_ms), [this, sequence] {
 		return sequence < first_valid_sequence_ || result_sequence_ >= sequence ||
-		       (startup_complete_ && !last_error_.empty()) || !running_;
-	}) && sequence >= first_valid_sequence_;
+		       processed_sequence_ >= sequence || !running_;
+	});
+	return sequence >= first_valid_sequence_ && result_sequence_ >= sequence;
 }
 
 bool BasicPitchOnnxWorker::wait_for_result(uint64_t sequence, uint32_t timeout_ms)
 {
 	std::unique_lock<std::mutex> lock(mutex_);
-	return condition_.wait_for(lock, std::chrono::milliseconds(timeout_ms), [this, sequence] {
+	condition_.wait_for(lock, std::chrono::milliseconds(timeout_ms), [this, sequence] {
 		return sequence < first_valid_sequence_ || result_sequence_ >= sequence ||
-		       (startup_complete_ && !last_error_.empty()) || !running_;
-	}) && sequence >= first_valid_sequence_;
+		       processed_sequence_ >= sequence || !running_;
+	});
+	return sequence >= first_valid_sequence_ && result_sequence_ >= sequence;
 }
 
 bool BasicPitchOnnxWorker::copy_latest(BasicPitchCausalNotes &notes, uint64_t *sequence) const
@@ -124,13 +134,9 @@ void BasicPitchOnnxWorker::run()
 	if (!runtime.load(runtime_library_path_.c_str(), model_path_.c_str())) {
 		std::lock_guard<std::mutex> lock(mutex_);
 		last_error_ = runtime.last_error();
-		startup_complete_ = true;
+		running_ = false;
 		condition_.notify_all();
 		return;
-	}
-	{
-		std::lock_guard<std::mutex> lock(mutex_);
-		startup_complete_ = true;
 	}
 	condition_.notify_all();
 
@@ -162,10 +168,16 @@ void BasicPitchOnnxWorker::run()
 			if (sequence >= first_valid_sequence_) {
 				latest_ = notes;
 				result_sequence_ = sequence;
+				last_error_.clear();
 			}
 		}
 		condition_.notify_all();
 	}
+	{
+		std::lock_guard<std::mutex> lock(mutex_);
+		running_ = false;
+	}
+	condition_.notify_all();
 }
 
 } // namespace mao
