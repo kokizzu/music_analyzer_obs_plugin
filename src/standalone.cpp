@@ -1,5 +1,6 @@
 #include "analyzer.hpp"
 #include "runtime_ini.hpp"
+#include "sdl_capture_backlog.hpp"
 #include "standalone_audio_recovery.hpp"
 #ifdef MAO_STANDALONE_BASS_GUITAR
 #include "app_icon_bass_guitar_rgba.hpp"
@@ -2619,7 +2620,19 @@ int run_standalone(int argc, char **argv)
 			}
 			const uint32_t queued = SDL_GetQueuedAudioSize(session.capture);
 			diagnostic_queue_max = std::max(diagnostic_queue_max, queued);
-			if (queued >= sizeof(float)) {
+			if (mao::sdl_capture_backlog_exceeded(queued, static_cast<uint32_t>(capture_spec.freq),
+								    capture_spec.channels)) {
+				const uint32_t limit = mao::sdl_capture_backlog_limit_bytes(
+					static_cast<uint32_t>(capture_spec.freq), capture_spec.channels);
+				const double queued_ms = 1000.0 * queued /
+					(static_cast<double>(capture_spec.freq) * capture_spec.channels * sizeof(float));
+				std::fprintf(stderr,
+					"SDL capture backlog exceeded %u ms: queued_bytes=%u queued_ms=%.1f limit_bytes=%u; dropping stale audio and resetting analyzer\n",
+					mao::kSdlCaptureBacklogLimitMs, queued, queued_ms, limit);
+				SDL_ClearQueuedAudio(session.capture);
+				reset_visual_state();
+				window_changed = true;
+			} else if (queued >= sizeof(float)) {
 				const uint32_t wanted =
 					std::min<uint32_t>(queued, static_cast<uint32_t>(capture_bytes.size()));
 				SDL_ClearError();

@@ -28,6 +28,7 @@ SDL messages. No audio recordings are created.
 Verification targets:
 
 - `make test-capture-queue`: ordering and bounded-overflow behavior.
+- `make test-sdl-capture-backlog`: 250 ms SDL queue budget and slow-consumer reset policy.
 - `make test-windows-native-capture`: Wine native input packet delivery,
   failed-name selection, preserved fallback rate, and close/reopen lifecycle.
 - `make package-windows-standalone`: both Windows executable self-tests.
@@ -45,6 +46,11 @@ stays visible and retries with backoff; a later audio-device-added event causes
 an immediate retry. On Linux, the FFmpeg Pulse/PipeWire speaker monitor is
 reopened when its output device is removed or its stream ends. Windows native
 WASAPI input and loopback retain their existing endpoint recovery paths.
+
+The SDL queued-audio path has a 250 ms budget based on the opened format. If a
+slow consumer lets it exceed that age, the standalone logs the queued size,
+clears stale audio, and resets analyzer history before resuming from fresh
+capture. This avoids replaying delayed audio against the current display state.
 
 `make test-audio-capture-recovery` includes a focused selector/order regression
 for removed-device filtering and fallback ordering.

@@ -55,6 +55,13 @@ $(BUILD_DIR)/standalone_audio_recovery_tests: tests/standalone_audio_recovery.cp
 test-sdl-capture-recovery: $(BUILD_DIR)/standalone_audio_recovery_tests
 	$(BUILD_DIR)/standalone_audio_recovery_tests
 
+$(BUILD_DIR)/sdl_capture_backlog_tests: tests/sdl_capture_backlog.cpp src/sdl_capture_backlog.hpp | $(BUILD_DIR)
+	$(CXX) $(CXXFLAGS) -Isrc $< -o $@
+
+.PHONY: test-sdl-capture-backlog
+test-sdl-capture-backlog: $(BUILD_DIR)/sdl_capture_backlog_tests
+	$(BUILD_DIR)/sdl_capture_backlog_tests
+
 .PHONY: verify-verbose-audio-logs test-quiet-audio-default test-quiet-audio-runtime
 verify-verbose-audio-logs: test-quiet-audio-runtime scripts/verify_verbose_audio_logs.py
 	$(PYTHON) scripts/verify_verbose_audio_logs.py
@@ -72,7 +79,7 @@ test-capture-queue: scripts/test_capture_queue.py tests/capture_queue.cpp src/ca
 test-windows-native-capture: scripts/test_windows_native_capture.py tests/windows_native_capture.cpp src/windows_input_capture.hpp src/capture_queue.hpp
 	$(PYTHON) scripts/test_windows_native_capture.py
 # Reviewed-path publication helpers for the standalone runtime slice.
-standalone-runtime-commit-paths := GNUmakefile make/standalone_runtime.mk src/standalone.cpp src/standalone_audio_recovery.hpp src/runtime_ini.hpp scripts/windows_standalone.py scripts/windows_basic_pitch.py scripts/verify_windows_runtime_bundle.py scripts/test_runtime_ini.py scripts/test_runtime_ini_windows.py scripts/test_capture_queue.py scripts/test_windows_native_capture.py scripts/test_quiet_audio_default.py scripts/verify_verbose_audio_logs.py docs/runtime_configuration.md docs/windows_standalone.md docs/windows_basic_pitch_evaluation.md docs/windows_native_capture.md MusicAnalyzer.ini.example tests/runtime_ini.cpp tests/capture_queue.cpp tests/windows_native_capture.cpp tests/test_standalone_basic_pitch_cli.py tests/test_standalone_basic_pitch_playback.py tests/test_standalone_idle_contract.py tests/test_standalone_diagnostics.py tests/standalone_audio_recovery.cpp
+standalone-runtime-commit-paths := GNUmakefile make/standalone_runtime.mk src/standalone.cpp src/sdl_capture_backlog.hpp src/standalone_audio_recovery.hpp src/runtime_ini.hpp scripts/windows_standalone.py scripts/windows_basic_pitch.py scripts/verify_windows_runtime_bundle.py scripts/test_runtime_ini.py scripts/test_runtime_ini_windows.py scripts/test_capture_queue.py scripts/test_windows_native_capture.py scripts/test_quiet_audio_default.py scripts/verify_verbose_audio_logs.py docs/runtime_configuration.md docs/windows_standalone.md docs/windows_basic_pitch_evaluation.md docs/windows_native_capture.md MusicAnalyzer.ini.example tests/runtime_ini.cpp tests/capture_queue.cpp tests/windows_native_capture.cpp tests/test_standalone_basic_pitch_cli.py tests/test_standalone_basic_pitch_playback.py tests/test_standalone_idle_contract.py tests/test_standalone_diagnostics.py tests/standalone_audio_recovery.cpp tests/sdl_capture_backlog.cpp
 
 stage-standalone-runtime-changes: COMMIT_MESSAGE=--stage-only
 stage-standalone-runtime-changes: COMMIT_PATHS=$(standalone-runtime-commit-paths)
