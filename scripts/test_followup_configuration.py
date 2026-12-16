@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Regression checks for optional detection paths and install/config defaults."""
+"""Regression checks for detection toggles and Basic Pitch deployment wiring."""
 
 from __future__ import annotations
 from makefile_source import read_makefile
@@ -74,11 +74,8 @@ def main() -> int:
     install_start = makefile.index("install-user:")
     install_end = makefile.find("\n\n", install_start)
     install_recipe = makefile[install_start : install_end if install_end >= 0 else len(makefile)]
-    if "$(BASIC_PITCH_ONNX_MODEL)" in install_recipe:
-        failures.append("default install still copies the optional Basic Pitch model")
-    install_target = re.search(r"(?m)^install-user-basic-pitch:[^\n]*", makefile)
-    if not install_target or "$(BASIC_PITCH_ONNX_MODEL)" not in install_target.group(0):
-        failures.append("explicit Basic Pitch install target is missing")
+    if "$(ONNXRUNTIME_LIBRARY)" not in install_recipe or "$(BASIC_PITCH_ONNX_MODEL)" not in install_recipe:
+        failures.append("install-user must install the ONNX runtime and model used by plugin Basic Pitch support")
 
     all_rule = re.search(r"(?ms)^all:.*?(?=^[^\t #].*:|\Z)", makefile)
     if not all_rule:
@@ -87,9 +84,8 @@ def main() -> int:
         for line_number, line in enumerate(makefile.splitlines(), 1):
             if line.startswith("all"):
                 print(f"{line_number}: {line}")
-    elif "ONNXRUNTIME_LIBRARY" in all_rule.group(0) or "BASIC_PITCH_ONNX_MODEL" in all_rule.group(0):
-        failures.append("default all rule still pulls optional Basic Pitch assets")
-        print("default all rule:\n" + all_rule.group(0).rstrip())
+    elif "$(BUILD_DIR)/music-analyzer-obs.so" not in all_rule.group(0):
+        failures.append("default all rule must build the OBS plugin")
 
     if failures:
         print("follow-up configuration regressions:")
@@ -97,41 +93,35 @@ def main() -> int:
             print(f"- {failure}")
         return 1
 
-    make_text = read_makefile(Path("Makefile"))
+    make_text = makefile
     require(
         "$(BUILD_DIR)/basic_pitch_onnx_runtime.o:" in make_text
-        and "-DMAO_NO_ONNX_RUNTIME" in make_text,
-        "default Basic Pitch runtime must compile as a stub",
-    )
-    require(
-        "$(BASIC_PITCH_REAL_RUNTIME_OBJ):" in make_text
         and "$(ONNXRUNTIME_HEADER)" in make_text,
-        "real Basic Pitch runtime must remain an explicit ONNX-dependent target",
-    )
-    install_marker = "install-user-basic-pitch:"
-    install_start = make_text.find(install_marker)
-    install_line = make_text[install_start:].splitlines()[0] if install_start >= 0 else ""
-    require(
-        "BASIC_PITCH_PLUGIN ?=" in make_text
-        and "$(BASIC_PITCH_PLUGIN)" in install_line,
-        "Basic Pitch install must build the opt-in plugin",
+        "plugin Basic Pitch runtime must track its ONNX header dependency",
     )
     require(
-        "$(BUILD_DIR)/basic_pitch_onnx_runtime_tests: $(BASIC_PITCH_REAL_RUNTIME_OBJ)" in make_text,
-        "Basic Pitch runtime tests must use the real runtime object",
+        "BASIC_PITCH_RUNTIME_OBJS := $(BUILD_DIR)/basic_pitch_onnx_runtime.o" in make_text
+        and "PLUGIN_OBJS := $(BUILD_DIR)/analyzer.o" in make_text
+        and "$(BASIC_PITCH_RUNTIME_OBJS)" in make_text.split("PLUGIN_OBJS :=", 1)[1].split("\n", 1)[0],
+        "OBS plugin must link the Basic Pitch runtime support objects",
     )
     require(
-        "$(BUILD_DIR)/basic_pitch_onnx_signal_tests: $(BASIC_PITCH_REAL_RUNTIME_OBJS)" in make_text,
-        "Basic Pitch signal tests must use the real runtime objects",
+        "$(BUILD_DIR)/basic_pitch_onnx_runtime_tests: $(BUILD_DIR)/basic_pitch_onnx_runtime.o" in make_text,
+        "Basic Pitch runtime tests must link the runtime object",
     )
     require(
-        "$(BUILD_DIR)/basic_pitch_onnx_worker_tests: $(BASIC_PITCH_REAL_RUNTIME_OBJS)" in make_text,
-        "Basic Pitch worker tests must use the real runtime objects",
+        "$(BUILD_DIR)/basic_pitch_onnx_signal_tests: $(BUILD_DIR)/basic_pitch_onnx_runtime.o $(BUILD_DIR)/basic_pitch_onnx_decoder.o" in make_text,
+        "Basic Pitch signal tests must link the runtime and decoder objects",
     )
     require(
-        "$(BUILD_DIR)/basic_pitch_onnx_musicnet: $(ANALYZER_ONNX_TEST_OBJ)" in make_text
-        and "$(BUILD_DIR)/basic_pitch_medleydb_context: $(ANALYZER_ONNX_TEST_OBJ)" in make_text,
-        "ONNX analyzer corpus tests must use the real runtime object",
+        "$(BUILD_DIR)/basic_pitch_onnx_worker_tests: $(BUILD_DIR)/basic_pitch_onnx_runtime.o $(BUILD_DIR)/basic_pitch_onnx_decoder.o $(BUILD_DIR)/basic_pitch_onnx_worker.o" in make_text,
+        "Basic Pitch worker tests must link the runtime, decoder, and worker objects",
+    )
+    require(
+        "$(ONNXRUNTIME_HEADER) $(BASIC_PITCH_ONNX_MODEL): scripts/download_basic_pitch_onnx_probe.sh" in make_text
+        and "cp $(ONNXRUNTIME_LIBRARY) $(OBS_USER_PLUGIN_DATA_DIR)/libonnxruntime.so" in make_text
+        and "cp $(BASIC_PITCH_ONNX_MODEL) $(OBS_USER_PLUGIN_DATA_DIR)/nmp.onnx" in make_text,
+        "Basic Pitch runtime assets must be prepared and copied into the plugin data directory",
     )
     require(
         "show_other_row" not in read_makefile(Path("src/visualizer_renderer.hpp"))
@@ -141,23 +131,8 @@ def main() -> int:
     require(
         "PLUGIN_OBJS :=" in make_text
         and "PLUGIN_OBJS := $(BUILD_DIR)/analyzer.o" in make_text
-        and "$(BASIC_PITCH_RUNTIME_OBJS)" not in make_text.split("PLUGIN_OBJS :=", 1)[1].split("\n", 1)[0],
-        "default plugin must not link Basic Pitch support objects",
-    )
-    require(
-        "$(BUILD_DIR)/analyzer.o:" in make_text
-        and "-DMAO_DISABLE_BASIC_PITCH" in make_text,
-        "default analyzer must compile with Basic Pitch disabled",
-    )
-    require(
-        "$(BUILD_DIR)/analyzer_basic_pitch.o:" in make_text
-        and "-DMAO_ENABLE_BASIC_PITCH" in make_text,
-        "opt-in analyzer must compile with Basic Pitch enabled",
-    )
-    require(
-        "$(BUILD_DIR)/analyzer_test_basic_pitch.o" in make_text
-        and "ANALYZER_ONNX_TEST_OBJ := $(BUILD_DIR)/analyzer_test_basic_pitch.o" in make_text,
-        "ONNX analyzer tests must use the Basic Pitch-enabled analyzer object",
+        and "$(BASIC_PITCH_RUNTIME_OBJS)" in make_text.split("PLUGIN_OBJS :=", 1)[1].split("\n", 1)[0],
+        "plugin object list must keep the Basic Pitch runtime linked",
     )
     print("follow-up configuration: ok")
     return 0

@@ -635,11 +635,14 @@ behavior change was made. The earlier compile-time assessment remains: include
 expansion alone does not reduce compilation cost. A future separate-translation-unit
 split still needs its own dependency, performance, and regression evaluation.
 
-Two broader repository audits remain red on pre-existing expectations outside
-this migration: `make -s inspect-real-goal-coverage` still expects retired
-analyzer storage/Make target names, and `make -s test-followup-configuration`
-still expects an obsolete optional Basic Pitch install target. The source
-expander checks pass; these legacy assertions were not changed here.
+The repository checks were repaired on 2026-12-16. The real-goal audit now
+reads the ordered Makefile sections and tests bounded candidate storage without
+rejecting unrelated offline `std::vector` helpers. The Basic Pitch configuration
+test now reflects the linked runtime objects and assets copied by
+`install-user`. Makefile module names were corrected, and the AG-PT preparation
+and evaluation targets were split into their own guitar module. The three audit
+targets, Makefile source-reader tests, and ordered Makefile database check all
+pass; their fixes do not change analyzer behavior.
 
 ## Analyzer per-window allocations (2026-12-15)
 

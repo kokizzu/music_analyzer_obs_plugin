@@ -25,7 +25,7 @@ include make/sections/drums-002.mk
 include make/sections/android-001.mk
 include make/sections/basic-pitch-001.mk
 include make/sections/basic-pitch-002.mk
-include make/sections/core-003.mk
+include make/sections/analyzer-019.mk
 include make/sections/drums-003.mk
 include make/sections/drums-004.mk
 include make/sections/drums-005.mk
@@ -86,7 +86,8 @@ include make/sections/maintenance-002.mk
 include make/sections/drums-016.mk
 include make/sections/chords-009.mk
 include make/sections/chords-010.mk
-include make/sections/guitar-016.mk
+include make/sections/analyzer-020.mk
+include make/sections/guitar-020.mk
 include make/sections/tempo-002.mk
 include make/sections/tempo-003.mk
 include make/sections/tempo-004.mk

@@ -135,9 +135,9 @@ $(BUILD_DIR):
 $(DEPS_DIR): | $(BUILD_DIR)
 	mkdir -p $(DEPS_DIR)
 
-# Optional research-only ONNX probe.  It is deliberately not a prerequisite of
-# `all` or `install-user`: the live fusion path must first pass protected-corpus
-# gates and run off the OBS audio thread.
+# Prepare the ONNX runtime headers/model bundle when the plugin runtime or a
+# Basic Pitch test needs it. The plugin links this runtime support, and
+# `install-user` copies its runtime library and model into the plugin data dir.
 $(ONNXRUNTIME_HEADER) $(BASIC_PITCH_ONNX_MODEL): scripts/download_basic_pitch_onnx_probe.sh | $(BUILD_DIR)
 	$(SHELL) scripts/download_basic_pitch_onnx_probe.sh "$(ONNXRUNTIME_VERSION)" "$(ONNXRUNTIME_ROOT)" "$(BASIC_PITCH_ONNX_MODEL)"
 

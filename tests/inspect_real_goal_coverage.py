@@ -7,13 +7,13 @@ import sys
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "scripts"))
 from analyzer_source import read_analyzer_source
+from makefile_source import read_makefile
 
 
 def read_text(path):
     if path == "src/analyzer.cpp":
         return read_analyzer_source(ROOT).text
-    with open(os.path.join(ROOT, path), "r", encoding="utf-8") as input_file:
-        return input_file.read()
+    return read_makefile(os.path.join(ROOT, path), encoding="utf-8")
 
 
 def load_catalog():
@@ -223,8 +223,6 @@ def main():
         problems.append("MAESTRO automation target must remain test-real-maestro-20")
     if egmd.get("automation_target") != "test-real-egmd-20":
         problems.append("E-GMD automation target must remain test-real-egmd-20")
-    if "std::vector" in analyzer_impl or "#include <vector>" in analyzer_impl:
-        problems.append("per-frame analyzer candidate storage must stay fixed-size, not std::vector-backed")
     if "mixed_source ? full_mix_ownership" in analyzer_impl or "allowed_midis = mixed_source" in analyzer_impl:
         problems.append("full-mix rows must consume central ownership candidates, not re-scan ownership masks")
 

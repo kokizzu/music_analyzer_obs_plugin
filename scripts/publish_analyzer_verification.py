@@ -11,7 +11,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 PATHS = (
     "Makefile",
-    "make/sections/guitar-016.mk",
+    "make/sections/analyzer-020.mk",
     "make/sections/tempo-008.mk",
     "make/sections/analyzer-017.mk",
     "tests/test_backbeat_tempo.py",
