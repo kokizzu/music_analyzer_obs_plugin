@@ -20,6 +20,8 @@ class WindowsInputCapture {
 	std::mutex wake_mutex_;
 	std::condition_variable wake_condition_;
 	std::atomic<std::uint64_t> dropped_samples_{0};
+	std::atomic<std::uint64_t> dropped_duration_microseconds_{0};
+	std::atomic<std::uint64_t> reconnects_{0};
 public:
 	~WindowsInputCapture() { close(); }
 	void close()
@@ -35,7 +37,6 @@ public:
 		close();
 		stop_ = false;
 		failed_ = false;
-		dropped_samples_ = 0;
 		std::promise<uint32_t> opened;
 		auto result = opened.get_future();
 		try {
@@ -75,8 +76,10 @@ public:
 								std::lock_guard<std::mutex> lock(mutex_);
 								queue_.reset(capacity);
 							}
-							std::fprintf(stderr, "WASAPI capture recovered: source=%s rate=%u\n",
-								     name.c_str(), sample_rate);
+							const auto reconnect_count = reconnects_.fetch_add(1, std::memory_order_relaxed) + 1;
+							std::fprintf(stderr, "WASAPI capture recovered: source=%s rate=%u reconnects=%llu\n",
+								     name.c_str(), sample_rate,
+								     static_cast<unsigned long long>(reconnect_count));
 							return true;
 						}
 						std::fprintf(stderr, "WASAPI capture reopen pending: source=%s retry_ms=%lld\n",
@@ -102,16 +105,21 @@ public:
 					if (!block.empty()) {
 						std::lock_guard<std::mutex> lock(mutex_);
 						const auto excess = queue_.append(block);
-						if (excess)
-							dropped_samples_.fetch_add(excess, std::memory_order_relaxed);
 						if (excess) {
+							dropped_samples_.fetch_add(excess, std::memory_order_relaxed);
+							dropped_duration_microseconds_.fetch_add(
+								static_cast<std::uint64_t>(excess) * 1000000u / sample_rate,
+								std::memory_order_relaxed);
 							const auto now = std::chrono::steady_clock::now();
 							if (last_overrun_log == std::chrono::steady_clock::time_point{} ||
 							    now - last_overrun_log >= std::chrono::seconds(1)) {
 								last_overrun_log = now;
-								std::fprintf(stderr, "WASAPI queue overrun: t=%lu dropped_frames=%llu limit_ms=250\n",
+								const double dropped_ms = dropped_duration_microseconds_.load(
+									std::memory_order_relaxed) / 1000.0;
+								std::fprintf(stderr, "WASAPI queue overrun: t=%lu dropped_frames=%llu dropped_ms=%.3f limit_ms=250\n",
 									     static_cast<unsigned long>(GetTickCount()),
-									     static_cast<unsigned long long>(dropped_samples_.load(std::memory_order_relaxed)));
+									     static_cast<unsigned long long>(dropped_samples_.load(std::memory_order_relaxed)),
+									     dropped_ms);
 							}
 						}
 					}
@@ -151,6 +159,11 @@ public:
 	}
 	bool failed() const { return failed_; }
 	std::uint64_t dropped_samples() const { return dropped_samples_.load(std::memory_order_relaxed); }
+	std::uint64_t dropped_duration_microseconds() const
+	{
+		return dropped_duration_microseconds_.load(std::memory_order_relaxed);
+	}
+	std::uint64_t reconnects() const { return reconnects_.load(std::memory_order_relaxed); }
 	void drain(std::vector<float> &samples)
 	{
 		std::lock_guard<std::mutex> lock(mutex_);

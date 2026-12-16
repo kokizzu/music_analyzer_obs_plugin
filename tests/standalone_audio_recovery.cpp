@@ -1,4 +1,5 @@
 #include "standalone_audio_recovery.hpp"
+#include "capture_diagnostics.hpp"
 
 #include <cstdio>
 #include <string>
@@ -80,6 +81,17 @@ int main()
 	expect(recovered, "fallback opens after selected candidate fails");
 	expect(expect_order(attempted, {1, 0}, "open callback retries fallback"),
 	       "open callback retry order");
+	mao::CaptureDiagnostics diagnostics;
+	if (recovered)
+		diagnostics.record_reconnects();
+	expect(diagnostics.reconnects() == 1, "successful recovery is counted once");
+	const bool failed_recovery = mao::standalone_audio::try_reopen_source(
+		available, Source{2, "removed"}, 1, same_source,
+		[](std::size_t) { return false; });
+	if (failed_recovery)
+		diagnostics.record_reconnects();
+	expect(!failed_recovery && diagnostics.reconnects() == 1,
+	       "failed recovery attempts do not change successful count");
 
 	if (failures != 0) {
 		std::fprintf(stderr, "standalone audio recovery: %d/%d checks failed\n", failures, checks);

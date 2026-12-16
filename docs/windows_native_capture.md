@@ -21,6 +21,13 @@ weight, surrounds get reduced weight, and LFE is omitted. Unknown or mismatched
 layouts retain equal-channel averaging. Coefficients are prepared when opening
 the device, so packet processing does not allocate or recalculate them.
 
+With `--debug-audio`, each capture heartbeat reports cumulative dropped mono
+frames, their total duration in milliseconds, and successful reconnects. SDL
+stale-queue clears and native WASAPI queue overruns contribute to the totals.
+WASAPI overrun messages report cumulative dropped frames and duration, while
+recovery messages report cumulative reconnects. Reopening the same capture
+object does not reset these counters.
+
 Verbose diagnostic logging is off by default; use `--debug-audio` to opt in.
 Startup, device changes, recovery, warnings, errors, and shutdown remain logged.
 Each executable appends to its own
@@ -39,7 +46,8 @@ Verification targets:
 - `make measure-stereo-downmix`: compare the old equal-average loop with the
   precomputed equal-weight and 5.1 mixing loops on synthetic 48 kHz packets.
 - `make test-windows-native-capture`: Wine native input packet delivery,
-  failed-name selection, preserved fallback rate, and close/reopen lifecycle.
+  failed-name selection, preserved fallback rate, close/reopen lifecycle, and
+  dropped-frame duration after a simulated 500 ms consumer stall.
 - `make package-windows-standalone`: both Windows executable self-tests.
 - `make test-quiet-audio-default`: quiet defaults and retained device-event logging.
 - `make test-quiet-audio-runtime`: both Windows binaries process fixture audio

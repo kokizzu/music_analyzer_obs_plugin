@@ -756,6 +756,24 @@ build, Windows x64 cross-build, PE/import verification, Wine self-tests, and
 Basic Pitch self-tests also passed. Wine does not verify a physical WASAPI
 driver or endpoint.
 
+## Capture loss and reconnect diagnostics (2026-12-16)
+
+The `--debug-audio` capture heartbeat now reports process-cumulative dropped
+mono frames, their total duration in milliseconds, and successful reconnects.
+SDL capture removal/stopped/backlog clears and WASAPI native queue overruns
+contribute dropped audio. Native queue overrun logs include cumulative frames
+and duration, while successful internal WASAPI reopen logs include the
+reconnect count. The counters retain their totals across capture reopen.
+
+The SDL slow-consumer fixture queued 300 ms against the 250 ms threshold and
+verified 14,400 dropped frames / 300 ms. The Wine native capture test paused
+draining for 500 ms; the bounded 250 ms worker queue reported 11,520 dropped
+frames / 240 ms, retained those totals across a close/reopen, and counted zero
+reconnects. The standalone dummy-capture test also verified a real debug
+heartbeat prints zeroed counters before any loss or reconnect. Recovery-order
+and capture-source contract checks passed. These are synthetic/dummy and Wine
+checks; physical device removal was not exercised.
+
 ## Analyzer window-planning translation unit (2026-12-16)
 
 The source manifest now supports ordered independent analyzer translation

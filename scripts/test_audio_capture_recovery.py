@@ -12,9 +12,13 @@ def require(text: str, fragment: str, path: Path) -> None:
 def main() -> int:
     windows_path = Path("src/standalone.cpp")
     windows_loopback_path = Path("src/windows_loopback.hpp")
+    windows_input_path = Path("src/windows_input_capture.hpp")
+    diagnostics_path = Path("src/capture_diagnostics.hpp")
     android_path = Path("android/app/src/main/java/dev/benalu/musicanalyzer/MainActivity.java")
     windows = windows_path.read_text(encoding="utf-8")
     loopback = windows_loopback_path.read_text(encoding="utf-8")
+    windows_input = windows_input_path.read_text(encoding="utf-8")
+    diagnostics = diagnostics_path.read_text(encoding="utf-8")
     android = android_path.read_text(encoding="utf-8")
 
     for fragment in (
@@ -29,8 +33,16 @@ def main() -> int:
         "open_live_source(live_source_index)",
         "WASAPI speaker loopback lost; attempting automatic recovery",
         "std::chrono::milliseconds(delay_ms)",
+        "capture_diagnostics.record_dropped_frames(",
+        "capture_diagnostics.record_reconnects();",
+        "dropped_frames=%llu dropped_ms=%.3f reconnects=%llu",
     ):
         require(windows, fragment, windows_path)
+    require(diagnostics, "dropped_milliseconds() const noexcept", diagnostics_path)
+    require(diagnostics, "reconnects() const noexcept", diagnostics_path)
+    require(windows_input, "dropped_duration_microseconds_", windows_input_path)
+    require(windows_input, "reconnects_.fetch_add", windows_input_path)
+    require(windows_input, "dropped_ms=%.3f limit_ms=250", windows_input_path)
     require(loopback, "constexpr REFERENCE_TIME kBufferDuration = 100 * 10000;", windows_loopback_path)
     require(loopback, "AUDCLNT_STREAMFLAGS_LOOPBACK", windows_loopback_path)
     require(loopback, "format_->wBitsPerSample == 24", windows_loopback_path)

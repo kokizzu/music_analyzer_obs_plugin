@@ -132,7 +132,7 @@ def main() -> int:
             fail("nonzero standalone exit status was not persisted")
 
         process = subprocess.Popen(
-            [str(binary), "--default-input", "--hold", "--no-hardware"],
+            [str(binary), "--default-input", "--hold", "--no-hardware", "--debug-audio"],
             env=env,
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
@@ -145,7 +145,12 @@ def main() -> int:
                     fail(f"held standalone exited early with status {process.returncode}")
                 text = log_path.read_text(encoding="utf-8")
                 if text.count("standalone run started") >= 3 and "active audio source:" in text:
-                    break
+                    heartbeat = next((line for line in text.splitlines()
+                                      if line.startswith("capture heartbeat:")), "")
+                    if heartbeat:
+                        if "dropped_frames=0 dropped_ms=0.000 reconnects=0" not in heartbeat:
+                            fail(f"dummy capture heartbeat has unexpected drop/reconnect counts: {heartbeat}")
+                        break
                 time.sleep(0.02)
             else:
                 fail("held standalone did not open the dummy capture source")

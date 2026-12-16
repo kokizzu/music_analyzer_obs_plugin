@@ -5,6 +5,7 @@
 #include "standalone_latency.hpp"
 #include "standalone_pcm_ingest.hpp"
 #include "standalone_audio_recovery.hpp"
+#include "capture_diagnostics.hpp"
 #include "stereo_downmix.hpp"
 #ifdef MAO_STANDALONE_BASS_GUITAR
 #include "app_icon_bass_guitar_rgba.hpp"
@@ -2525,6 +2526,7 @@ int run_standalone(int argc, char **argv)
 	uint64_t diagnostic_frames = 0;
 	double diagnostic_squares = 0.0;
 	float diagnostic_peak = 0.0f;
+	mao::CaptureDiagnostics capture_diagnostics;
 	double diagnostic_analysis_ms = 0.0;
 	double diagnostic_loop_ms = 0.0;
 	uint32_t diagnostic_queue_max = 0;
@@ -2608,9 +2610,19 @@ int run_standalone(int argc, char **argv)
 	bool loopback_reconnect_pending = false;
 	uint32_t loopback_reconnect_attempt = 0;
 	auto next_loopback_retry = std::chrono::steady_clock::now();
+	uint64_t native_dropped_frames_reported = 0;
+	uint64_t native_dropped_duration_reported_us = 0;
+	uint64_t native_reconnects_reported = 0;
 	std::vector<float> native_samples;
 	native_samples.reserve(std::max<uint32_t>(1, options.sample_rate / 4));
 #endif
+	auto record_queued_audio_drop = [&](uint32_t queued_bytes) {
+		const uint32_t channels = capture_spec.channels;
+		const uint32_t rate = capture_spec.freq > 0
+			? static_cast<uint32_t>(capture_spec.freq) : options.sample_rate;
+		capture_diagnostics.record_dropped_frames(
+			mao::capture_frames_from_pcm_bytes(queued_bytes, channels), rate);
+	};
 
 	while (running) {
 		SDL_Event event;
@@ -2627,7 +2639,11 @@ int run_standalone(int argc, char **argv)
 				!event.adevice.iscapture && pulse_monitor_is_active();
 			if (active_sdl_capture_removed || active_monitor_removed) {
 				std::fprintf(stderr, "audio device removed; attempting selected-source recovery\n");
+				if (active_sdl_capture_removed && session.capture)
+					record_queued_audio_drop(SDL_GetQueuedAudioSize(session.capture));
 				const bool recovered = recover_live_source();
+				if (recovered)
+					capture_diagnostics.record_reconnects();
 				sdl_source_reconnect_pending = !recovered;
 				sdl_source_reconnect_attempt = 0;
 				next_sdl_source_retry = std::chrono::steady_clock::now() + std::chrono::milliseconds(250);
@@ -2640,6 +2656,7 @@ int run_standalone(int argc, char **argv)
 			if (event.type == SDL_AUDIODEVICEADDED && sdl_source_reconnect_pending) {
 				std::fprintf(stderr, "SDL audio device added; retrying source recovery\n");
 				if (recover_live_source()) {
+					capture_diagnostics.record_reconnects();
 					sdl_source_reconnect_pending = false;
 					sdl_source_reconnect_attempt = 0;
 					reset_visual_state();
@@ -2712,6 +2729,7 @@ int run_standalone(int argc, char **argv)
 		if (sdl_source_reconnect_pending && now >= next_sdl_source_retry) {
 			if (recover_live_source()) {
 				std::fprintf(stderr, "audio source recovery succeeded after retry\n");
+				capture_diagnostics.record_reconnects();
 				sdl_source_reconnect_pending = false;
 				if (!pulse_monitor_is_active())
 					sdl_source_reconnect_attempt = 0;
@@ -2751,6 +2769,7 @@ int run_standalone(int argc, char **argv)
 				loopback_reconnect_attempt = 0;
 			} else if (open_live_source(live_source_index)) {
 				std::fprintf(stderr, "WASAPI speaker loopback reconnected\n");
+				capture_diagnostics.record_reconnects();
 				loopback_reconnect_pending = false;
 				loopback_reconnect_attempt = 0;
 				reset_visual_state();
@@ -2794,7 +2813,10 @@ int run_standalone(int argc, char **argv)
 					std::chrono::steady_clock::now() - begin).count();
 			if (native_input.failed()) {
 				std::fprintf(stderr, "native capture stopped; reopening selected source\n");
-				if (open_live_source(live_source_index)) reset_visual_state();
+				if (open_live_source(live_source_index)) {
+					capture_diagnostics.record_reconnects();
+					reset_visual_state();
+				}
 				else { std::fprintf(stderr, "selected capture source recovery failed; exiting\n"); running = false; }
 			}
 		}
@@ -2843,6 +2865,7 @@ int run_standalone(int argc, char **argv)
 			}
 			if (status == SDL_AUDIO_STOPPED && !sdl_source_reconnect_pending) {
 				std::fprintf(stderr, "SDL capture stopped; scheduling selected-source recovery\n");
+				record_queued_audio_drop(SDL_GetQueuedAudioSize(session.capture));
 				SDL_ClearQueuedAudio(session.capture);
 				sdl_source_reconnect_pending = true;
 				sdl_source_reconnect_attempt = 0;
@@ -2854,6 +2877,7 @@ int run_standalone(int argc, char **argv)
 			diagnostic_queue_max = std::max(diagnostic_queue_max, queued);
 			if (mao::sdl_capture_backlog_exceeded(queued, static_cast<uint32_t>(capture_spec.freq),
 								    capture_spec.channels)) {
+				record_queued_audio_drop(queued);
 				const uint32_t limit = mao::sdl_capture_backlog_limit_bytes(
 					static_cast<uint32_t>(capture_spec.freq), capture_spec.channels);
 				const double queued_ms = 1000.0 * queued /
@@ -2934,15 +2958,33 @@ int run_standalone(int argc, char **argv)
 				int capture_status = session.capture ? static_cast<int>(SDL_GetAudioDeviceStatus(session.capture)) : -1;
 #if defined(_WIN32)
 				if (native_input_selected) capture_status = native_input.failed() ? 0 : 1;
+				const uint64_t native_dropped_frames = native_input.dropped_samples();
+				const uint64_t native_dropped_duration_us = native_input.dropped_duration_microseconds();
+				if (native_dropped_frames >= native_dropped_frames_reported &&
+				    native_dropped_duration_us >= native_dropped_duration_reported_us) {
+					capture_diagnostics.record_dropped_duration(
+						native_dropped_frames - native_dropped_frames_reported,
+						native_dropped_duration_us - native_dropped_duration_reported_us);
+					native_dropped_frames_reported = native_dropped_frames;
+					native_dropped_duration_reported_us = native_dropped_duration_us;
+				}
+				const uint64_t native_reconnects = native_input.reconnects();
+				if (native_reconnects >= native_reconnects_reported) {
+					capture_diagnostics.record_reconnects(native_reconnects - native_reconnects_reported);
+					native_reconnects_reported = native_reconnects;
+				}
 #endif
 				std::fprintf(stderr,
-					"capture heartbeat: uptime_ms=%u source=%s elapsed=%.3f status=%d frames=%llu rms=%.6f peak=%.6f queue_max_ms=%.1f analysis_ms=%.1f loop_max_ms=%.1f sequence=%llu idle=%d snapshot_rms=%.6f\n",
+					"capture heartbeat: uptime_ms=%u source=%s elapsed=%.3f status=%d frames=%llu rms=%.6f peak=%.6f queue_max_ms=%.1f dropped_frames=%llu dropped_ms=%.3f reconnects=%llu analysis_ms=%.1f loop_max_ms=%.1f sequence=%llu idle=%d snapshot_rms=%.6f\n",
 					SDL_GetTicks(), options.source_name.c_str(), elapsed,
 					capture_status,
 					static_cast<unsigned long long>(diagnostic_frames),
 					diagnostic_frames ? std::sqrt(diagnostic_squares / diagnostic_frames) : 0.0,
 					static_cast<double>(diagnostic_peak),
 					1000.0 * diagnostic_queue_max / (sizeof(float) * options.sample_rate),
+					static_cast<unsigned long long>(capture_diagnostics.dropped_frames()),
+					capture_diagnostics.dropped_milliseconds(),
+					static_cast<unsigned long long>(capture_diagnostics.reconnects()),
 					diagnostic_analysis_ms, diagnostic_loop_ms,
 					static_cast<unsigned long long>(analyzer.snapshot().sequence),
 					analyzer.idle_silence() ? 1 : 0, static_cast<double>(analyzer.snapshot().rms));
