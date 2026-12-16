@@ -105,3 +105,9 @@ VOCALSET_FULL_MIX_TEST_MAKE_JOBS = $(if $(filter -j%,$(MAKEFLAGS)),,-j$(VOCALSET
 VOCALSET_FULL_MIX_ATTRIBUTE_MAKE_JOBS = $(if $(filter -j%,$(MAKEFLAGS)),,-j$(VOCALSET_FULL_MIX_SHARDS))
 REAL_NOTE_SAMPLE_TAG ?= isolated
 REAL_NOTE_SAMPLE_ROOT ?= $(REAL_NOTE_SAMPLE_DIR)
+
+# Directly invoke the production OBS filter callback through a headless shim.
+OBS_AUDIO_CALLBACK_TEST_BIN := $(BUILD_DIR)/obs_audio_callback_tests
+.PHONY: test-obs-audio-callback
+test-obs-audio-callback: $(OBS_AUDIO_CALLBACK_TEST_BIN)
+	$(OBS_AUDIO_CALLBACK_TEST_BIN)

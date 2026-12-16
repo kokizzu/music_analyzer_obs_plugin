@@ -48,6 +48,14 @@ $(BUILD_DIR)/audacious_overlay_pixels.o: tests/audacious_overlay_pixels.cpp src/
 $(AUDACIOUS_OVERLAY_PIXEL_TEST_BIN): $(BUILD_DIR)/audacious_overlay_pixels.o $(ANALYZER_TEST_OBJ) $(AUDACIOUS_OBJS) $(RENDERER_OBJ) $(BUILD_DIR)/fret_control.o
 	$(CXX) -o $@ $^ $(DL_LIBS) -lm -pthread
 
+# Compile the real OBS callback into a headless host shim. Section garbage
+# collection keeps unrelated OBS entry points out of the executable.
+$(BUILD_DIR)/obs_audio_callback_tests.o: tests/obs_audio_callback.cpp src/plugin.cpp src/audacious_plugin_redirect.hpp src/audacious_overlay.hpp src/visualizer_renderer.hpp $(SIMDE_DEP) | $(BUILD_DIR)
+	$(CXX) $(CXXFLAGS) $(OBS_CFLAGS) $(LOCAL_SIMDE_CFLAGS) -I$(OBS_INCLUDEDIR)/obs -Isrc -ffunction-sections -fdata-sections -include src/audacious_plugin_redirect.hpp -c $< -o $@
+
+$(OBS_AUDIO_CALLBACK_TEST_BIN): $(BUILD_DIR)/obs_audio_callback_tests.o $(filter-out $(BUILD_DIR)/plugin.o,$(PLUGIN_OBJS)) $(AUDACIOUS_OBJS)
+	$(CXX) -Wl,--gc-sections -o $@ $^ $(OBS_LIBS) $(DL_LIBS) -lm -pthread
+
 .PHONY: test-audacious-title test-audacious-unicode
 test-audacious-title: $(AUDACIOUS_TITLE_TEST_BIN)
 	$(AUDACIOUS_TITLE_TEST_BIN)

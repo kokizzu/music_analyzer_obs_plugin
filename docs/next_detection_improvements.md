@@ -791,3 +791,27 @@ whole-project build. Make and CMake plugin links, the 1,040-check analyzer
 internal suite, seven window-setting cases, the source-manifest tests, Android
 project checks, and Windows x64/Wine self-tests passed. See
 `docs/analyzer_source_modules.md` for the manifest contract and limits.
+
+## OBS audio callback host shim (2026-12-16)
+
+`make -s test-obs-audio-callback` compiles the production `src/plugin.cpp`
+callbacks into a headless shim using OBS's real packet structs and the plugin's
+production dependencies. It invokes both the filter callback and OBS mixer
+callback directly, without starting an OBS process or requiring an audio
+device. The regression checks packet passthrough, filter/mixer ring and pending
+window parity, anti-phase stereo recovery, null-plane handling, and zero-frame
+input. It also profiles 128, 480, 1,024, and 2,048-frame packets at 1, 2, and 6
+channels. Global C++ `new`/`new[]` calls are counted only during callbacks;
+direct C allocation calls are outside this counter.
+
+All 12 packet/channel shapes measured zero C++ allocations. Their p95 callback
+latencies ranged from 1.53 to 27.89 µs, and p99 stayed below the per-shape
+budget of 10% of packet duration (266.67 to 4,266.67 µs). In the latest run,
+the stereo 480-frame case measured 2.53 µs p50, 4.77 µs p95, 5.13 µs p99, and
+35.52 µs max over 2,083 calls; six-channel 480-frame packets measured 4.46 µs
+p50, 5.78 µs p95, 7.38 µs p99, and 57.66 µs max over the same count. A prior
+repeat had a single 2.84 ms wall-clock maximum on 128-frame six-channel input,
+while its p99 remained under 8 µs; max is reported but not gated because the
+shim includes host scheduling pauses. The isolated shim has no concurrent
+analyzer worker, so these numbers cover callback-local processing and hop
+handoff without measuring worker-lock contention or end-to-end OBS scheduling.
