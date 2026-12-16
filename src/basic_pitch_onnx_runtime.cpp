@@ -39,8 +39,11 @@ bool BasicPitchOnnxRuntime::load(const char *, const char *)
 	return false;
 }
 
-bool BasicPitchOnnxRuntime::infer(const float *, std::size_t, BasicPitchOnnxOutput &)
+bool BasicPitchOnnxRuntime::infer(const float *, std::size_t, BasicPitchOnnxOutput &output)
 {
+	output.note.clear();
+	output.onset.clear();
+	output.contour.clear();
 	last_error_ = kDisabledRuntimeMessage;
 	return false;
 }
@@ -60,6 +63,7 @@ bool BasicPitchOnnxRuntime::infer(const float *, std::size_t, BasicPitchOnnxOutp
 #include <onnxruntime_c_api.h>
 
 #include <algorithm>
+#include <array>
 #include <cstdio>
 
 namespace mao {
@@ -201,6 +205,9 @@ bool BasicPitchOnnxRuntime::load(const char *runtime_library_path, const char *m
 bool BasicPitchOnnxRuntime::infer(const float *waveform, std::size_t count, BasicPitchOnnxOutput &output)
 {
 	last_error_.clear();
+	output.note.clear();
+	output.onset.clear();
+	output.contour.clear();
 	if (!ready() || !waveform || count != kInputSamples) {
 		last_error_ = "runtime is not ready or waveform shape is invalid";
 		return false;
@@ -218,7 +225,10 @@ bool BasicPitchOnnxRuntime::infer(const float *waveform, std::size_t count, Basi
 		BasicPitchOnnxOutput::kFrames * BasicPitchOnnxOutput::kNoteBins,
 		BasicPitchOnnxOutput::kFrames * BasicPitchOnnxOutput::kContourBins,
 	};
-	std::vector<float> *destinations[] = {&output.note, &output.onset, &output.contour};
+	const BasicPitchOnnxOutputKind output_kinds[] = {BasicPitchOnnxOutputKind::Notes,
+								 BasicPitchOnnxOutputKind::Onsets,
+								 BasicPitchOnnxOutputKind::Contours};
+	std::array<std::vector<float>, 3> decoded_outputs;
 	bool ok = check_status(api->CreateCpuMemoryInfo(OrtArenaAllocator, OrtMemTypeDefault, &memory),
 			       "CreateCpuMemoryInfo") &&
 		  check_status(api->CreateTensorWithDataAsOrtValue(memory, const_cast<float *>(waveform),
@@ -229,11 +239,39 @@ bool BasicPitchOnnxRuntime::infer(const float *waveform, std::size_t count, Basi
 					outputs),
 			       "Run");
 	for (std::size_t i = 0; ok && i < 3; ++i) {
-		float *data = nullptr;
-		ok = check_status(api->GetTensorMutableData(outputs[i], reinterpret_cast<void **>(&data)),
-				  "GetTensorMutableData");
-		if (ok)
-			destinations[i]->assign(data, data + expected_sizes[i]);
+		OrtTensorTypeAndShapeInfo *shape_info = nullptr;
+		ok = check_status(api->GetTensorTypeAndShape(outputs[i], &shape_info), "GetTensorTypeAndShape");
+		if (ok) {
+			ONNXTensorElementDataType element_type = ONNX_TENSOR_ELEMENT_DATA_TYPE_UNDEFINED;
+			size_t dimension_count = 0;
+			std::array<int64_t, 3> dimensions = {};
+			ok = check_status(api->GetTensorElementType(shape_info, &element_type), "GetTensorElementType") &&
+			     check_status(api->GetDimensionsCount(shape_info, &dimension_count), "GetDimensionsCount");
+			if (ok && dimension_count != dimensions.size()) {
+				last_error_ = "ONNX output tensor has an unexpected rank";
+				ok = false;
+			}
+			if (ok)
+				ok = check_status(api->GetDimensions(shape_info, dimensions.data(), dimensions.size()), "GetDimensions");
+			if (ok && (element_type != ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT ||
+				   !basic_pitch_onnx_output_shape_matches(dimensions.data(), dimensions.size(), output_kinds[i]))) {
+				last_error_ = "ONNX output tensor has an unexpected type or shape";
+				ok = false;
+			}
+			if (ok) {
+				float *data = nullptr;
+				ok = check_status(api->GetTensorMutableData(outputs[i], reinterpret_cast<void **>(&data)),
+						  "GetTensorMutableData");
+				if (ok && !data) {
+					last_error_ = "ONNX Runtime returned empty tensor data";
+					ok = false;
+				}
+				if (ok)
+					decoded_outputs[i].assign(data, data + expected_sizes[i]);
+			}
+		}
+		if (shape_info)
+			api->ReleaseTensorTypeAndShapeInfo(shape_info);
 	}
 	for (OrtValue *value : outputs) {
 		if (value)
@@ -243,6 +281,11 @@ bool BasicPitchOnnxRuntime::infer(const float *waveform, std::size_t count, Basi
 		api->ReleaseValue(input);
 	if (memory)
 		api->ReleaseMemoryInfo(memory);
+	if (ok) {
+		output.note.swap(decoded_outputs[0]);
+		output.onset.swap(decoded_outputs[1]);
+		output.contour.swap(decoded_outputs[2]);
+	}
 	return ok;
 }
 

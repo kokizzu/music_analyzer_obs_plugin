@@ -13,7 +13,8 @@ BasicPitchCausalNotes BasicPitchOnnxDecoder::decode(const BasicPitchOnnxOutput &
 
 	for (std::size_t note = 0; note < BasicPitchOnnxOutput::kNoteBins; ++note) {
 		const auto at = [&](std::size_t frame) {
-			return std::clamp(output.note[frame * BasicPitchOnnxOutput::kNoteBins + note], 0.0f, 1.0f);
+			const float probability = output.note[frame * BasicPitchOnnxOutput::kNoteBins + note];
+			return std::isfinite(probability) ? std::clamp(probability, 0.0f, 1.0f) : 0.0f;
 		};
 		if (at(kCausalFrame) < kFrameThreshold)
 			continue;

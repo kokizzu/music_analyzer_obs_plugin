@@ -917,3 +917,26 @@ high-water RSS grew 11,136 KiB after warmup. Its 96 MiB growth limit passed.
 These synthetic/zero-waveform measurements cover engine and worker stability,
 not physical OBS capture, hardware queues, or vocal-detection accuracy. The
 soak is a local opt-in Make target and remains outside any CI configuration.
+
+## Basic Pitch ONNX output contract hardening (2026-12-17)
+
+`BasicPitchOnnxRuntime::infer` now clears caller-owned output vectors before
+every attempt and validates all three returned tensors before copying any
+values. The runtime requires float tensors with rank three and exact shapes
+`[1, 172, 88]` for notes/onsets and `[1, 172, 264]` for contours; invalid
+rank, batch, frame, pitch-bin, type, or empty-data results fail closed. It
+decodes into temporary vectors and publishes them only after every output
+passes validation, so a partially valid inference cannot leak mixed state.
+The causal note decoder also rejects malformed note-vector lengths and maps
+NaN or infinite probabilities to zero before clamping finite values.
+
+The regression covers short/oversized note vectors, NaN and both infinities,
+first/last-frame windows, notes outside the causal frame, valid and malformed
+shape descriptors, and stale-output clearing after rejected inference.
+`make -s test-basic-pitch-onnx-runtime test-basic-pitch-onnx-decoder
+test-basic-pitch-onnx-signal` passed. The installed runtime/model returned the
+expected tensor sizes (15,136 notes, 15,136 onsets, 45,408 contours), and the
+real A4 signal replay reported confidence 0.604. This hardening does not claim
+vocal accuracy or handle arbitrary dynamic model shapes; the runtime is
+intentionally pinned to the shipped Basic Pitch model contract. No CI or
+manual testing was used.

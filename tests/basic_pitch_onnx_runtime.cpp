@@ -1,5 +1,6 @@
 #include "basic_pitch_onnx_runtime.hpp"
 
+#include <cstdint>
 #include <cstdio>
 #include <vector>
 #include <string>
@@ -9,6 +10,25 @@
 
 int run_test(int argc, char **argv)
 {
+	const int64_t note_shape[] = {1, 172, 88};
+	const int64_t onset_shape[] = {1, 172, 88};
+	const int64_t contour_shape[] = {1, 172, 264};
+	const int64_t wrong_batch[] = {2, 172, 88};
+	const int64_t wrong_frames[] = {1, 171, 88};
+	const int64_t wrong_bins[] = {1, 172, 87};
+	if (!mao::basic_pitch_onnx_output_shape_matches(note_shape, 3, mao::BasicPitchOnnxOutputKind::Notes) ||
+	    !mao::basic_pitch_onnx_output_shape_matches(onset_shape, 3, mao::BasicPitchOnnxOutputKind::Onsets) ||
+	    !mao::basic_pitch_onnx_output_shape_matches(contour_shape, 3, mao::BasicPitchOnnxOutputKind::Contours) ||
+	    mao::basic_pitch_onnx_output_shape_matches(wrong_batch, 3, mao::BasicPitchOnnxOutputKind::Notes) ||
+	    mao::basic_pitch_onnx_output_shape_matches(wrong_frames, 3, mao::BasicPitchOnnxOutputKind::Notes) ||
+	    mao::basic_pitch_onnx_output_shape_matches(wrong_bins, 3, mao::BasicPitchOnnxOutputKind::Notes) ||
+	    mao::basic_pitch_onnx_output_shape_matches(note_shape, 2, mao::BasicPitchOnnxOutputKind::Notes) ||
+	    mao::basic_pitch_onnx_output_shape_matches(nullptr, 3, mao::BasicPitchOnnxOutputKind::Notes) ||
+	    mao::basic_pitch_onnx_output_shape_matches(note_shape, 3,
+							   static_cast<mao::BasicPitchOnnxOutputKind>(99))) {
+		std::fprintf(stderr, "invalid ONNX output tensor shape was accepted\n");
+		return 1;
+	}
 	if (argc != 3) {
 		std::fprintf(stderr, "usage: basic_pitch_onnx_runtime_tests ONNXRUNTIME_LIBRARY BASIC_PITCH_MODEL\n");
 		return 2;
@@ -31,8 +51,15 @@ int run_test(int argc, char **argv)
 	}
 	std::vector<float> waveform(mao::BasicPitchOnnxRuntime::kInputSamples, 0.0f);
 	mao::BasicPitchOnnxOutput output;
+	output.note.assign(1, 0.5f);
+	output.onset.assign(1, 0.5f);
+	output.contour.assign(1, 0.5f);
 	if (runtime.infer(waveform.data(), waveform.size() - 1, output)) {
 		std::fprintf(stderr, "invalid waveform size was accepted\n");
+		return 1;
+	}
+	if (!output.note.empty() || !output.onset.empty() || !output.contour.empty()) {
+		std::fprintf(stderr, "failed inference retained stale output tensors\n");
 		return 1;
 	}
 	if (!runtime.infer(waveform.data(), waveform.size(), output)) {
