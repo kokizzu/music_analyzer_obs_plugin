@@ -40,7 +40,8 @@ def main():
         assert all(digest(base / "audio" / (sample + ".wav")) == expected for sample, expected in preparation["derived_audio_sha256"].items())
     paths = ["src/analyzer.cpp", "src/analyzer.hpp", "src/keyboard_voice_classifier.hpp", "src/keyboard_voice_model_data.hpp",
              "src/native_mfcc_voice.hpp", "src/native_mfcc_voice_model_data.hpp", "src/native_timbre_features.hpp",
-             "tests/native_keyboard_voice_pair.cpp", "tests/non_tempo_snapshot.hpp", "build/native_keyboard_voice_pair", "scripts/measure_keyboard_voice_pair.py"]
+             "tests/native_keyboard_voice_pair.cpp", "tests/non_tempo_snapshot.hpp", "tests/wav_reader.cpp",
+             "tests/wav_reader.hpp", "build/native_keyboard_voice_pair", "scripts/measure_keyboard_voice_pair.py"]
     binary = ROOT / 'build/native_keyboard_voice_pair'
     if args.primary:
         checkpoints = sorted((ROOT / 'build/primary_voice_trial').glob('*/checkpoint.json'), key=lambda p: p.stat().st_mtime)

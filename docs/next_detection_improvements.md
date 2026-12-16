@@ -849,6 +849,29 @@ redundant long run; it produced no pass/fail result. The focused analyzer
 internal coverage and all build-path checks completed. No CI or manual testing
 was used, and no whole-project clean-build speedup is claimed.
 
+## Shared corpus WAV reader (2026-12-17)
+
+The twelve analyzer corpus harnesses now share `tests/wav_reader.cpp` and
+`tests/wav_reader.hpp` for RIFF chunk parsing, PCM/float decoding, mono reads,
+and fixed-window reads. This includes the Basic Pitch MedleyDB replay. The
+shared parser checks RIFF/chunk bounds, odd-byte
+padding, supported sample layouts, and complete frames; it retains
+WAVE_FORMAT_EXTENSIBLE PCM support. PCM8, PCM16, PCM24, PCM32, and float32
+decoding now use the same implementation. URMP's time-based windows use the
+same clamped reader path as the sample-based corpus windows.
+
+`make -s test-analyzer-wav-reader` passes 81 generated-fixture checks covering
+chunk padding, channel averaging, both window edges, late time windows, sample
+formats, extensible PCM, short audio, and malformed/truncated RIFF structures.
+`make -s build-analyzer-corpus-harnesses` rebuilt and linked the initial corpus
+harness batch in 37.8 seconds; the final incremental rebuild of the twelve
+shared-reader harnesses completed in 5.6 seconds. No mounted corpus data was
+needed or changed. The optional `make -s prepare-native-voice-primary` check stops at its
+existing guard because `experimental_keyboard_voice_suppression` is already
+present in the verified primary source; it fails before making a trial copy.
+That separate research builder needs an update before reuse. No CI or manual
+testing was used.
+
 ## OBS audio callback host shim (2026-12-16)
 
 `make -s test-obs-audio-callback` compiles the production `src/plugin.cpp`

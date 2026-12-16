@@ -53,7 +53,9 @@ def main():
     candidate_header = header.replace(setting, setting + '\n\t// Experimental native spectral verification; disabled pending broader evidence.\n\tbool experimental_keyboard_voice_suppression = false;', 1)
     signatures = dict(head=head, analyzer_source_sha256=primary_source.source_sha256,
                       hook_sha256=hashlib.sha256(hook.encode()).hexdigest(),
-                      script_sha256=digest(Path(__file__)))
+                      script_sha256=digest(Path(__file__)),
+                      wav_reader_source_sha256=digest(ROOT / 'tests/wav_reader.cpp'),
+                      wav_reader_header_sha256=digest(ROOT / 'tests/wav_reader.hpp'))
     runtime_headers = list((ROOT / 'build').glob('onnxruntime-*/include/onnxruntime_c_api.h'))
     assert len(runtime_headers) == 1, 'Need one existing local ONNX Runtime SDK; no download is performed'
     signatures['runtime_header_sha256'] = digest(runtime_headers[0])
@@ -67,6 +69,8 @@ def main():
     materialize_expanded_analyzer(directory, primary_source)
     (directory / 'src/analyzer.cpp').write_text(candidate)
     (directory / 'src/analyzer.hpp').write_text(candidate_header)
+    for name in ('wav_reader.cpp', 'wav_reader.hpp'):
+        (directory / 'tests' / name).write_bytes((ROOT / 'tests' / name).read_bytes())
     for name in ('native_keyboard_voice_pair.cpp', 'non_tempo_snapshot.hpp'):
         text = (ROOT / 'tests' / name).read_text()
         if name == 'native_keyboard_voice_pair.cpp':
@@ -97,6 +101,10 @@ def main():
         subprocess.run(['g++', '-O2', '-std=c++17', '-I' + str(runtime_headers[0].parent),
                         '-c', str(directory / 'src' / (name + '.cpp')), '-o', str(output)], check=True)
         objects.append(str(output))
+    wav_reader = build / 'wav_reader.o'
+    subprocess.run(['g++', '-O2', '-std=c++17', '-I' + str(directory / 'tests'), '-c',
+                    str(directory / 'tests/wav_reader.cpp'), '-o', str(wav_reader)], check=True)
+    objects.append(str(wav_reader))
     analyzer = build / 'analyzer.o'
     subprocess.run(['g++', '-O2', '-std=c++17', '-DMAO_DISABLE_BASIC_PITCH', '-I' + str(directory / 'src'),
                     '-I' + str(vendor), '-c', str(directory / 'src/analyzer.cpp'), '-o', str(analyzer)], check=True)

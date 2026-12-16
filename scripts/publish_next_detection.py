@@ -34,6 +34,7 @@ PATHS += ['scripts/evaluate_backbeat_tempo.py', 'tests/test_backbeat_tempo.py',
           'tests/pcm_tempo_score_cache.cpp']
 PATHS += ['scripts/prepare_native_voice_primary.py', 'scripts/measure_keyboard_voice_pair.py',
           'tests/native_keyboard_voice_pair.cpp', 'tests/non_tempo_snapshot.hpp',
+          'tests/wav_reader.cpp', 'tests/wav_reader.hpp',
           'src/experimental_keyboard_voice_hook.inc']
 
 

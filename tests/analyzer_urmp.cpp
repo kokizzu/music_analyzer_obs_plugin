@@ -1,5 +1,6 @@
 #include "analyzer.hpp"
 #include "analyzer_test_utils.hpp"
+#include "wav_reader.hpp"
 
 #include <algorithm>
 #include <array>
@@ -17,6 +18,15 @@
 #include <vector>
 
 namespace {
+
+using mao_test::WavFormat;
+using mao_test::read_wav_format;
+
+bool read_wav_window(const std::string &path, double center_seconds, mao_test::Buffer &buffer,
+		     uint32_t &sample_rate, std::string &error)
+{
+	return mao_test::read_wav_window_at_seconds(path, center_seconds, buffer, sample_rate, error);
+}
 
 struct Runner {
 	int checks = 0;
@@ -118,20 +128,7 @@ void collect_piece_dirs(const std::string &path, int depth, std::vector<std::str
 	}
 }
 
-uint16_t read_u16(std::ifstream &file)
-{
-	unsigned char b[2] = {};
-	file.read(reinterpret_cast<char *>(b), sizeof(b));
-	return static_cast<uint16_t>(b[0]) | static_cast<uint16_t>(b[1] << 8);
-}
 
-uint32_t read_u32(std::ifstream &file)
-{
-	unsigned char b[4] = {};
-	file.read(reinterpret_cast<char *>(b), sizeof(b));
-	return static_cast<uint32_t>(b[0]) | (static_cast<uint32_t>(b[1]) << 8) |
-	       (static_cast<uint32_t>(b[2]) << 16) | (static_cast<uint32_t>(b[3]) << 24);
-}
 
 uint16_t read_be_u16(const std::vector<unsigned char> &bytes, std::size_t offset)
 {
@@ -167,68 +164,7 @@ bool read_file_bytes(const std::string &path, std::vector<unsigned char> &bytes,
 	return true;
 }
 
-struct WavFormat {
-	uint16_t audio_format = 0;
-	uint16_t channels = 0;
-	uint32_t sample_rate = 0;
-	uint16_t block_align = 0;
-	uint16_t bits_per_sample = 0;
-	uint64_t data_offset = 0;
-	uint64_t data_size = 0;
-};
 
-bool read_wav_format(const std::string &path, WavFormat &format, std::string &error)
-{
-	std::ifstream file(path, std::ios::binary);
-	if (!file) {
-		error = "open failed";
-		return false;
-	}
-
-	char riff[4] = {};
-	char wave[4] = {};
-	file.read(riff, sizeof(riff));
-	(void)read_u32(file);
-	file.read(wave, sizeof(wave));
-	if (std::strncmp(riff, "RIFF", 4) != 0 || std::strncmp(wave, "WAVE", 4) != 0) {
-		error = "not a RIFF/WAVE file";
-		return false;
-	}
-
-	while (file) {
-		char id[4] = {};
-		file.read(id, sizeof(id));
-		if (!file)
-			break;
-		const uint32_t chunk_size = read_u32(file);
-		const std::streampos chunk_data = file.tellg();
-
-		if (std::strncmp(id, "fmt ", 4) == 0) {
-			format.audio_format = read_u16(file);
-			format.channels = read_u16(file);
-			format.sample_rate = read_u32(file);
-			(void)read_u32(file);
-			format.block_align = read_u16(file);
-			format.bits_per_sample = read_u16(file);
-		} else if (std::strncmp(id, "data", 4) == 0) {
-			format.data_offset = static_cast<uint64_t>(chunk_data);
-			format.data_size = chunk_size;
-		}
-
-		file.seekg(chunk_data + static_cast<std::streamoff>(chunk_size + (chunk_size & 1)));
-	}
-
-	if (format.channels == 0 || format.sample_rate == 0 || format.block_align == 0 ||
-	    format.bits_per_sample == 0 || format.data_offset == 0 || format.data_size == 0) {
-		error = "missing fmt or data chunk";
-		return false;
-	}
-	if (format.audio_format != 1 && format.audio_format != 3) {
-		error = "unsupported WAV format";
-		return false;
-	}
-	return true;
-}
 
 bool read_midi_var_len(const std::vector<unsigned char> &bytes, std::size_t end, std::size_t &pos,
 		       uint32_t &value, std::string &error)
@@ -398,87 +334,7 @@ bool read_midi_score_pitch_classes(const std::string &path, std::array<bool, 12>
 	return true;
 }
 
-float decode_pcm_sample(const unsigned char *bytes, uint16_t bits_per_sample, uint16_t audio_format)
-{
-	if (audio_format == 3 && bits_per_sample == 32) {
-		float value = 0.0f;
-		std::memcpy(&value, bytes, sizeof(value));
-		return std::clamp(value, -1.0f, 1.0f);
-	}
-	if (bits_per_sample == 16) {
-		const int16_t value = static_cast<int16_t>(static_cast<uint16_t>(bytes[0]) |
-							  (static_cast<uint16_t>(bytes[1]) << 8));
-		return static_cast<float>(value) / 32768.0f;
-	}
-	if (bits_per_sample == 24) {
-		int32_t value = static_cast<int32_t>(bytes[0]) | (static_cast<int32_t>(bytes[1]) << 8) |
-				(static_cast<int32_t>(bytes[2]) << 16);
-		if (value & 0x00800000)
-			value |= ~0x00ffffff;
-		return static_cast<float>(value) / 8388608.0f;
-	}
-	if (bits_per_sample == 32) {
-		int32_t value = static_cast<int32_t>(bytes[0]) | (static_cast<int32_t>(bytes[1]) << 8) |
-				(static_cast<int32_t>(bytes[2]) << 16) |
-				(static_cast<int32_t>(bytes[3]) << 24);
-		return static_cast<float>(value) / 2147483648.0f;
-	}
-	return 0.0f;
-}
 
-bool read_wav_window(const std::string &path, double center_seconds, mao_test::Buffer &buffer,
-		     uint32_t &sample_rate, std::string &error)
-{
-	WavFormat format;
-	if (!read_wav_format(path, format, error))
-		return false;
-
-	const uint16_t bytes_per_sample = static_cast<uint16_t>(format.bits_per_sample / 8);
-	if (bytes_per_sample == 0 || format.block_align < bytes_per_sample * format.channels) {
-		error = "invalid block alignment";
-		return false;
-	}
-
-	const uint64_t frame_count = format.data_size / format.block_align;
-	if (frame_count < buffer.size()) {
-		error = "audio shorter than analyzer window";
-		return false;
-	}
-
-	int64_t start_frame =
-		static_cast<int64_t>(std::llround(center_seconds * static_cast<double>(format.sample_rate))) -
-		static_cast<int64_t>(buffer.size() / 2);
-	start_frame = std::max<int64_t>(0, start_frame);
-	if (static_cast<uint64_t>(start_frame) + buffer.size() > frame_count)
-		start_frame = static_cast<int64_t>(frame_count - buffer.size());
-
-	std::ifstream file(path, std::ios::binary);
-	if (!file) {
-		error = "open failed";
-		return false;
-	}
-	file.seekg(static_cast<std::streamoff>(format.data_offset + static_cast<uint64_t>(start_frame) *
-							       format.block_align));
-
-	std::vector<unsigned char> bytes(static_cast<std::size_t>(format.block_align) * buffer.size());
-	file.read(reinterpret_cast<char *>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
-	if (file.gcount() != static_cast<std::streamsize>(bytes.size())) {
-		error = "short read";
-		return false;
-	}
-
-	for (std::size_t frame = 0; frame < buffer.size(); ++frame) {
-		const unsigned char *frame_bytes = bytes.data() + frame * format.block_align;
-		float sum = 0.0f;
-		for (uint16_t channel = 0; channel < format.channels; ++channel)
-			sum += decode_pcm_sample(frame_bytes + channel * bytes_per_sample, format.bits_per_sample,
-						 format.audio_format);
-		buffer[frame] = sum / static_cast<float>(format.channels);
-	}
-
-	sample_rate = format.sample_rate;
-	return true;
-}
 
 int midi_from_frequency(double freq)
 {

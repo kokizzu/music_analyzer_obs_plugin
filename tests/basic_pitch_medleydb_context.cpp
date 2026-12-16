@@ -2,6 +2,7 @@
 #include "basic_pitch_onnx_decoder.hpp"
 #include "basic_pitch_onnx_runtime.hpp"
 #include "basic_pitch_pcm_history.hpp"
+#include "wav_reader.hpp"
 
 #include <algorithm>
 #include <array>
@@ -23,84 +24,21 @@ struct Row {
 	std::string path;
 };
 
-uint16_t read_u16(std::ifstream &file)
-{
-	std::array<unsigned char, 2> bytes = {};
-	file.read(reinterpret_cast<char *>(bytes.data()), bytes.size());
-	return static_cast<uint16_t>(bytes[0]) | static_cast<uint16_t>(bytes[1] << 8);
-}
-
-uint32_t read_u32(std::ifstream &file)
-{
-	std::array<unsigned char, 4> bytes = {};
-	file.read(reinterpret_cast<char *>(bytes.data()), bytes.size());
-	return static_cast<uint32_t>(bytes[0]) | (static_cast<uint32_t>(bytes[1]) << 8) |
-	       (static_cast<uint32_t>(bytes[2]) << 16) | (static_cast<uint32_t>(bytes[3]) << 24);
-}
-
 bool read_pcm16_mono(const std::string &path, std::vector<float> &samples, uint32_t &sample_rate,
-			     std::string &error)
+		     std::string &error)
 {
-	std::ifstream file(path, std::ios::binary);
-	char riff[4] = {};
-	char wave[4] = {};
-	file.read(riff, sizeof(riff));
-	(void)read_u32(file);
-	file.read(wave, sizeof(wave));
-	if (!file || std::memcmp(riff, "RIFF", sizeof(riff)) != 0 || std::memcmp(wave, "WAVE", sizeof(wave)) != 0) {
-		error = "expected RIFF/WAVE";
+	mao_test::WavFormat format;
+	if (!mao_test::read_wav_format(path, format, error))
 		return false;
-	}
-
-	uint16_t channels = 0;
-	uint16_t bits_per_sample = 0;
-	std::vector<char> pcm;
-	while (file) {
-		char chunk[4] = {};
-		file.read(chunk, sizeof(chunk));
-		if (!file)
-			break;
-		const uint32_t size = read_u32(file);
-		if (!file)
-			break;
-		if (std::memcmp(chunk, "fmt ", sizeof(chunk)) == 0) {
-			const uint16_t format = read_u16(file);
-			channels = read_u16(file);
-			sample_rate = read_u32(file);
-			(void)read_u32(file);
-			(void)read_u16(file);
-			bits_per_sample = read_u16(file);
-			if (format != 1 || size < 16) {
-				error = "expected PCM format";
-				return false;
-			}
-			file.seekg(static_cast<std::streamoff>(size - 16), std::ios::cur);
-		} else if (std::memcmp(chunk, "data", sizeof(chunk)) == 0) {
-			pcm.resize(size);
-			file.read(pcm.data(), static_cast<std::streamsize>(pcm.size()));
-			break;
-		} else {
-			file.seekg(static_cast<std::streamoff>(size), std::ios::cur);
-		}
-		if ((size & 1U) != 0)
-			file.seekg(1, std::ios::cur);
-	}
-	if (!file && pcm.empty()) {
-		error = "missing data chunk";
-		return false;
-	}
-	if (channels != 1 || bits_per_sample != 16 || sample_rate == 0 || pcm.size() % 2 != 0) {
+	if (format.audio_format != 1 || format.channels != 1 || format.bits_per_sample != 16) {
 		error = "expected 16-bit mono PCM";
 		return false;
 	}
-	samples.resize(pcm.size() / 2);
-	for (std::size_t index = 0; index < samples.size(); ++index) {
-		const uint16_t raw = static_cast<uint16_t>(static_cast<unsigned char>(pcm[index * 2])) |
-			static_cast<uint16_t>(static_cast<unsigned char>(pcm[index * 2 + 1]) << 8);
-		samples[index] = static_cast<float>(static_cast<int16_t>(raw)) / 32768.0f;
-	}
-	return true;
+	return mao_test::read_wav_mono(path, samples, sample_rate, error);
 }
+
+
+
 
 bool read_rows(const std::string &root, std::vector<Row> &rows, std::string &error)
 {

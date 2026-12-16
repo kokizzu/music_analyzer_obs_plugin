@@ -14,7 +14,7 @@ test-medleydb-vocal-stem: build/analyzer_real_note_samples build/medleydb_vocal_
 report-medleydb-vocal-stem-attributes: report-medleydb-vocal-stem scripts/report_medleydb_vocal_mix_attributes.py
 	python3 scripts/report_medleydb_vocal_mix_attributes.py --stem
 .PHONY: report-basic-pitch-medleydb-mix-context report-basic-pitch-medleydb-stem-context test-basic-pitch-medleydb-context
-$(BUILD_DIR)/basic_pitch_medleydb_context.o: tests/basic_pitch_medleydb_context.cpp src/analyzer.hpp src/key_mode_estimator.hpp src/basic_pitch_onnx_runtime.hpp src/basic_pitch_onnx_worker.hpp src/basic_pitch_pcm_history.hpp | $(BUILD_DIR)
+$(BUILD_DIR)/basic_pitch_medleydb_context.o: tests/basic_pitch_medleydb_context.cpp src/analyzer.hpp src/key_mode_estimator.hpp src/basic_pitch_onnx_runtime.hpp src/basic_pitch_onnx_worker.hpp src/basic_pitch_pcm_history.hpp tests/wav_reader.hpp | $(BUILD_DIR)
 	$(CXX) $(CXXFLAGS) -Isrc -Itests -I$(BTT_SOURCE_DIR) -c $< -o $@
 
 $(BUILD_DIR)/basic_pitch_medleydb_context: $(ANALYZER_TEST_OBJ) $(BUILD_DIR)/basic_pitch_medleydb_context.o
