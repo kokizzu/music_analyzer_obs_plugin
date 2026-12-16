@@ -1,6 +1,6 @@
 # Analyzer Improvement Audit
 
-Updated 2026-12-03. This note preserves the measured outcomes of experiments
+Updated 2026-12-17. This note preserves the measured outcomes of experiments
 that should not be repeated unchanged. The PCM correction is disabled by
 default in the analyzer.
 
@@ -14,6 +14,14 @@ default in the analyzer.
   `experimental_pcm_tempo_correction` off by default. Do not retry the same
   energy-band/native-veto rule or its spectral confirmation without a new
   independent feature and broader recording holdouts.
+- **Three-second BPM selector:** the 2026-12-17 current-source replay selected
+  five recordings each from Ballroom, GTZAN-Rhythm, Candombe, and FiloBass at
+  3/6/10 seconds in offline and live cadence (120 evaluations); every
+  five-recording group was 0/5 within 8 BPM. The sustained 100→140 BPM display
+  regression is already fixed by candidate-margin support and passes its
+  focused 17-check replay. Do not retry the old confidence-floor, source-grid,
+  phase/backbeat, or PCM energy/spectral variants. A future BPM change needs a
+  materially different feature and held-out accuracy evidence.
 - **Broad Vocal display release:** added 322 false cells in the paired
   VocalSet validation. Do not relax the existing display gates with the same
   broad release rule.

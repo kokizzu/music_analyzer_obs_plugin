@@ -10,7 +10,7 @@ no annotated-hit loss; cached-data screens alone remain exploratory.
 | Area | Work and current evidence | Remaining work |
 | --- | --- | --- |
 | Three-second BPM | Phase/octave and backbeat trials rejected. Exact arithmetic caching preserves 3,000 scorer cases, including the 64/65-peak cache boundary. A necessary-condition early veto matches 250,000 generated selector cases and is integrated locally. | Additional accuracy gain remains unproven. |
-| BPM lock and recovery | Deterministic same-engine replay now measures cold lock, live tempo change, silence clear and relock in 50 ms hops. | The immediate displayed BPM flips from a brief 140 BPM lock to 71 BPM during a sustained 140 BPM passage even though phase BPM stays at 140. Display accuracy through this transition remains unresolved. |
+| BPM lock and recovery | Deterministic same-engine replay measures cold lock, live tempo change, silence clear and relock in 50 ms hops. The 100→140 BPM transition now displays 139.9 BPM at nine seconds and stays above the display floor for 30/30 following hops. | The sustained transition regression is resolved. Three-second annotated real-audio accuracy remains poor; the 2026-12-17 current-source replay found no passing group. |
 | Native timbre | Pure native 100 ms cepstral extractor and two-stage bounded forest; native inference matches 2,940 capture cases. Local integrated replay removes 81 wrong Voice cells; full single-note audit removes 1,107 with no correct Voice losses. | Clean primary replay has no held-out gain, so integration is not promoted. |
 | Chord ambiguity | Defining-tone/chroma reranking introduces three wrong labels; rejected. Strict source-agreement alternative produces no gains; rejected. | No new chord rule is promoted. Existing progression scores use MIDI-derived chord hypotheses; obtain human chord-symbol labels paired with audio before tuning. |
 | Key/mode | Optional causal 24-candidate profile estimate, with confidence margin, relative-major/minor ambiguity, and source/silence resets. All 24 synthetic profile transpositions pass; integrated C/G major progressions pass, while A minor is withheld as ambiguous against C major. | No human-labeled key spans have been evaluated. Confidence is a heuristic ranking signal, not a probability; do not treat synthetic coverage as real-song accuracy. |
@@ -319,6 +319,14 @@ comparable to the 348.36-second recorded baseline and shows no broad runtime
 regression in this workload. This improvement addresses the measured
 synthetic live-change regression; it does not replace the separate
 labelled-corpus accuracy gates.
+
+The separate current-source `make -s measure-bpm-audio-fixtures` sweep on
+2026-12-17 selected five recordings from each of Ballroom, GTZAN-Rhythm,
+Candombe, and FiloBass. It compared 3, 6, and 10 second windows in offline and
+live cadence (120 recording/window/cadence evaluations); every five-recording
+group scored 0/5 within 8 BPM. No production BPM change was made from this
+negative replay. See `docs/improvement_audit.md` before proposing another
+short-window selector.
 
 # Chord state through annotated piano progressions (2026-12-14)
 
