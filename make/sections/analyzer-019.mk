@@ -181,6 +181,12 @@ $(ANALYZER_OFFLINE_BUILD_DIR)/analyzer_internal: $(ANALYZER_OFFLINE_BUILD_DIR)/a
 $(BUILD_DIR)/analyzer_cases: $(ANALYZER_TEST_OBJ) $(BUILD_DIR)/analyzer_cases.o
 	tmp="$@.$$$$.tmp"; $(CXX) -o "$$tmp" $^ -lm -pthread && mv "$$tmp" "$@"
 
+$(BUILD_DIR)/analyzer_long_run_soak.o: tests/analyzer_long_run_soak.cpp src/analyzer.hpp src/key_mode_estimator.hpp tests/analyzer_test_utils.hpp | $(BUILD_DIR)
+	tmp="$@.$$$$.tmp"; $(CXX) $(CXXFLAGS) -Isrc -Itests -c $< -o "$$tmp" && mv "$$tmp" "$@"
+
+$(BUILD_DIR)/analyzer_long_run_soak: $(ANALYZER_TEST_OBJ) $(BUILD_DIR)/analyzer_long_run_soak.o
+	tmp="$@.$$$$.tmp"; $(CXX) -o "$$tmp" $^ -lm -pthread && mv "$$tmp" "$@"
+
 $(BUILD_DIR)/analyzer_midi_ranges: $(ANALYZER_TEST_OBJ) $(BUILD_DIR)/analyzer_midi_ranges.o
 	tmp="$@.$$$$.tmp"; $(CXX) -o "$$tmp" $^ -lm -pthread && mv "$$tmp" "$@"
 

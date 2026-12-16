@@ -42,6 +42,10 @@ $(BUILD_DIR)/basic_pitch_onnx_worker_tests: $(BUILD_DIR)/basic_pitch_onnx_runtim
 test-basic-pitch-onnx-worker: $(BUILD_DIR)/basic_pitch_onnx_worker_tests $(ONNXRUNTIME_LIBRARY) $(BASIC_PITCH_ONNX_MODEL)
 	$(BUILD_DIR)/basic_pitch_onnx_worker_tests "$(ONNXRUNTIME_LIBRARY)" "$(BASIC_PITCH_ONNX_MODEL)"
 
+.PHONY: test-basic-pitch-onnx-worker-soak
+test-basic-pitch-onnx-worker-soak: $(BUILD_DIR)/basic_pitch_onnx_worker_tests $(ONNXRUNTIME_LIBRARY) $(BASIC_PITCH_ONNX_MODEL)
+	$(BUILD_DIR)/basic_pitch_onnx_worker_tests "$(ONNXRUNTIME_LIBRARY)" "$(BASIC_PITCH_ONNX_MODEL)" --soak "$(BASIC_PITCH_WORKER_SOAK_CYCLES)" "$(BASIC_PITCH_WORKER_SOAK_SUBMISSIONS)"
+
 # Keep sanitizer objects separate from the normal plugin/test build.
 BASIC_PITCH_WORKER_TSAN_DIR ?= $(BUILD_DIR)/basic_pitch_worker_tsan
 BASIC_PITCH_WORKER_TSAN_FLAGS ?= -O1 -g -fno-omit-frame-pointer -fsanitize=thread

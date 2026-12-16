@@ -22,6 +22,23 @@ make test-guitar-chord-mix-samples
 
 Set `PARALLEL_TEST_JOBS=8` (or another appropriate value) to fan out compatible fixture checks. Do not use `make install-user` as part of testing while OBS is running.
 
+## Opt-in stability soak
+
+Run `make test-analyzer-long-run-soak` for a deterministic synthetic soak. By
+default it keeps one analyzer alive for 48 context cycles (1,200 analysis
+calls), changes sample rates and input modes, switches sources, inserts silence
+and audio gaps, and reports p50/p95/p99/max analysis latency plus resident
+memory growth after warmup. It then runs the 54-check state-reset suite and a
+Basic Pitch worker soak with two concurrent submitters, 24 stop/start cycles,
+1,024 submissions per submitter, fresh-result checks, completion latency, and
+memory growth. On Linux, memory growth uses the process high-water RSS; other
+platforms report that metric as unavailable. Tune the run with
+`ANALYZER_LONG_RUN_SOAK_CYCLES`, `BASIC_PITCH_WORKER_SOAK_CYCLES`, and
+`BASIC_PITCH_WORKER_SOAK_SUBMISSIONS`. This target is opt-in and stays out of
+the regular `make test` path. The analyzer input is synthetic; the worker uses
+zero-valued PCM for lifecycle and freshness checks, so this does not measure
+live OBS capture or vocal-recognition accuracy.
+
 ## Measured detector workflow
 
 1. Refresh the relevant real-audio gate and attribute TSV.

@@ -93,6 +93,16 @@ test-analyzer-input-safety: $(BUILD_DIR)/analyzer_input_safety scripts/run_with_
 test-analyzer-internal: $(BUILD_DIR)/analyzer_internal scripts/run_with_duration.sh
 	$(RUN_WITH_DURATION) analyzer_internal $(BUILD_DIR)/analyzer_internal
 
+ANALYZER_LONG_RUN_SOAK_CYCLES ?= 48
+BASIC_PITCH_WORKER_SOAK_CYCLES ?= 24
+BASIC_PITCH_WORKER_SOAK_SUBMISSIONS ?= 1024
+
+.PHONY: test-analyzer-long-run-soak
+test-analyzer-long-run-soak: $(BUILD_DIR)/analyzer_long_run_soak scripts/run_with_duration.sh
+	$(RUN_WITH_DURATION) analyzer_long_run_soak $(BUILD_DIR)/analyzer_long_run_soak "$(ANALYZER_LONG_RUN_SOAK_CYCLES)"
+	+$(MAKE) -s test-analyzer-state-resets
+	+$(MAKE) -s test-basic-pitch-onnx-worker-soak BASIC_PITCH_WORKER_SOAK_CYCLES="$(BASIC_PITCH_WORKER_SOAK_CYCLES)" BASIC_PITCH_WORKER_SOAK_SUBMISSIONS="$(BASIC_PITCH_WORKER_SOAK_SUBMISSIONS)"
+
 test-analyzer-cases: $(BUILD_DIR)/analyzer_cases scripts/run_with_duration.sh
 	$(RUN_WITH_DURATION) analyzer_cases $(BUILD_DIR)/analyzer_cases
 

@@ -1,8 +1,14 @@
 #include "basic_pitch_onnx_worker.hpp"
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <fstream>
+#include <sstream>
 #include <string>
 #include <thread>
 #include <vector>
@@ -27,11 +33,34 @@ static bool wait_for_worker_inference(mao::BasicPitchOnnxWorker &worker, uint64_
 	return false;
 }
 
-static bool stress_concurrent_lifecycle(const std::string &runtime_library, const std::string &model,
-					const std::vector<float> &waveform)
+static uint64_t process_peak_rss_kib()
 {
-	constexpr uint32_t kProducerIterations = 192;
-	constexpr uint32_t kStopStartCycles = 3;
+#if defined(__linux__)
+	std::ifstream status("/proc/self/status");
+	for (std::string line; std::getline(status, line);) {
+		if (line.compare(0, 6, "VmHWM:") != 0)
+			continue;
+		std::istringstream fields(line.substr(6));
+		uint64_t value = 0;
+		fields >> value;
+		return value;
+	}
+#endif
+	return 0;
+}
+
+static double percentile_ms(const std::vector<double> &sorted, double fraction)
+{
+	if (sorted.empty())
+		return 0.0;
+	const auto index = static_cast<std::size_t>(std::ceil(sorted.size() * fraction)) - 1;
+	return sorted[std::min(index, sorted.size() - 1)];
+}
+
+static bool stress_concurrent_lifecycle(const std::string &runtime_library, const std::string &model,
+					const std::vector<float> &waveform, uint32_t producer_iterations,
+					uint32_t stop_start_cycles, bool collect_soak_metrics)
+{
 	mao::BasicPitchOnnxWorker worker(runtime_library, model);
 	if (!worker.start())
 		return false;
@@ -42,12 +71,14 @@ static bool stress_concurrent_lifecycle(const std::string &runtime_library, cons
 		worker.stop();
 		return false;
 	}
+	const uint64_t rss_baseline_kib = collect_soak_metrics ? process_peak_rss_kib() : 0;
+	uint64_t rss_peak_kib = rss_baseline_kib;
 	std::atomic<bool> failed{false};
 	std::atomic<uint32_t> accepted_submissions{0};
 	auto submit_and_observe = [&](uint32_t seed) {
 		mao::BasicPitchCausalNotes notes;
 		uint64_t previous_sequence = 0;
-		for (uint32_t i = 0; i < kProducerIterations; ++i) {
+		for (uint32_t i = 0; i < producer_iterations; ++i) {
 			uint64_t sequence = 0;
 			if (worker.submit(waveform.data(), waveform.size(), &sequence)) {
 				if (sequence <= previous_sequence)
@@ -59,17 +90,21 @@ static bool stress_concurrent_lifecycle(const std::string &runtime_library, cons
 				worker.reset_context();
 			(void)worker.stats();
 			(void)worker.copy_latest(notes);
+			if (collect_soak_metrics)
+				std::this_thread::sleep_for(std::chrono::milliseconds(5));
 		}
 	};
 	std::thread first_producer(submit_and_observe, 0);
 	std::thread second_producer(submit_and_observe, 5);
 	std::thread lifecycle_controller([&]() {
-		for (uint32_t i = 0; i < kStopStartCycles; ++i) {
+		for (uint32_t i = 0; i < stop_start_cycles; ++i) {
 			worker.stop();
 			if (!worker.start()) {
 				failed.store(true, std::memory_order_relaxed);
 				return;
 			}
+			if (collect_soak_metrics && i % 4 == 0)
+				rss_peak_kib = std::max(rss_peak_kib, process_peak_rss_kib());
 		}
 	});
 	first_producer.join();
@@ -81,6 +116,7 @@ static bool stress_concurrent_lifecycle(const std::string &runtime_library, cons
 		return false;
 	}
 	uint64_t final_sequence = 0;
+	const auto final_submit_started = std::chrono::steady_clock::now();
 	if (!worker.submit(waveform.data(), waveform.size(), &final_sequence) ||
 	    !worker.wait_for_result(final_sequence, 10000)) {
 		std::fprintf(stderr, "worker did not settle after concurrent reset/stop/start stress: %s\n",
@@ -91,20 +127,87 @@ static bool stress_concurrent_lifecycle(const std::string &runtime_library, cons
 	mao::BasicPitchCausalNotes notes;
 	uint64_t result_sequence = 0;
 	const bool fresh_result = worker.copy_latest(notes, &result_sequence) && result_sequence >= final_sequence;
+	std::vector<double> result_latency_ms;
+	if (collect_soak_metrics && fresh_result) {
+		result_latency_ms.push_back(std::chrono::duration<double, std::milli>(
+					    std::chrono::steady_clock::now() - final_submit_started)
+					    .count());
+		for (uint32_t i = 0; i < stop_start_cycles; ++i) {
+			worker.reset_context();
+			uint64_t sequence = 0;
+			const auto begin = std::chrono::steady_clock::now();
+			if (!worker.submit(waveform.data(), waveform.size(), &sequence) ||
+			    !worker.wait_for_result(sequence, 10000) || !worker.copy_latest(notes, &result_sequence) ||
+			    result_sequence < sequence) {
+				std::fprintf(stderr, "worker soak failed to publish a fresh result in latency round %u: %s\n",
+					     i, worker.last_error().c_str());
+				worker.stop();
+				return false;
+			}
+			const auto end = std::chrono::steady_clock::now();
+			result_latency_ms.push_back(std::chrono::duration<double, std::milli>(end - begin).count());
+			rss_peak_kib = std::max(rss_peak_kib, process_peak_rss_kib());
+		}
+	}
+	if (collect_soak_metrics)
+		rss_peak_kib = std::max(rss_peak_kib, process_peak_rss_kib());
 	worker.stop();
 	if (!fresh_result)
 		std::fprintf(stderr, "worker exposed stale output after concurrent lifecycle stress\n");
+	else if (collect_soak_metrics)
+		std::printf("basic_pitch_onnx_worker_lifecycle_stress: producer_threads=2 accepted=%u stop_start_cycles=%u "
+			    "producer_iterations=%u fresh_result=pass\n",
+			    accepted_submissions.load(std::memory_order_relaxed), stop_start_cycles, producer_iterations);
 	else
 		std::printf("basic_pitch_onnx_worker_lifecycle_stress: producer_threads=2 accepted=%u stop_start_cycles=%u "
 			    "fresh_result=pass\n",
-			    accepted_submissions.load(std::memory_order_relaxed), kStopStartCycles);
+			    accepted_submissions.load(std::memory_order_relaxed), stop_start_cycles);
+	if (collect_soak_metrics && fresh_result) {
+		for (double latency : result_latency_ms) {
+			if (!std::isfinite(latency) || latency < 0.0) {
+				std::fprintf(stderr, "worker soak measured invalid completion latency\n");
+				return false;
+			}
+		}
+		std::sort(result_latency_ms.begin(), result_latency_ms.end());
+		const uint64_t rss_growth_kib = rss_peak_kib >= rss_baseline_kib ? rss_peak_kib - rss_baseline_kib : 0;
+		if (rss_baseline_kib != 0 && rss_growth_kib > 96 * 1024) {
+			std::fprintf(stderr, "worker soak resident memory grew by %llu KiB after warmup (limit 98304 KiB)\n",
+				     static_cast<unsigned long long>(rss_growth_kib));
+			return false;
+		}
+		std::printf("basic_pitch_onnx_worker_soak: fresh_results=%zu rss_baseline_kib=%llu rss_peak_kib=%llu "
+			    "rss_growth_kib=%llu latency_p50_ms=%.3f latency_p95_ms=%.3f latency_p99_ms=%.3f "
+			    "latency_max_ms=%.3f\n",
+			    result_latency_ms.size(), static_cast<unsigned long long>(rss_baseline_kib),
+			    static_cast<unsigned long long>(rss_peak_kib), static_cast<unsigned long long>(rss_growth_kib),
+			    percentile_ms(result_latency_ms, 0.50), percentile_ms(result_latency_ms, 0.95),
+			    percentile_ms(result_latency_ms, 0.99),
+			    result_latency_ms.empty() ? 0.0 : result_latency_ms.back());
+	}
 	return fresh_result;
 }
 
 int main(int argc, char **argv)
 {
-	if (argc != 3) {
-		std::fprintf(stderr, "usage: basic_pitch_onnx_worker_tests ONNXRUNTIME_LIBRARY BASIC_PITCH_MODEL\n");
+	const bool soak_mode = argc == 6 && std::strcmp(argv[3], "--soak") == 0;
+	uint32_t producer_iterations = 192;
+	uint32_t stop_start_cycles = 3;
+	if (soak_mode) {
+		char *cycles_end = nullptr;
+		char *submissions_end = nullptr;
+		const unsigned long cycles = std::strtoul(argv[4], &cycles_end, 10);
+		const unsigned long submissions = std::strtoul(argv[5], &submissions_end, 10);
+		if (!cycles_end || *cycles_end != '\0' || cycles == 0 || cycles > 1000 || !submissions_end ||
+		    *submissions_end != '\0' || submissions == 0 || submissions > 100000) {
+			std::fprintf(stderr, "worker soak cycles/submissions must be positive bounded integers\n");
+			return 2;
+		}
+		stop_start_cycles = static_cast<uint32_t>(cycles);
+		producer_iterations = static_cast<uint32_t>(submissions);
+	}
+	if (argc != 3 && !soak_mode) {
+		std::fprintf(stderr, "usage: basic_pitch_onnx_worker_tests ONNXRUNTIME_LIBRARY BASIC_PITCH_MODEL [--soak CYCLES SUBMISSIONS]\n");
 		return 2;
 	}
 	{
@@ -267,7 +370,7 @@ int main(int argc, char **argv)
 		return 1;
 	}
 	worker.stop();
-	if (!stress_concurrent_lifecycle(argv[1], argv[2], waveform))
+	if (!stress_concurrent_lifecycle(argv[1], argv[2], waveform, producer_iterations, stop_start_cycles, soak_mode))
 		return 1;
 	std::printf("basic_pitch_onnx_worker: sequence=%llu peak=%.2f\n",
 		    static_cast<unsigned long long>(sequence), peak);

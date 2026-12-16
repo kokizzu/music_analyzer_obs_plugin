@@ -876,3 +876,24 @@ comparisons including key candidates/confidence, and
 `make -s test-visualizer-renderer` passed 52 checks including visible distinct
 confident and ambiguous key labels. No human-labeled real-song key corpus was
 available for this checkpoint, so real-audio accuracy remains unverified.
+
+## Opt-in analyzer and worker stability soak (2026-12-16)
+
+`make -s test-analyzer-long-run-soak` keeps one `AnalysisEngine` alive through
+48 fixed synthetic context cycles (1,200 calls) at 44.1 and 48 kHz. Each cycle
+changes input mode and source, exercises silence and audio-history invalidation,
+and checks chord recovery and clearing. The target then runs the focused
+54-check gap/silence/rate/mode reset suite and the Basic Pitch worker suite with
+two paced concurrent producers, 24 stop/start cycles, and 1,024 attempted
+submissions per producer. It requires fresh results after restarts and resets,
+and reports analyzer and worker completion latency and warmed high-water RSS.
+
+The latest full run completed in 19.3 s. Analyzer latency was p50 6.94 ms,
+p95 8.74 ms, p99 8.93 ms, and max 9.37 ms across 1,200 calls; high-water RSS
+grew 76 KiB after warmup. The reset suite passed 54/54 checks. The worker
+accepted 1,650 concurrent submissions, published all 25 measured fresh
+results, and completed them at p50 28.85 ms, p95 29.04 ms, p99/max 48.16 ms;
+high-water RSS grew 11,136 KiB after warmup. Its 96 MiB growth limit passed.
+These synthetic/zero-waveform measurements cover engine and worker stability,
+not physical OBS capture, hardware queues, or vocal-detection accuracy. The
+soak is a local opt-in Make target and remains outside any CI configuration.
