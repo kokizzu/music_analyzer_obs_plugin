@@ -60,11 +60,37 @@ std::vector<uint8_t> render_vocal_note(bool show_vocal_row)
 	return visualizer.pixels;
 }
 
+std::vector<uint8_t> render_key_mode_label(bool available, bool ambiguous)
+{
+	mao::VisualizerRenderer visualizer;
+	mao::AnalysisSnapshot snapshot;
+	snapshot.root_candidates[0] = '\0';
+	snapshot.key_mode.available = available;
+	snapshot.key_mode.ambiguous = ambiguous;
+	snapshot.key_mode.tonic_pitch_class = 0;
+	snapshot.key_mode.mode = mao::KeyMode::Major;
+	snapshot.key_mode.alternate_tonic_pitch_class = 9;
+	snapshot.key_mode.alternate_mode = mao::KeyMode::Minor;
+	snapshot.key_mode.confidence = ambiguous ? 0.08f : 0.82f;
+	mao::resize_visualizer(&visualizer, 840, 480);
+	mao::render_visualizer(&visualizer, snapshot, 0.0f);
+	return visualizer.pixels;
+}
+
 int pixel_delta(const std::vector<uint8_t> &a, const std::vector<uint8_t> &b, std::size_t offset)
 {
 	return std::abs(static_cast<int>(a[offset]) - static_cast<int>(b[offset])) +
 		std::abs(static_cast<int>(a[offset + 1]) - static_cast<int>(b[offset + 1])) +
 		std::abs(static_cast<int>(a[offset + 2]) - static_cast<int>(b[offset + 2]));
+}
+
+std::size_t count_changed_pixels(const std::vector<uint8_t> &a, const std::vector<uint8_t> &b)
+{
+	assert(a.size() == b.size());
+	std::size_t changed = 0;
+	for (std::size_t offset = 0; offset + 3 < a.size(); offset += 4)
+		changed += pixel_delta(a, b, offset) != 0 ? 1 : 0;
+	return changed;
 }
 
 } // namespace
@@ -89,6 +115,14 @@ int main()
 	assert(strongest_delta > 20);
 	assert(pixel_delta(full, baseline, probe) > pixel_delta(dim, baseline, probe));
 	std::cout << "visualizer_renderer: 25% keyboard highlight reaches full normalized intensity\n";
+
+	const auto key_hidden = render_key_mode_label(false, false);
+	const auto key_confident = render_key_mode_label(true, false);
+	const auto key_ambiguous = render_key_mode_label(true, true);
+	assert(count_changed_pixels(key_hidden, key_confident) > 0);
+	assert(count_changed_pixels(key_hidden, key_ambiguous) > 0);
+	assert(count_changed_pixels(key_confident, key_ambiguous) > 0);
+	std::cout << "visualizer_renderer: confident and ambiguous key estimates are visible and distinct\n";
 
 	const auto guitar_baseline = render_guitar_note(0.0f);
 	const auto guitar_dim = render_guitar_note(0.10f);

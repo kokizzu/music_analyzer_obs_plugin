@@ -47,7 +47,7 @@ report-real-drum-samples-one-shot: build/analyzer_real_drum_samples
 report-real-drum-samples-one-shot-debug: build/analyzer_real_drum_samples
 	MUSIC_ANALYZER_REAL_DRUM_SOURCE="IDMT Drum One Shot" MUSIC_ANALYZER_REAL_DRUM_VERBOSE=1 build/analyzer_real_drum_samples
 
-build/analyzer_real_drum_samples.o: tests/analyzer_real_drum_samples.cpp src/analyzer.hpp tests/analyzer_test_utils.hpp
+build/analyzer_real_drum_samples.o: tests/analyzer_real_drum_samples.cpp src/analyzer.hpp src/key_mode_estimator.hpp tests/analyzer_test_utils.hpp
 	tmp="$@.$$$$.tmp"; g++ -O2 -g -std=c++17 -fPIC -Wall -Wextra -Isrc -Ithird_party/beat_and_tempo_tracking -c $< -o "$$tmp" && mv "$$tmp" "$@"
 
 build/analyzer_real_drum_samples: build/analyzer_test.o build/analyzer_window_test.o build/btt_BTT.o build/btt_DFT.o build/btt_Filter.o build/btt_STFT.o build/btt_Statistics.o build/btt_fastsin.o build/basic_pitch_onnx_runtime.o build/basic_pitch_onnx_decoder.o build/basic_pitch_onnx_worker.o build/basic_pitch_pcm_history.o build/analyzer_real_drum_samples.o

@@ -4,6 +4,7 @@
 #include "audio_activity_gate.hpp"
 #include "pcm_tempo_history.hpp"
 #include "pcm_spectral_tempo.hpp"
+#include "key_mode_estimator.hpp"
 #include "routing_duplicate_consensus.hpp"
 #include "native_timbre_features.hpp"
 
@@ -378,6 +379,7 @@ struct AnalysisSnapshot {
 	std::array<bool, kNoteProbeCount> full_mix_guitar_display_active = {};
 	InstrumentState root = {};
 	char root_candidates[64] = {};
+	KeyModeEstimate key_mode = {};
 	InstrumentState global_chord = {};
 	std::array<float, 12> global_chord_debug_chroma = {};
 	NoteGrid ambiguous_notes = {};
@@ -614,6 +616,7 @@ private:
 	float pending_tempo_seconds_ = 0.0f;
 	BpmDisplayStability bpm_display_stability_;
 	AudioActivityGate audio_activity_gate_;
+	KeyModeTracker key_mode_tracker_;
 	::Opaque_BTT_Struct *permissive_beat_tracker_ = nullptr;
 	::Opaque_BTT_Struct *high_tempo_beat_tracker_ = nullptr;
 	std::size_t analysis_window_samples_ = 0;

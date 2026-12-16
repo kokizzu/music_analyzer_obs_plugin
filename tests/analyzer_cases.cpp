@@ -192,6 +192,18 @@ void expect_frontend_equivalent_snapshot(Runner &runner, const mao::AnalysisSnap
 	expect_float_close(runner, obs.estimated_bpm, standalone.estimated_bpm, 1.0e-6f, context + " bpm");
 	expect_float_close(runner, obs.bpm_confidence, standalone.bpm_confidence, 1.0e-6f,
 			   context + " bpm confidence");
+	runner.expect(obs.key_mode.available == standalone.key_mode.available,
+		      context + ": expected key-mode availability equal");
+	runner.expect(obs.key_mode.ambiguous == standalone.key_mode.ambiguous,
+		      context + ": expected key-mode ambiguity equal");
+	runner.expect(obs.key_mode.tonic_pitch_class == standalone.key_mode.tonic_pitch_class &&
+		      obs.key_mode.mode == standalone.key_mode.mode,
+		      context + ": expected key-mode tonic and mode equal");
+	runner.expect(obs.key_mode.alternate_tonic_pitch_class == standalone.key_mode.alternate_tonic_pitch_class &&
+		      obs.key_mode.alternate_mode == standalone.key_mode.alternate_mode,
+		      context + ": expected alternate key-mode candidate equal");
+	expect_float_close(runner, obs.key_mode.confidence, standalone.key_mode.confidence, 1.0e-6f,
+			   context + " key-mode confidence");
 	for (std::size_t i = 0; i < obs.drums.size(); ++i)
 		expect_drum_equal(runner, obs.drums[i], standalone.drums[i], context + " drum " + std::to_string(i));
 	expect_instrument_equal(runner, obs.root, standalone.root, context + " root");
@@ -9330,6 +9342,69 @@ mao_test::Buffer triad_buffer(int root_pitch_class, bool minor)
 	return mao_test::make_midi_notes({root, root + (minor ? 3 : 4), root + 7}, 0.34f);
 }
 
+void check_key_mode_estimate_and_resets(Runner &runner)
+{
+	mao::AnalysisEngine engine;
+	mao::AnalysisSettings settings = mao_test::default_settings();
+	settings.input_mode = mao::AnalysisInputMode::IsolatedKeyboard;
+	settings.analysis_interval_seconds = 0.05f;
+
+	const std::array<std::pair<int, bool>, 4> c_major_progression = {{{0, false}, {5, false}, {7, false}, {9, true}}};
+	mao::AnalysisSnapshot snapshot = {};
+	auto feed_progression = [&](const char *source,
+				    const std::array<std::pair<int, bool>, 4> &progression,
+				    int cycles) {
+		for (int cycle = 0; cycle < cycles; ++cycle) {
+			for (std::size_t chord = 0; chord < progression.size(); ++chord) {
+				const auto buffer = triad_buffer(progression[chord].first, progression[chord].second);
+				const int repeats = chord == 0 ? 3 : 1;
+				for (int repeat = 0; repeat < repeats; ++repeat)
+					snapshot = engine.analyze(buffer.data(), buffer.size(), settings, source, 0);
+			}
+		}
+	};
+
+	feed_progression("key mode source A", c_major_progression, 8);
+	runner.expect(snapshot.key_mode.available && !snapshot.key_mode.ambiguous &&
+		      snapshot.key_mode.tonic_pitch_class == 0 && snapshot.key_mode.mode == mao::KeyMode::Major,
+		      "key mode: expected a confident C major estimate from a sustained C major progression");
+
+	const auto g_chord = triad_buffer(7, false);
+	snapshot = engine.analyze(g_chord.data(), g_chord.size(), settings, "key mode source B", 0);
+	runner.expect(!snapshot.key_mode.available,
+		      "key mode: changing input source must discard the previous source's estimate");
+
+	const std::array<std::pair<int, bool>, 4> g_major_progression = {{{7, false}, {0, false}, {2, false}, {4, true}}};
+	feed_progression("key mode source B", g_major_progression, 8);
+	runner.expect(snapshot.key_mode.available && !snapshot.key_mode.ambiguous &&
+		      snapshot.key_mode.tonic_pitch_class == 7 && snapshot.key_mode.mode == mao::KeyMode::Major,
+		      "key mode: new source must learn its own G major evidence");
+
+	std::vector<float> silence(settings.analysis_window_samples ? settings.analysis_window_samples : 4800, 0.0f);
+	snapshot = engine.analyze(silence.data(), silence.size(), settings, "key mode source B", 0);
+	runner.expect(!snapshot.key_mode.available,
+		      "key mode: entering silence must clear the estimate immediately");
+	snapshot = engine.analyze(g_chord.data(), g_chord.size(), settings, "key mode source B", 0);
+	runner.expect(!snapshot.key_mode.available,
+		      "key mode: one post-silence chord must not restore stale key history");
+
+	const std::array<std::pair<int, bool>, 4> a_minor_progression = {{{9, true}, {2, true}, {4, false}, {5, false}}};
+	feed_progression("key mode source B", a_minor_progression, 8);
+	runner.expect(snapshot.key_mode.available && snapshot.key_mode.ambiguous &&
+		      snapshot.key_mode.tonic_pitch_class == 9 && snapshot.key_mode.mode == mao::KeyMode::Minor &&
+		      snapshot.key_mode.alternate_tonic_pitch_class == 0 &&
+		      snapshot.key_mode.alternate_mode == mao::KeyMode::Major && snapshot.key_mode.confidence < 0.20f,
+		      "key mode: ambiguous A minor fixture expected A minor/C major, got tonic " +
+			      std::to_string(snapshot.key_mode.tonic_pitch_class) + " mode " +
+			      std::to_string(static_cast<int>(snapshot.key_mode.mode)) + " available " +
+			      std::to_string(snapshot.key_mode.available) + " ambiguous " +
+			      std::to_string(snapshot.key_mode.ambiguous) + " confidence " +
+			      std::to_string(snapshot.key_mode.confidence) + " margin " +
+			      std::to_string(snapshot.key_mode.score_margin) + " alternate " +
+			      std::to_string(snapshot.key_mode.alternate_tonic_pitch_class) + " mode " +
+			      std::to_string(static_cast<int>(snapshot.key_mode.alternate_mode)));
+}
+
 mao::AnalysisSnapshot analyze_root_chord_loop(const std::vector<mao_test::Buffer> &progression, int cycles,
 					     int repeats_per_chord)
 {
@@ -9665,6 +9740,16 @@ int main()
 {
 	Runner runner;
 	const char *case_group = std::getenv("MUSIC_ANALYZER_CASE_GROUP");
+	if (case_group && std::strcmp(case_group, "key-mode") == 0) {
+		check_key_mode_estimate_and_resets(runner);
+		if (runner.failures != 0) {
+			std::fprintf(stderr, "analyzer_cases key-mode: %d/%d checks failed\n",
+				     runner.failures, runner.checks);
+			return 1;
+		}
+		std::printf("analyzer_cases key-mode: %d checks passed\n", runner.checks);
+		return 0;
+	}
 	if (case_group && std::strcmp(case_group, "frontend-parity") == 0) {
 		check_frontend_full_mix_equivalence(runner);
 		if (runner.failures != 0) {
@@ -10113,6 +10198,7 @@ int main()
 		check_saturated_one_shot_kick_suppresses_tom_bleed,
 		check_upbeat_mix_drums_and_chords,
 		check_root_candidates,
+		check_key_mode_estimate_and_resets,
 		check_root_from_common_major_degrees,
 		check_root_from_chord_progression,
 		check_root_from_bass_degrees,

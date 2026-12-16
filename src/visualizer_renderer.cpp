@@ -412,7 +412,7 @@ bool root_token_matches(const char *token, const char *root)
 	return is_pitch_class_token(token) && is_pitch_class_token(root) && std::strcmp(token, root) == 0;
 }
 
-void draw_root_candidates(VisualizerRenderer *visualizer, int x, int y, const char *candidates, const char *root)
+int draw_root_candidates(VisualizerRenderer *visualizer, int x, int y, const char *candidates, const char *root)
 {
 	constexpr uint32_t kScale = 2;
 	draw_text(visualizer, x, y, "ROOT", kScale, kLabelColor);
@@ -448,6 +448,42 @@ void draw_root_candidates(VisualizerRenderer *visualizer, int x, int y, const ch
 			++text;
 		}
 	}
+	return x;
+}
+
+void draw_key_mode_estimate(VisualizerRenderer *visualizer, const AnalysisSnapshot &snapshot,
+			    int x, int right_limit, int y)
+{
+	const KeyModeEstimate &estimate = snapshot.key_mode;
+	if (!estimate.available || estimate.tonic_pitch_class < 0 || estimate.tonic_pitch_class >= 12)
+		return;
+	static constexpr const char *kPitchClassNames[12] = {
+		"C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B",
+	};
+	const char *mode = estimate.mode == KeyMode::Major ? "MAJ" :
+			    estimate.mode == KeyMode::Minor ? "MIN" : nullptr;
+	if (!mode)
+		return;
+	char key_text[64] = {};
+	if (estimate.ambiguous && estimate.alternate_tonic_pitch_class >= 0 &&
+	    estimate.alternate_tonic_pitch_class < 12) {
+		const char *alternate_mode = estimate.alternate_mode == KeyMode::Major ? "MAJ" :
+					     estimate.alternate_mode == KeyMode::Minor ? "MIN" : nullptr;
+		if (alternate_mode)
+			std::snprintf(key_text, sizeof(key_text), "KEY? %s %s / %s %s %.0f%%",
+				      kPitchClassNames[estimate.tonic_pitch_class], mode,
+				      kPitchClassNames[estimate.alternate_tonic_pitch_class], alternate_mode,
+				      std::clamp(estimate.confidence, 0.0f, 1.0f) * 100.0f);
+	}
+	if (!key_text[0])
+		std::snprintf(key_text, sizeof(key_text), "%s %s %.0f%%",
+			      kPitchClassNames[estimate.tonic_pitch_class], mode,
+			      std::clamp(estimate.confidence, 0.0f, 1.0f) * 100.0f);
+	const int key_width = text_width(key_text, 2);
+	if (x + key_width > right_limit)
+		return;
+	draw_text(visualizer, x, y, key_text, 2,
+		  estimate.ambiguous ? Color{250, 204, 21, 255} : Color{147, 197, 253, 255});
 }
 
 int draw_status_pair(VisualizerRenderer *visualizer, int x, int y, const char *label, const char *value)
@@ -1380,7 +1416,8 @@ void draw_root_and_bpm(VisualizerRenderer *visualizer, const AnalysisSnapshot &s
 {
 	// ROOT and BPM are a single bottom status row.  Keeping one baseline here
 	// prevents a layout-specific caller from accidentally separating them.
-	draw_root_candidates(visualizer, 14, baseline_y, snapshot.root_candidates, snapshot.root.label);
+	const int root_end_x = draw_root_candidates(visualizer, 14, baseline_y, snapshot.root_candidates,
+						 snapshot.root.label);
 
 	char bpm_value[16] = {};
 	char bpm_confidence[16] = {};
@@ -1395,6 +1432,7 @@ void draw_root_and_bpm(VisualizerRenderer *visualizer, const AnalysisSnapshot &s
 	const int total_width = text_width("BPM ", 2) + text_width(bpm_value, 2) +
 				(bpm_confidence[0] ? text_width(" ", 2) + text_width(bpm_confidence, 2) : 0);
 	int bpm_x = std::max(14, static_cast<int>(visualizer->width) - 14 - total_width);
+	int key_right_limit = bpm_x - 20;
 	if (visualizer->external_control.visible) {
 		constexpr std::array<const char *, 12> kRootNames = {
 			"C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B",
@@ -1443,7 +1481,9 @@ void draw_root_and_bpm(VisualizerRenderer *visualizer, const AnalysisSnapshot &s
 		int control_width = text_width(mode_root, 2);
 		for (std::size_t i = 0; i < kDeviceNames.size(); ++i)
 			control_width += text_width(" ", 2) + text_width(kDeviceNames[i], 2) + text_width("+", 2);
-		int control_x = std::max(14, bpm_x - 14 - control_width);
+		const int control_start_x = std::max(14, bpm_x - 14 - control_width);
+		key_right_limit = control_start_x - 20;
+		int control_x = control_start_x;
 		draw_text(visualizer, control_x, baseline_y, mode_root, 2, kWhiteTextColor);
 		control_x += text_width(mode_root, 2);
 		for (std::size_t i = 0; i < kDeviceNames.size(); ++i) {
@@ -1455,6 +1495,7 @@ void draw_root_and_bpm(VisualizerRenderer *visualizer, const AnalysisSnapshot &s
 			control_x += text_width("+", 2);
 		}
 	}
+	draw_key_mode_estimate(visualizer, snapshot, root_end_x + 20, key_right_limit, baseline_y);
 	draw_text(visualizer, bpm_x, baseline_y, "BPM", 2, kLabelColor);
 	bpm_x += text_width("BPM ", 2);
 	draw_text(visualizer, bpm_x, baseline_y, bpm_value, 2, kWhiteTextColor);

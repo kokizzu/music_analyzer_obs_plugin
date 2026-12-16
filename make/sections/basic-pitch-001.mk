@@ -90,7 +90,7 @@ $(BUILD_DIR)/basic_pitch_pcm_history_tests: $(BUILD_DIR)/basic_pitch_pcm_history
 test-basic-pitch-pcm-history: $(BUILD_DIR)/basic_pitch_pcm_history_tests
 	$(BUILD_DIR)/basic_pitch_pcm_history_tests
 
-$(BUILD_DIR)/basic_pitch_vocal_fusion_tests.o: tests/basic_pitch_vocal_fusion.cpp src/basic_pitch_vocal_fusion.hpp src/analyzer.hpp | $(BUILD_DIR)
+$(BUILD_DIR)/basic_pitch_vocal_fusion_tests.o: tests/basic_pitch_vocal_fusion.cpp src/basic_pitch_vocal_fusion.hpp src/analyzer.hpp src/key_mode_estimator.hpp | $(BUILD_DIR)
 	$(CXX) $(CXXFLAGS) -Isrc -c $< -o $@
 
 $(BUILD_DIR)/basic_pitch_vocal_fusion_tests: $(BUILD_DIR)/basic_pitch_vocal_fusion_tests.o

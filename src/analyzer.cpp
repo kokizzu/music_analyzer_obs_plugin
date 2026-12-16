@@ -34925,6 +34925,7 @@ void AnalysisEngine::invalidate_audio_history()
 	routing_duplicate_consensus_.reset();
 	invalidate_pcm_tempo_history();
 	reset_tempo_state();
+	key_mode_tracker_.reset();
 #if defined(MAO_ENABLE_BASIC_PITCH)
 	reset_basic_pitch_vocal_context();
 #endif
@@ -34976,6 +34977,7 @@ void AnalysisEngine::reset_tempo_state()
 void AnalysisEngine::reset_analysis_state()
 {
 	routing_duplicate_consensus_.reset();
+	key_mode_tracker_.reset();
 #if defined(MAO_ENABLE_BASIC_PITCH)
 	reset_basic_pitch_vocal_context();
 	basic_pitch_vocal_model_influenced_.fill(false);
@@ -37756,6 +37758,8 @@ AnalysisSnapshot AnalysisEngine::analyze(const float *samples, std::size_t count
 	// silent capture buffer, while clearing its stale state once at the silence
 	// boundary so BPM cannot survive indefinitely without audio.
 	const bool tracker_audible = audio_activity_gate_.update(rms, kSilenceRms);
+	if (audio_activity_gate_.entered_silence())
+		key_mode_tracker_.reset();
 	if (permissive_beat_tracker_ && count > 0) {
 		if (tracker_audible) {
 			btt_process(permissive_beat_tracker_, const_cast<dft_sample_t *>(samples),
@@ -47090,6 +47094,37 @@ snapshot.other_notes, snapshot.ambiguous_notes);
 		apply(snapshot.vocal_notes, snapshot.vocal, kNoteProbeCount);
 	} else {
 		routing_duplicate_consensus_.reset();
+	}
+
+	if (tracker_audible) {
+		std::array<float, 12> key_chroma = {};
+		switch (input_mode) {
+		case AnalysisInputMode::IsolatedBass:
+			merge_note_grid_chroma(key_chroma, snapshot.bass_notes);
+			break;
+		case AnalysisInputMode::IsolatedGuitar:
+			merge_note_grid_chroma(key_chroma, snapshot.guitar_notes);
+			break;
+		case AnalysisInputMode::IsolatedKeyboard:
+			merge_note_grid_chroma(key_chroma, snapshot.keyboard_notes);
+			break;
+		case AnalysisInputMode::IsolatedVocal:
+			merge_note_grid_chroma(key_chroma, snapshot.vocal_notes);
+			break;
+		case AnalysisInputMode::IsolatedOther:
+			merge_note_grid_chroma(key_chroma, snapshot.other_notes);
+			break;
+		case AnalysisInputMode::FullMix:
+		case AnalysisInputMode::Auto:
+		default:
+			key_chroma = mixed_global_display_chroma(snapshot.bass_notes, snapshot.keyboard_notes,
+								 snapshot.guitar_notes, snapshot.vocal_notes,
+								 snapshot.other_notes, snapshot.ambiguous_notes);
+			break;
+		}
+		snapshot.key_mode = key_mode_tracker_.update(key_chroma, settings.analysis_interval_seconds);
+	} else {
+		key_mode_tracker_.reset();
 	}
 
 	// Keep the expensive high-tempo hypothesis outside the phase path. Its

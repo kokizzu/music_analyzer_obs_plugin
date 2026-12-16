@@ -107,7 +107,7 @@ measure-basic-pitch-onnx-strict-sweep: $(BASIC_PITCH_ONNX_STRICT_SWEEP)
 $(BUILD_DIR)/music-analyzer-obs.so: $(PLUGIN_OBJS)
 	$(CXX) -shared -o $@ $^ $(OBS_LIBS) -pthread
 
-$(BUILD_DIR)/plugin.o: src/plugin.cpp src/analyzer.hpp src/visualizer_renderer.hpp $(SIMDE_DEP) | $(BUILD_DIR)
+$(BUILD_DIR)/plugin.o: src/plugin.cpp src/analyzer.hpp src/key_mode_estimator.hpp src/visualizer_renderer.hpp $(SIMDE_DEP) | $(BUILD_DIR)
 	$(CXX) $(CXXFLAGS) $(OBS_CFLAGS) $(LOCAL_SIMDE_CFLAGS) -I$(OBS_INCLUDEDIR)/obs -Isrc -c $< -o $@
 
 $(BUILD_DIR)/beat_this_sidecar_client.o: src/beat_this_sidecar_client.cpp src/beat_this_sidecar_client.hpp | $(BUILD_DIR)

@@ -13,6 +13,7 @@ no annotated-hit loss; cached-data screens alone remain exploratory.
 | BPM lock and recovery | Deterministic same-engine replay now measures cold lock, live tempo change, silence clear and relock in 50 ms hops. | The immediate displayed BPM flips from a brief 140 BPM lock to 71 BPM during a sustained 140 BPM passage even though phase BPM stays at 140. Display accuracy through this transition remains unresolved. |
 | Native timbre | Pure native 100 ms cepstral extractor and two-stage bounded forest; native inference matches 2,940 capture cases. Local integrated replay removes 81 wrong Voice cells; full single-note audit removes 1,107 with no correct Voice losses. | Clean primary replay has no held-out gain, so integration is not promoted. |
 | Chord ambiguity | Defining-tone/chroma reranking introduces three wrong labels; rejected. Strict source-agreement alternative produces no gains; rejected. | No new chord rule is promoted. Existing progression scores use MIDI-derived chord hypotheses; obtain human chord-symbol labels paired with audio before tuning. |
+| Key/mode | Optional causal 24-candidate profile estimate, with confidence margin, relative-major/minor ambiguity, and source/silence resets. All 24 synthetic profile transpositions pass; integrated C/G major progressions pass, while A minor is withheld as ambiguous against C major. | No human-labeled key spans have been evaluated. Confidence is a heuristic ranking signal, not a probability; do not treat synthetic coverage as real-song accuracy. |
 | Drum discrimination | Current full-mix baseline: MDB 144/192 events (75.00% recall, 56.03% precision), 72.83% false-positive windows; STAR 38/56 events (67.86% recall, 80.85% precision), 31.25% false-positive windows. A weak low-band Rim rule now improves precision and F1 across MDB, STAR and BabySlakh without losing labeled hits. | MDB remains above the 70% false-positive-window cap. The earlier soft Kick / Tom-body rule remains rejected because it lost two BabySlakh Kick hits. |
 | Sustained playback | Complete throughput and paced replay with 100 ms windows / 50 ms hops, timing, CPU, RSS, deadlines, transitions and reversals. MIDI-supported duration scoring measured on MAPS. | Broader labelled duration coverage remains useful. |
 
@@ -835,3 +836,27 @@ and the TSan target passed without race reports. In the latest stress run, 27
 submissions were accepted normally and 193 under TSan while stop/start was
 active. The Make target is local only; no CI workflow or configuration was
 added.
+
+## Optional key/mode estimate (2026-12-16)
+
+The analyzer keeps a four-second exponentially weighted pitch-class history
+and compares it with 24 transposed major/minor profiles. It withholds estimates
+without at least 1.5 seconds of pitch evidence, four covered pitch classes, and
+a minimum profile fit. The confidence value combines profile fit, separation
+from the runner-up, and separation between the tonic and its relative major or
+minor tonic; it is a heuristic, not a calibrated probability. When relative
+tonics remain too close, the snapshot and renderer carry both candidates with
+an ambiguity marker instead of presenting one as settled.
+
+The tracker resets on source or input-mode changes, silence, explicit analysis
+reset, sample-rate/window reconfiguration, and audio-history invalidation. Its
+pitch evidence comes from the analyzer's accepted note grids and does not
+change chord ranking. `make -s test-analyzer-key-mode` passed 30 profile and
+reset checks plus six integrated analyzer checks: all 24 synthetic profile
+transpositions ranked correctly, C and G major fixture progressions were
+reported confidently, and the integrated A minor fixture was shown as
+ambiguous with C major. `make -s test-analyzer-frontend-parity` passed 13,299
+comparisons including key candidates/confidence, and
+`make -s test-visualizer-renderer` passed 52 checks including visible distinct
+confident and ambiguous key labels. No human-labeled real-song key corpus was
+available for this checkpoint, so real-audio accuracy remains unverified.

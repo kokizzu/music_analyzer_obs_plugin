@@ -100,6 +100,11 @@ test-analyzer-cases: $(BUILD_DIR)/analyzer_cases scripts/run_with_duration.sh
 test-analyzer-frontend-parity: $(BUILD_DIR)/analyzer_cases scripts/run_with_duration.sh
 	MUSIC_ANALYZER_CASE_GROUP=frontend-parity $(RUN_WITH_DURATION) analyzer_frontend_parity $(BUILD_DIR)/analyzer_cases
 
+.PHONY: test-analyzer-key-mode
+test-analyzer-key-mode: $(BUILD_DIR)/key_mode_estimator_tests $(BUILD_DIR)/analyzer_cases scripts/run_with_duration.sh
+	$(RUN_WITH_DURATION) key_mode_estimator $(BUILD_DIR)/key_mode_estimator_tests
+	MUSIC_ANALYZER_CASE_GROUP=key-mode $(RUN_WITH_DURATION) analyzer_key_mode $(BUILD_DIR)/analyzer_cases
+
 test-analyzer-midi-ranges: $(BUILD_DIR)/analyzer_midi_ranges scripts/run_with_duration.sh
 	$(RUN_WITH_DURATION) analyzer_midi_ranges $(BUILD_DIR)/analyzer_midi_ranges
 
