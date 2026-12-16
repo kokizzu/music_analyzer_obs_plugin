@@ -1,5 +1,6 @@
 #include "basic_pitch_onnx_worker.hpp"
 
+#include <atomic>
 #include <chrono>
 #include <cstdio>
 #include <string>
@@ -24,6 +25,80 @@ static bool wait_for_worker_inference(mao::BasicPitchOnnxWorker &worker, uint64_
 		std::this_thread::sleep_for(std::chrono::milliseconds(1));
 	}
 	return false;
+}
+
+static bool stress_concurrent_lifecycle(const std::string &runtime_library, const std::string &model,
+					const std::vector<float> &waveform)
+{
+	constexpr uint32_t kProducerIterations = 192;
+	constexpr uint32_t kStopStartCycles = 3;
+	mao::BasicPitchOnnxWorker worker(runtime_library, model);
+	if (!worker.start())
+		return false;
+	uint64_t startup_sequence = 0;
+	if (!worker.submit(waveform.data(), waveform.size(), &startup_sequence) ||
+	    !wait_for_worker_inference(worker, startup_sequence)) {
+		std::fprintf(stderr, "worker stress could not seed an in-flight inference\n");
+		worker.stop();
+		return false;
+	}
+	std::atomic<bool> failed{false};
+	std::atomic<uint32_t> accepted_submissions{0};
+	auto submit_and_observe = [&](uint32_t seed) {
+		mao::BasicPitchCausalNotes notes;
+		uint64_t previous_sequence = 0;
+		for (uint32_t i = 0; i < kProducerIterations; ++i) {
+			uint64_t sequence = 0;
+			if (worker.submit(waveform.data(), waveform.size(), &sequence)) {
+				if (sequence <= previous_sequence)
+					failed.store(true, std::memory_order_relaxed);
+				previous_sequence = sequence;
+				accepted_submissions.fetch_add(1, std::memory_order_relaxed);
+			}
+			if ((i + seed) % 11 == 0)
+				worker.reset_context();
+			(void)worker.stats();
+			(void)worker.copy_latest(notes);
+		}
+	};
+	std::thread first_producer(submit_and_observe, 0);
+	std::thread second_producer(submit_and_observe, 5);
+	std::thread lifecycle_controller([&]() {
+		for (uint32_t i = 0; i < kStopStartCycles; ++i) {
+			worker.stop();
+			if (!worker.start()) {
+				failed.store(true, std::memory_order_relaxed);
+				return;
+			}
+		}
+	});
+	first_producer.join();
+	second_producer.join();
+	lifecycle_controller.join();
+	if (failed.load(std::memory_order_relaxed) || accepted_submissions.load(std::memory_order_relaxed) == 0) {
+		std::fprintf(stderr, "concurrent worker lifecycle stress failed\n");
+		worker.stop();
+		return false;
+	}
+	uint64_t final_sequence = 0;
+	if (!worker.submit(waveform.data(), waveform.size(), &final_sequence) ||
+	    !worker.wait_for_result(final_sequence, 10000)) {
+		std::fprintf(stderr, "worker did not settle after concurrent reset/stop/start stress: %s\n",
+			     worker.last_error().c_str());
+		worker.stop();
+		return false;
+	}
+	mao::BasicPitchCausalNotes notes;
+	uint64_t result_sequence = 0;
+	const bool fresh_result = worker.copy_latest(notes, &result_sequence) && result_sequence >= final_sequence;
+	worker.stop();
+	if (!fresh_result)
+		std::fprintf(stderr, "worker exposed stale output after concurrent lifecycle stress\n");
+	else
+		std::printf("basic_pitch_onnx_worker_lifecycle_stress: producer_threads=2 accepted=%u stop_start_cycles=%u "
+			    "fresh_result=pass\n",
+			    accepted_submissions.load(std::memory_order_relaxed), kStopStartCycles);
+	return fresh_result;
 }
 
 int main(int argc, char **argv)
@@ -176,7 +251,24 @@ int main(int argc, char **argv)
 		std::fprintf(stderr, "fresh context failed to publish a result\n");
 		return 1;
 	}
+	if (!worker.submit(waveform.data(), waveform.size(), &canceled_sequence) ||
+	    !wait_for_worker_inference(worker, canceled_sequence)) {
+		std::fprintf(stderr, "worker did not enter inference before context invalidation\n");
+		worker.stop();
+		return 1;
+	}
+	worker.reset_context();
+	if (!worker.submit(waveform.data(), waveform.size(), &fresh_sequence) ||
+	    fresh_sequence <= canceled_sequence || worker.wait_for_result(canceled_sequence, 1) ||
+	    !worker.wait_for_result(fresh_sequence, 5000) || !worker.copy_latest(notes, &sequence) ||
+	    sequence < fresh_sequence) {
+		std::fprintf(stderr, "in-flight inference published stale output after context invalidation\n");
+		worker.stop();
+		return 1;
+	}
 	worker.stop();
+	if (!stress_concurrent_lifecycle(argv[1], argv[2], waveform))
+		return 1;
 	std::printf("basic_pitch_onnx_worker: sequence=%llu peak=%.2f\n",
 		    static_cast<unsigned long long>(sequence), peak);
 	return 0;

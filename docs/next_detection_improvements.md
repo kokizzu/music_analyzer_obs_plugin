@@ -815,3 +815,23 @@ while its p99 remained under 8 µs; max is reported but not gated because the
 shim includes host scheduling pauses. The isolated shim has no concurrent
 analyzer worker, so these numbers cover callback-local processing and hop
 handoff without measuring worker-lock contention or end-to-end OBS scheduling.
+
+## Basic Pitch worker lifecycle ThreadSanitizer stress (2026-12-16)
+
+`make -s test-basic-pitch-onnx-worker-tsan` builds separate TSan-instrumented
+runtime-wrapper, decoder, worker, and test objects, then runs the model-backed
+worker fixture. The test now invalidates a known in-flight result during a
+context reset, seeds another known in-flight request before lifecycle stress,
+and runs two concurrent submit/observe/reset producers against three worker
+stop/start cycles before requiring a fresh result. The prebuilt ONNX Runtime
+shared library is dynamically loaded and is not itself instrumented, so this
+checks project-owned worker synchronization rather than the internals of that
+third-party binary.
+
+This host's GCC TSan runtime aborted under normal address randomization with
+`unexpected memory mapping`; the Make target runs through `setarch x86_64 -R`
+to reserve TSan's shadow layout. Both `make -s test-basic-pitch-onnx-worker`
+and the TSan target passed without race reports. In the latest stress run, 27
+submissions were accepted normally and 193 under TSan while stop/start was
+active. The Make target is local only; no CI workflow or configuration was
+added.

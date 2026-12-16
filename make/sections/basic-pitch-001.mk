@@ -42,6 +42,34 @@ $(BUILD_DIR)/basic_pitch_onnx_worker_tests: $(BUILD_DIR)/basic_pitch_onnx_runtim
 test-basic-pitch-onnx-worker: $(BUILD_DIR)/basic_pitch_onnx_worker_tests $(ONNXRUNTIME_LIBRARY) $(BASIC_PITCH_ONNX_MODEL)
 	$(BUILD_DIR)/basic_pitch_onnx_worker_tests "$(ONNXRUNTIME_LIBRARY)" "$(BASIC_PITCH_ONNX_MODEL)"
 
+# Keep sanitizer objects separate from the normal plugin/test build.
+BASIC_PITCH_WORKER_TSAN_DIR ?= $(BUILD_DIR)/basic_pitch_worker_tsan
+BASIC_PITCH_WORKER_TSAN_FLAGS ?= -O1 -g -fno-omit-frame-pointer -fsanitize=thread
+# GCC TSan's fixed shadow layout collides with randomized mappings on this host.
+BASIC_PITCH_WORKER_TSAN_RUNNER ?= setarch x86_64 -R
+
+$(BASIC_PITCH_WORKER_TSAN_DIR): | $(BUILD_DIR)
+	mkdir -p "$@"
+
+$(BASIC_PITCH_WORKER_TSAN_DIR)/basic_pitch_onnx_runtime.o: src/basic_pitch_onnx_runtime.cpp src/basic_pitch_onnx_runtime.hpp $(ONNXRUNTIME_HEADER) | $(BASIC_PITCH_WORKER_TSAN_DIR)
+	$(CXX) $(CXXFLAGS) $(BASIC_PITCH_WORKER_TSAN_FLAGS) -I"$(ONNXRUNTIME_ROOT)/include" -Isrc -c $< -o $@
+
+$(BASIC_PITCH_WORKER_TSAN_DIR)/basic_pitch_onnx_decoder.o: src/basic_pitch_onnx_decoder.cpp src/basic_pitch_onnx_decoder.hpp src/basic_pitch_onnx_runtime.hpp | $(BASIC_PITCH_WORKER_TSAN_DIR)
+	$(CXX) $(CXXFLAGS) $(BASIC_PITCH_WORKER_TSAN_FLAGS) -Isrc -c $< -o $@
+
+$(BASIC_PITCH_WORKER_TSAN_DIR)/basic_pitch_onnx_worker.o: src/basic_pitch_onnx_worker.cpp src/basic_pitch_onnx_worker.hpp src/basic_pitch_onnx_runtime.hpp src/basic_pitch_onnx_decoder.hpp | $(BASIC_PITCH_WORKER_TSAN_DIR)
+	$(CXX) $(CXXFLAGS) $(BASIC_PITCH_WORKER_TSAN_FLAGS) -Isrc -c $< -o $@
+
+$(BASIC_PITCH_WORKER_TSAN_DIR)/basic_pitch_onnx_worker_tests.o: tests/basic_pitch_onnx_worker.cpp src/basic_pitch_onnx_worker.hpp src/basic_pitch_onnx_runtime.hpp | $(BASIC_PITCH_WORKER_TSAN_DIR)
+	$(CXX) $(CXXFLAGS) $(BASIC_PITCH_WORKER_TSAN_FLAGS) -Isrc -c $< -o $@
+
+$(BASIC_PITCH_WORKER_TSAN_DIR)/basic_pitch_onnx_worker_tests: $(BASIC_PITCH_WORKER_TSAN_DIR)/basic_pitch_onnx_runtime.o $(BASIC_PITCH_WORKER_TSAN_DIR)/basic_pitch_onnx_decoder.o $(BASIC_PITCH_WORKER_TSAN_DIR)/basic_pitch_onnx_worker.o $(BASIC_PITCH_WORKER_TSAN_DIR)/basic_pitch_onnx_worker_tests.o
+	$(CXX) $(CXXFLAGS) $(BASIC_PITCH_WORKER_TSAN_FLAGS) -o $@ $^ -ldl -pthread
+
+.PHONY: test-basic-pitch-onnx-worker-tsan
+test-basic-pitch-onnx-worker-tsan: $(BASIC_PITCH_WORKER_TSAN_DIR)/basic_pitch_onnx_worker_tests $(ONNXRUNTIME_LIBRARY) $(BASIC_PITCH_ONNX_MODEL)
+	TSAN_OPTIONS=halt_on_error=1:second_deadlock_stack=1 $(BASIC_PITCH_WORKER_TSAN_RUNNER) $(BASIC_PITCH_WORKER_TSAN_DIR)/basic_pitch_onnx_worker_tests "$(ONNXRUNTIME_LIBRARY)" "$(BASIC_PITCH_ONNX_MODEL)"
+
 $(BUILD_DIR)/basic_pitch_result_timing_tests: tests/basic_pitch_result_timing.cpp src/basic_pitch_result_timing.hpp | $(BUILD_DIR)
 	$(CXX) $(CXXFLAGS) -Isrc $< -o $@
 
