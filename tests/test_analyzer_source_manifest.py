@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import ast
+import hashlib
 import json
 from pathlib import Path
 import sys
@@ -20,24 +21,28 @@ from analyzer_source import (  # noqa: E402
 )
 
 
-def manifest(fragments: list[str]) -> str:
-    return json.dumps({
+def manifest(fragments: list[str], additional_translation_units: list[str] | None = None) -> str:
+    value = {
         "schema_version": 1,
         "translation_unit": "src/analyzer.cpp",
         "include_fragments": fragments,
-    })
+    }
+    if additional_translation_units is not None:
+        value["additional_translation_units"] = additional_translation_units
+    return json.dumps(value)
 
 
 def main() -> None:
     current = read_analyzer_source(ROOT)
     raw = (ROOT / "src/analyzer.cpp").read_text(encoding="utf-8")
-    assert current.text == raw, "empty manifest must preserve the current translation unit byte-for-byte"
-    assert set(current.file_sha256) == {"src/analyzer.cpp"}
-    assert current.expanded_sha256 == current.file_sha256["src/analyzer.cpp"]
+    window = (ROOT / "src/analyzer_window.cpp").read_text(encoding="utf-8")
+    assert current.text == raw + '#line 1 "src/analyzer_window.cpp"\n' + window
+    assert set(current.file_sha256) == {"src/analyzer.cpp", "src/analyzer_window.cpp"}
+    assert current.expanded_sha256 == hashlib.sha256(current.text.encode("utf-8")).hexdigest()
     reader = analyzer_source_reader(ROOT)
-    assert reader.read_text() == raw and reader.read_bytes() == raw.encode("utf-8")
+    assert reader.read_text() == current.text and reader.read_bytes() == current.text.encode("utf-8")
     with reader.open() as stream:
-        assert stream.read() == raw
+        assert stream.read() == current.text
     try:
         Path(reader)
     except TypeError:
@@ -58,6 +63,17 @@ def main() -> None:
         '#line 1 "src/analyzer_second.inc"\nint second;\n#line 4 "src/analyzer.cpp"\n'
     )
 
+    multi_unit_manifest = manifest([], ["src/analyzer_window.cpp"])
+    multi_unit = expand_analyzer_files(multi_unit_manifest, {
+        "src/analyzer.cpp": "int main_unit;\n",
+        "src/analyzer_window.cpp": "int window_unit;\n",
+    })
+    assert multi_unit == (
+        "int main_unit;\n"
+        '#line 1 "src/analyzer_window.cpp"\n'
+        "int window_unit;\n"
+    ), "source reader should preserve ordered independent analyzer translation units"
+
     rejected = (
         (manifest([]), {"src/analyzer.cpp": '#include "missing.inc"\n'}, "unlisted analyzer include"),
         (manifest(["src/analyzer_first.inc"]), {"src/analyzer.cpp": "int x;\n", "src/analyzer_first.inc": "int y;\n"}, "not included"),
@@ -71,6 +87,11 @@ def main() -> None:
             "src/analyzer.cpp": '#include "analyzer_first.inc"\n', "src/analyzer_first.inc": "int first;\n",
         }, "duplicates"),
         (manifest(["src/analyzer_first.inc"]), {"src/analyzer.cpp": "int x;\n"}, "missing analyzer fragments"),
+        (manifest([], ["src/../escape.cpp"]), {"src/analyzer.cpp": "int x;\n"}, "unsafe analyzer source path"),
+        (manifest([], ["src/analyzer_window.cpp"]), {"src/analyzer.cpp": "int x;\n"}, "missing analyzer translation units"),
+        (manifest([], ["src/analyzer_window.cpp", "src/analyzer_window.cpp"]), {
+            "src/analyzer.cpp": "int x;\n", "src/analyzer_window.cpp": "int y;\n",
+        }, "translation units must not contain duplicates"),
     )
     for source_manifest, files, expected in rejected:
         try:
@@ -83,9 +104,12 @@ def main() -> None:
     with tempfile.TemporaryDirectory(prefix="analyzer-source-manifest-") as temporary:
         fixture = Path(temporary)
         (fixture / "src").mkdir()
-        (fixture / "src/analyzer_source_manifest.json").write_text(manifest(["src/analyzer_first.inc"]))
+        (fixture / "src/analyzer_source_manifest.json").write_text(
+            manifest(["src/analyzer_first.inc"], ["src/analyzer_window.cpp"])
+        )
         (fixture / "src/analyzer.cpp").write_text('#include "analyzer_first.inc"\nint body;\n')
         (fixture / "src/analyzer_first.inc").write_text("int fragment;\n")
+        (fixture / "src/analyzer_window.cpp").write_text("int window_module;\n")
         fixture_source = read_analyzer_source(fixture)
         materialized = materialize_expanded_analyzer(fixture, fixture_source)
         assert materialized.read_text() == fixture_source.text
@@ -113,7 +137,7 @@ def main() -> None:
                 ast.parse(text, filename=str(path))
                 migrated.append(path)
     assert len(migrated) >= 80, f"expected the analyzer source consumers to migrate, found {len(migrated)}"
-    print(f"test_analyzer_source_manifest: 20 checks passed; {len(migrated)} source consumers parse")
+    print(f"test_analyzer_source_manifest: 24 checks passed; {len(migrated)} source consumers parse")
 
 
 if __name__ == "__main__":

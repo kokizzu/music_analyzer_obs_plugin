@@ -63,7 +63,7 @@ def build():
             log.write(' '.join(map(str,args))+'\n'); log.flush()
             subprocess.run(list(map(str,args)), cwd=ROOT, stdout=log, stderr=subprocess.STDOUT, check=True)
         sources = list((ROOT/'third_party/beat_and_tempo_tracking/src').glob('*.c'))
-        sources += [ROOT/'src'/n for n in ['analyzer.cpp','visualizer_renderer.cpp','basic_pitch_onnx_runtime.cpp','basic_pitch_onnx_decoder.cpp','basic_pitch_onnx_worker.cpp','basic_pitch_pcm_history.cpp','fret_control.cpp','windows_hardware_control.cpp']]
+        sources += [ROOT/'src'/n for n in ['analyzer.cpp','analyzer_window.cpp','visualizer_renderer.cpp','basic_pitch_onnx_runtime.cpp','basic_pitch_onnx_decoder.cpp','basic_pitch_onnx_worker.cpp','basic_pitch_pcm_history.cpp','fret_control.cpp','windows_hardware_control.cpp']]
         analyzer_modules = [ROOT/'src/analyzer_source_manifest.json', *sorted((ROOT/'src').glob('analyzer_*.inc'))]
         for src in sources:
             obj = BUILD/(src.stem+'.o')

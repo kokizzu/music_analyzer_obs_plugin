@@ -726,3 +726,21 @@ test-analyzer-input-safety` passed (13 PCM lifecycle checks and all nine input
 cases). The Basic Pitch result-timing, fusion and worker targets passed, as did
 the standalone idle contract and six pipeline diagnostic tests. These cover
 retained PCM, worker context, result age, idle invalidation and skip accounting.
+
+## Analyzer window-planning translation unit (2026-12-16)
+
+The source manifest now supports ordered independent analyzer translation
+units. Window-size resolution and Hann-window construction moved into
+`src/analyzer_window.cpp`; the larger detection core remains in
+`src/analyzer.cpp`. The source reader keeps legacy trial builders usable by
+providing an ordered virtual source export, while Make, CMake, Android, and the
+Windows portable build compile and link the module independently.
+
+On this host, a fresh `analyzer_window.o` compile took 0.62 s. The fresh main
+analyzer object in the primary plugin build took about 40 s, so edits isolated
+to window planning avoid rebuilding that large object. This measures a
+module-local incremental build improvement; it does not claim a faster clean
+whole-project build. Make and CMake plugin links, the 1,040-check analyzer
+internal suite, seven window-setting cases, the source-manifest tests, Android
+project checks, and Windows x64/Wine self-tests passed. See
+`docs/analyzer_source_modules.md` for the manifest contract and limits.

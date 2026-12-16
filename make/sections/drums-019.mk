@@ -12,7 +12,7 @@ plan-stop-duplicate-analyzer-cases:
 
 apply-stop-duplicate-analyzer-cases:
 	python3 scripts/manage_duplicate_analyzer_cases.py apply
-test-analyzer-hihat-regression:
+test-analyzer-hihat-regression: build/analyzer_window_test.o
 	/bin/sh scripts/run_analyzer_hihat_regression.sh
 inspect-drum-transient-gate:
 	python3 scripts/inspect_drum_transient_gate.py
@@ -121,7 +121,7 @@ inspect-caged-root-regression:
 inspect-analyzer-hihat-regression-test:
 	python3 scripts/inspect_analyzer_hihat_regression_test.py
 
-inspect-analyzer-caged-root-runtime: build/analyzer_test.o tests/analyzer_caged_root_regression.cpp scripts/run_analyzer_caged_root_regression.sh
+inspect-analyzer-caged-root-runtime: build/analyzer_test.o build/analyzer_window_test.o tests/analyzer_caged_root_regression.cpp scripts/run_analyzer_caged_root_regression.sh
 	sh scripts/run_analyzer_caged_root_regression.sh
 
 inspect-analysis-snapshot:

@@ -8,6 +8,12 @@ $(BUILD_DIR)/beat_this_sidecar_client_tests: $(BUILD_DIR)/beat_this_sidecar_clie
 $(BUILD_DIR)/analyzer.o: src/analyzer.cpp src/analyzer_source_manifest.json $(wildcard src/analyzer_*.inc) src/analyzer.hpp src/pcm_spectral_tempo.hpp src/pcm_tempo_evidence.hpp src/basic_pitch_vocal_fusion.hpp src/basic_pitch_onnx_worker.hpp src/basic_pitch_pcm_history.hpp $(BTT_SOURCE_DIR)/BTT.h | $(BUILD_DIR)
 	$(CXX) $(CXXFLAGS) $(OBS_CFLAGS) -Isrc -I$(BTT_SOURCE_DIR) -c $< -o $@
 
+$(BUILD_DIR)/analyzer_window.o: src/analyzer_window.cpp src/analyzer.hpp | $(BUILD_DIR)
+	$(CXX) $(CXXFLAGS) -Isrc -c $< -o $@
+
+$(BUILD_DIR)/analyzer_window_test.o: src/analyzer_window.cpp src/analyzer.hpp | $(BUILD_DIR)
+	tmp="$@.$$$$.tmp"; $(CXX) $(CXXFLAGS) -Isrc -c $< -o "$$tmp" && mv "$$tmp" "$@"
+
 $(BUILD_DIR)/visualizer_renderer.o: src/visualizer_renderer.cpp src/visualizer_renderer.hpp src/analyzer.hpp src/fret_control.hpp | $(BUILD_DIR)
 	$(CXX) $(CXXFLAGS) -Isrc -c $< -o $@
 
@@ -55,6 +61,9 @@ $(ANALYZER_OFFLINE_BUILD_DIR)/btt_%.o: $(BTT_SOURCE_DIR)/src/%.c $(BTT_SOURCE_DI
 $(ANALYZER_OFFLINE_BUILD_DIR)/analyzer_test.o: src/analyzer.cpp src/analyzer_source_manifest.json $(wildcard src/analyzer_*.inc) src/analyzer.hpp src/pcm_spectral_tempo.hpp src/pcm_tempo_evidence.hpp | $(ANALYZER_OFFLINE_BUILD_DIR)
 	tmp="$@.$$$$.tmp"; $(CXX) $(CXXFLAGS) -Isrc -I$(BTT_SOURCE_DIR) -c $< -o "$$tmp" && mv "$$tmp" "$@"
 
+$(ANALYZER_OFFLINE_BUILD_DIR)/analyzer_window_test.o: src/analyzer_window.cpp src/analyzer.hpp | $(ANALYZER_OFFLINE_BUILD_DIR)
+	tmp="$@.$$$$.tmp"; $(CXX) $(CXXFLAGS) -Isrc -c $< -o "$$tmp" && mv "$$tmp" "$@"
+
 $(BUILD_DIR)/analyzer_smoke.o: tests/analyzer_smoke.cpp src/analyzer.hpp tests/analyzer_test_utils.hpp | $(BUILD_DIR)
 	tmp="$@.$$$$.tmp"; $(CXX) $(CXXFLAGS) -Isrc -Itests -c $< -o "$$tmp" && mv "$$tmp" "$@"
 
@@ -87,6 +96,20 @@ $(BUILD_DIR)/analyzer_input_safety.o: tests/analyzer_input_safety.cpp src/analyz
 
 $(BUILD_DIR)/analyzer_input_safety: $(ANALYZER_TEST_OBJ) $(BUILD_DIR)/analyzer_input_safety.o
 	tmp="$@.$$$$.tmp"; $(CXX) -o "$$tmp" $^ -lm -pthread && mv "$$tmp" "$@"
+
+$(BUILD_DIR)/analyzer_window_settings.o: tests/analyzer_window_settings.cpp src/analyzer.hpp | $(BUILD_DIR)
+	tmp="$@.$$$$.tmp"; $(CXX) $(CXXFLAGS) -Isrc -c $< -o "$$tmp" && mv "$$tmp" "$@"
+
+$(BUILD_DIR)/analyzer_window_settings: $(BUILD_DIR)/analyzer_window.o $(BUILD_DIR)/analyzer_window_settings.o
+	tmp="$@.$$$$.tmp"; $(CXX) -o "$$tmp" $^ -lm -pthread && mv "$$tmp" "$@"
+
+.PHONY: test-analyzer-window-settings
+test-analyzer-window-settings: $(BUILD_DIR)/analyzer_window_settings
+	$(BUILD_DIR)/analyzer_window_settings
+
+.PHONY: test-analyzer-cmake-window-split
+test-analyzer-cmake-window-split: scripts/test_cmake_analyzer_window_split.py CMakeLists.txt src/analyzer_window.cpp src/analyzer.hpp
+	$(PYTHON) scripts/test_cmake_analyzer_window_split.py
 
 $(ANALYZER_OFFLINE_BUILD_DIR)/analyzer_smoke.o: tests/analyzer_smoke.cpp src/analyzer.hpp tests/analyzer_test_utils.hpp | $(ANALYZER_OFFLINE_BUILD_DIR)
 	tmp="$@.$$$$.tmp"; $(CXX) $(CXXFLAGS) -Isrc -Itests -c $< -o "$$tmp" && mv "$$tmp" "$@"
@@ -143,10 +166,10 @@ $(ANALYZER_OFFLINE_BUILD_DIR)/analyzer_smoke: $(ANALYZER_OFFLINE_TEST_OBJ) $(ANA
 	tmp="$@.$$$$.tmp"; $(CXX) -o "$$tmp" $^ -lm -pthread && mv "$$tmp" "$@"
 
 
-$(BUILD_DIR)/analyzer_internal: $(BUILD_DIR)/analyzer_internal.o $(BTT_OBJS) $(BASIC_PITCH_RUNTIME_OBJS)
+$(BUILD_DIR)/analyzer_internal: $(BUILD_DIR)/analyzer_internal.o $(BUILD_DIR)/analyzer_window_test.o $(BTT_OBJS) $(BASIC_PITCH_RUNTIME_OBJS)
 	tmp="$@.$$$$.tmp"; $(CXX) -o "$$tmp" $^ -lm -pthread && mv "$$tmp" "$@"
 
-$(ANALYZER_OFFLINE_BUILD_DIR)/analyzer_internal: $(ANALYZER_OFFLINE_BUILD_DIR)/analyzer_internal.o $(ANALYZER_OFFLINE_BTT_OBJS)
+$(ANALYZER_OFFLINE_BUILD_DIR)/analyzer_internal: $(ANALYZER_OFFLINE_BUILD_DIR)/analyzer_internal.o $(ANALYZER_OFFLINE_BUILD_DIR)/analyzer_window_test.o $(ANALYZER_OFFLINE_BTT_OBJS)
 	tmp="$@.$$$$.tmp"; $(CXX) -o "$$tmp" $^ -lm -pthread && mv "$$tmp" "$@"
 
 $(BUILD_DIR)/analyzer_cases: $(ANALYZER_TEST_OBJ) $(BUILD_DIR)/analyzer_cases.o

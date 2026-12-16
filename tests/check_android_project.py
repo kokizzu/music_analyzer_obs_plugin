@@ -177,6 +177,8 @@ def main():
             "android-audio-status must report Android and host capture routing")
 
     require("src/analyzer.cpp" in native_cmake, "Android native target must use shared analyzer.cpp")
+    require("src/analyzer_window.cpp" in native_cmake,
+            "Android native target must link the analyzer window module")
     require("src/visualizer_renderer.cpp" in native_cmake, "Android native target must use shared renderer.cpp")
     require("src/fret_control.cpp" in native_cmake, "Android native target must use shared fret control")
     require("beat_and_tempo_tracking/src/*.c" in native_cmake and

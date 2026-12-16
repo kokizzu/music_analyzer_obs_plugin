@@ -100,6 +100,17 @@ def _safe_manifest_path(value: object) -> str:
     return value
 
 
+def _safe_translation_unit_path(value: object) -> str:
+    if not isinstance(value, str):
+        raise ValueError("translation-unit paths must be strings")
+    path = PurePosixPath(value)
+    if path.is_absolute() or ".." in path.parts or path.as_posix() != value:
+        raise ValueError(f"unsafe analyzer source path: {value!r}")
+    if len(path.parts) != 2 or path.parts[0] != "src" or path.suffix != ".cpp" or not path.name.startswith("analyzer_"):
+        raise ValueError(f"additional translation units must be src/analyzer_*.cpp paths: {value!r}")
+    return value
+
+
 def _read_file(root: Path, path: str, revision: str | None) -> bytes:
     if revision is None:
         return (root / path).read_bytes()
@@ -142,6 +153,13 @@ def _load_manifest(root: Path, revision: str | None) -> tuple[dict[str, object],
     if len(safe_fragments) != len(set(safe_fragments)):
         raise ValueError("include_fragments must not contain duplicates")
     manifest["include_fragments"] = safe_fragments
+    translation_units = manifest.get("additional_translation_units", [])
+    if not isinstance(translation_units, list):
+        raise ValueError("additional_translation_units must be an array")
+    safe_units = [_safe_translation_unit_path(value) for value in translation_units]
+    if TRANSLATION_UNIT in safe_units or len(safe_units) != len(set(safe_units)):
+        raise ValueError("additional translation units must not contain duplicates")
+    manifest["additional_translation_units"] = safe_units
     return manifest, raw
 
 
@@ -187,6 +205,7 @@ def read_analyzer_source(root: Path | str | None = None, revision: str | None = 
     repo_root = Path(root) if root is not None else Path(__file__).resolve().parents[1]
     manifest, manifest_bytes = _load_manifest(repo_root, revision)
     fragment_paths = list(manifest["include_fragments"])
+    additional_units = list(manifest["additional_translation_units"])
     source_bytes = _read_file(repo_root, TRANSLATION_UNIT, revision)
     try:
         source = source_bytes.decode("utf-8")
@@ -201,7 +220,19 @@ def read_analyzer_source(root: Path | str | None = None, revision: str | None = 
         except UnicodeDecodeError as error:
             raise ValueError(f"analyzer fragment is not UTF-8: {path}") from error
         file_sha256[path] = _sha256(raw)
-    expanded = _expand_text(source, fragment_paths, fragments)
+    expanded_parts = [_expand_text(source, fragment_paths, fragments)]
+    for path in additional_units:
+        raw = _read_file(repo_root, path, revision)
+        try:
+            unit_source = raw.decode("utf-8")
+        except UnicodeDecodeError as error:
+            raise ValueError(f"analyzer translation unit is not UTF-8: {path}") from error
+        file_sha256[path] = _sha256(raw)
+        expanded_parts.append(f'#line 1 "{path}"\n')
+        expanded_parts.append(unit_source)
+        if unit_source and not unit_source.endswith("\n"):
+            expanded_parts.append("\n")
+    expanded = "".join(expanded_parts)
     return AnalyzerSource(
         text=expanded,
         manifest_sha256=_sha256(manifest_bytes),
@@ -231,12 +262,28 @@ def expand_analyzer_files(manifest_text: str, files: Mapping[str, str]) -> str:
     paths = [_safe_manifest_path(path) for path in modules]
     if len(paths) != len(set(paths)):
         raise ValueError("include_fragments must not contain duplicates")
+    units = manifest.get("additional_translation_units", [])
+    if not isinstance(units, list):
+        raise ValueError("additional_translation_units must be an array")
+    safe_units = [_safe_translation_unit_path(path) for path in units]
+    if len(safe_units) != len(set(safe_units)):
+        raise ValueError("additional translation units must not contain duplicates")
     if TRANSLATION_UNIT not in files:
         raise ValueError(f"missing {TRANSLATION_UNIT}")
     missing = [path for path in paths if path not in files]
     if missing:
         raise ValueError(f"missing analyzer fragments: {', '.join(missing)}")
-    return _expand_text(str(files[TRANSLATION_UNIT]), paths, {path: str(files[path]) for path in paths})
+    missing_units = [path for path in safe_units if path not in files]
+    if missing_units:
+        raise ValueError(f"missing analyzer translation units: {', '.join(missing_units)}")
+    expanded = [_expand_text(str(files[TRANSLATION_UNIT]), paths, {path: str(files[path]) for path in paths})]
+    for path in safe_units:
+        expanded.append(f'#line 1 "{path}"\n')
+        unit_source = str(files[path])
+        expanded.append(unit_source)
+        if unit_source and not unit_source.endswith("\n"):
+            expanded.append("\n")
+    return "".join(expanded)
 
 
 def materialize_expanded_analyzer(root: Path | str, source: AnalyzerSource) -> Path:
@@ -249,6 +296,7 @@ def materialize_expanded_analyzer(root: Path | str, source: AnalyzerSource) -> P
         "schema_version": 1,
         "translation_unit": TRANSLATION_UNIT,
         "include_fragments": [],
+        "additional_translation_units": [],
         "materialized_from_source_sha256": source.source_sha256,
     }, indent=2) + "\n", encoding="utf-8")
     return target

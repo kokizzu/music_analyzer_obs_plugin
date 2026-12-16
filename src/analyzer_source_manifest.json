@@ -1,5 +1,8 @@
 {
   "schema_version": 1,
   "translation_unit": "src/analyzer.cpp",
-  "include_fragments": []
+  "include_fragments": [],
+  "additional_translation_units": [
+    "src/analyzer_window.cpp"
+  ]
 }
