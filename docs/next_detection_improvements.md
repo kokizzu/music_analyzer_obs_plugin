@@ -885,6 +885,18 @@ comparisons including key candidates/confidence, and
 confident and ambiguous key labels. No human-labeled real-song key corpus was
 available for this checkpoint, so real-audio accuracy remains unverified.
 
+A 2026-12-17 local inventory still found no GiantSteps or FMA Keys audio and
+annotations. The official [GiantSteps Key repository](https://github.com/GiantSteps/giantsteps-key-dataset)
+describes 604 Beatport low-fidelity previews (about 850 MB) and downloads them
+from Beatport, but does not state an audio reuse license in its README; do not
+fetch these files until those terms are verified. [FMA Keys](https://mirdata.readthedocs.io/en/stable/source/mirdata.html#fma-keys)
+provides expert song-level key/mode labels, while its documentation says the
+underlying FMA audio retains each artist's chosen license and the annotations
+are for non-commercial audio-analysis research. No audio was acquired and no
+confidence calibration was inferred from synthetic fixtures. Revisit only when
+an appropriate labeled audio subset is already local or its audio terms are
+verified.
+
 ## Opt-in analyzer and worker stability soak (2026-12-16)
 
 `make -s test-analyzer-long-run-soak` keeps one `AnalysisEngine` alive through
