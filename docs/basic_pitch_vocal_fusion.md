@@ -16,7 +16,12 @@ current analyzer frame:
 | --- | --- |
 | Basic Pitch confidence | at least 0.80 |
 | Native same MIDI candidate | present now |
-| Native owner evidence | Guitar with keyboard score at least 0.1817, **or** Keyboard with guitar score at least 0.2059 |
+| Native vocal timbre | current candidate supports the vocal tone profile |
+| Native owner evidence | Guitar with keyboard score at least 0.1817, Keyboard with guitar score at least 0.2059, or residual Other with confidence at least 0.87 and Other score at least 0.75 |
+
+Guitar- and Keyboard-owned candidates with vocal score below 0.30 also need a
+strong native vocal-body profile. The Other branch uses its higher confidence
+and owner-score thresholds instead.
 
 This keeps the native ownership and only mirrors the exact supported note into
 the Vocal grid. A stale ONNX result cannot create a note by itself.
@@ -40,7 +45,16 @@ model. Leave them blank to use the guarded installer’s data files. Invalid or
 missing paths fail closed: normal native analysis continues, with no model
 inference.
 
-The offline owner-evidence replay currently finds 8 correct recoveries and
-zero protected false displays across CSD and ESMUC. It is still necessary to
-replay a real OBS capture before treating this as a broadly validated runtime
-improvement.
+The offline owner-evidence replay found 8 correct recoveries and zero
+protected false displays across CSD and ESMUC. A separate 2026-12-17
+production-path replay used ten stable-note windows from one MedleyDB vocal mix
+and its vocal stem. Basic Pitch returned confidence at or above 0.80 for some
+expected notes, but the native vocal-timbre/owner gates produced 0/10 Vocal-row
+hits on both the mix and stem. The integration target's seven-of-ten stem
+recovery gate therefore failed. The worker reset/stale-result, result-timing,
+and fusion-predicate tests passed independently. No detector change was made:
+the replay did not provide evidence that relaxing the vocal-timbre gate would
+preserve instrument rows, and earlier real piano/guitar cases required that
+gate. Do not lower or bypass it without a new voice-versus-instrument feature
+and protected-corpus evidence. Live OBS capture remains outside this
+software-only validation.

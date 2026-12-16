@@ -34,6 +34,15 @@ default in the analyzer.
 - **Learned vocal separation:** the measured candidate failed the accuracy or
   processing-cost bar. Keep it offline; do not add it to live routing based on
   the earlier small positive cohort.
+- **Basic Pitch Vocal stem-recovery gate:** the 2026-12-17 production-path
+  replay scored 0/10 Vocal-row hits on both ten-window MedleyDB mix and vocal
+  stem contexts, despite some direct model confidences above 0.80. The existing
+  seven-of-ten stem gate failed because the native same-note candidate did not
+  satisfy its vocal-timbre/owner evidence. Worker context-reset and stale-result
+  checks, result timing, and the fusion predicate passed separately. Do not
+  lower or bypass the vocal-timbre gate; earlier piano/guitar examples showed
+  that it prevents false Vocal mirrors. Revisit only with a new
+  voice-versus-instrument discriminator and protected-corpus replay.
 
 ## Retain localized, guarded results accurately
 

@@ -1,4 +1,7 @@
 #include "analyzer.hpp"
+#include "basic_pitch_onnx_decoder.hpp"
+#include "basic_pitch_onnx_runtime.hpp"
+#include "basic_pitch_pcm_history.hpp"
 
 #include <algorithm>
 #include <array>
