@@ -177,6 +177,8 @@ def main():
             "android-audio-status must report Android and host capture routing")
 
     require("src/analyzer.cpp" in native_cmake, "Android native target must use shared analyzer.cpp")
+    require("src/analyzer_input_mode.cpp" in native_cmake,
+            "Android native target must link analyzer source-mode helpers")
     require("src/analyzer_window.cpp" in native_cmake,
             "Android native target must link the analyzer window module")
     require("src/visualizer_renderer.cpp" in native_cmake, "Android native target must use shared renderer.cpp")

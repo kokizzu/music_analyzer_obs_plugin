@@ -35,9 +35,15 @@ def manifest(fragments: list[str], additional_translation_units: list[str] | Non
 def main() -> None:
     current = read_analyzer_source(ROOT)
     raw = (ROOT / "src/analyzer.cpp").read_text(encoding="utf-8")
-    window = (ROOT / "src/analyzer_window.cpp").read_text(encoding="utf-8")
-    assert current.text == raw + '#line 1 "src/analyzer_window.cpp"\n' + window
-    assert set(current.file_sha256) == {"src/analyzer.cpp", "src/analyzer_window.cpp"}
+    translation_units = json.loads((ROOT / "src/analyzer_source_manifest.json").read_text(encoding="utf-8"))[
+        "additional_translation_units"
+    ]
+    expected = raw
+    for path in translation_units:
+        module_source = (ROOT / path).read_text(encoding="utf-8")
+        expected += f'#line 1 "{path}"\n' + module_source
+    assert current.text == expected
+    assert set(current.file_sha256) == {"src/analyzer.cpp", *translation_units}
     assert current.expanded_sha256 == hashlib.sha256(current.text.encode("utf-8")).hexdigest()
     reader = analyzer_source_reader(ROOT)
     assert reader.read_text() == current.text and reader.read_bytes() == current.text.encode("utf-8")

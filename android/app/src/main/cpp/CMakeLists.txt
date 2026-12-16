@@ -9,6 +9,7 @@ file(GLOB BTT_C_SOURCES CONFIGURE_DEPENDS
 
 add_library(music_analyzer_android SHARED
     "${MAO_ROOT}/src/analyzer.cpp"
+    "${MAO_ROOT}/src/analyzer_input_mode.cpp"
     "${MAO_ROOT}/src/analyzer_window.cpp"
     "${MAO_ROOT}/src/fret_control.cpp"
     "${MAO_ROOT}/src/visualizer_renderer.cpp"

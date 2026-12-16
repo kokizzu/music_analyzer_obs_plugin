@@ -18,6 +18,7 @@ file(GLOB PERMISSIVE_BEAT_TRACKER_SOURCES "${PERMISSIVE_BEAT_TRACKER_DIR}/src/*.
 
 add_library(music-analyzer-obs MODULE
     src/analyzer.cpp
+    src/analyzer_input_mode.cpp
     src/analyzer_window.cpp
     src/beat_this_sidecar_client.cpp
     ${PERMISSIVE_BEAT_TRACKER_SOURCES}
@@ -59,7 +60,7 @@ target_link_directories(music-analyzer-obs PRIVATE ${LIBOBS_LIBRARY_DIRS})
 target_link_libraries(music-analyzer-obs PRIVATE ${LIBOBS_LIBRARIES} pthread ${CMAKE_DL_LIBS})
 set_target_properties(music-analyzer-obs PROPERTIES PREFIX "")
 
-add_executable(analyzer_smoke tests/analyzer_smoke.cpp src/analyzer.cpp src/analyzer_window.cpp ${PERMISSIVE_BEAT_TRACKER_SOURCES})
+add_executable(analyzer_smoke tests/analyzer_smoke.cpp src/analyzer.cpp src/analyzer_input_mode.cpp src/analyzer_window.cpp ${PERMISSIVE_BEAT_TRACKER_SOURCES})
 target_include_directories(analyzer_smoke PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/src
     ${CMAKE_CURRENT_SOURCE_DIR}/tests
@@ -67,7 +68,7 @@ target_include_directories(analyzer_smoke PRIVATE
 )
 target_compile_options(analyzer_smoke PRIVATE -Wall -Wextra)
 
-add_executable(analyzer_cases tests/analyzer_cases.cpp src/analyzer.cpp src/analyzer_window.cpp ${PERMISSIVE_BEAT_TRACKER_SOURCES})
+add_executable(analyzer_cases tests/analyzer_cases.cpp src/analyzer.cpp src/analyzer_input_mode.cpp src/analyzer_window.cpp ${PERMISSIVE_BEAT_TRACKER_SOURCES})
 target_include_directories(analyzer_cases PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/src
     ${CMAKE_CURRENT_SOURCE_DIR}/tests
@@ -116,6 +117,7 @@ if(SDL2_FOUND)
     function(add_music_analyzer_standalone target_name)
         add_executable(${target_name}
             src/analyzer.cpp
+            src/analyzer_input_mode.cpp
             src/analyzer_window.cpp
             ${PERMISSIVE_BEAT_TRACKER_SOURCES}
             src/visualizer_renderer.cpp

@@ -11,6 +11,7 @@ g++ -O2 -g -std=c++17 -fPIC -Wall -Wextra -Isrc -Itests \
 mv "$tmp_object" "$object"
 g++ -o "$tmp_binary" \
     build/analyzer_test.o \
+    build/analyzer_input_mode_test.o \
     build/analyzer_window_test.o \
     build/btt_BTT.o build/btt_DFT.o build/btt_Filter.o build/btt_STFT.o \
     build/btt_Statistics.o build/btt_fastsin.o \

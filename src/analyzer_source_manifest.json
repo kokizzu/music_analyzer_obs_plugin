@@ -3,6 +3,7 @@
   "translation_unit": "src/analyzer.cpp",
   "include_fragments": [],
   "additional_translation_units": [
+    "src/analyzer_input_mode.cpp",
     "src/analyzer_window.cpp"
   ]
 }

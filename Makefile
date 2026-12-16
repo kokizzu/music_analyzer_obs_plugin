@@ -26,6 +26,8 @@ include make/sections/android-001.mk
 include make/sections/basic-pitch-001.mk
 include make/sections/basic-pitch-002.mk
 include make/sections/analyzer-019.mk
+include make/sections/analyzer-021.mk
+include make/sections/analyzer-022.mk
 include make/sections/drums-003.mk
 include make/sections/drums-004.mk
 include make/sections/drums-005.mk

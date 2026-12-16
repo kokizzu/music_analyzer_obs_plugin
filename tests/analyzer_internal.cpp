@@ -604,6 +604,17 @@ void check_auto_source_mode_resolution(Runner &runner)
 		      "auto source mode: expected generic mic source to stay full mix");
 	runner.expect(resolve_input_mode(settings, "OBS MIX") == AnalysisInputMode::FullMix,
 		      "auto source mode: expected generic OBS mix to stay full mix");
+	runner.expect(infer_input_mode_from_source("BASS Clarinet") == AnalysisInputMode::IsolatedOther,
+		      "auto source mode: instrument-family hints must precede the generic bass token");
+	runner.expect(single_family_hint_from_source("Piano and Guitar") == AnalysisInputMode::FullMix,
+		      "mixed source hint: multiple families must remain full mix");
+	runner.expect(single_family_hint_from_source("Bassoon track") == AnalysisInputMode::IsolatedOther,
+		      "mixed source hint: bassoon must remain an other-family source");
+	runner.expect(is_monophonic_other_track_source("Violin stem"),
+		      "monophonic source hint: expected named string stem");
+	runner.expect(!is_monophonic_other_track_source("Piano track") &&
+			      !is_monophonic_other_track_source(nullptr),
+		      "monophonic source hint: generic or missing name must stay disabled");
 
 	settings.input_mode = AnalysisInputMode::FullMix;
 	runner.expect(resolve_input_mode(settings, "Lead Vocal") == AnalysisInputMode::FullMix,

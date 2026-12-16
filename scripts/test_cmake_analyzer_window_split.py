@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Configure CMake and build the split analyzer-window translation unit."""
+"""Configure CMake and build all registered analyzer modules."""
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 import shutil
 import subprocess
@@ -11,6 +12,12 @@ import time
 
 
 ROOT = Path(__file__).resolve().parents[1]
+SOURCE_MANIFEST = json.loads((ROOT / "src/analyzer_source_manifest.json").read_text(encoding="utf-8"))
+ANALYZER_MODULES = SOURCE_MANIFEST["additional_translation_units"]
+
+for module in ANALYZER_MODULES:
+    if module not in (ROOT / "CMakeLists.txt").read_text(encoding="utf-8"):
+        raise RuntimeError(f"CMake analyzer target does not include manifest module: {module}")
 
 
 def executable(name: str) -> str:
@@ -33,7 +40,7 @@ def main() -> None:
             [executable("ctest"), "--test-dir", str(build), "-R", "^analyzer_window_settings$", "--output-on-failure"],
         ):
             subprocess.run(command, cwd=ROOT, check=True)
-    print(f"CMake analyzer-window configure/build/test passed in {time.monotonic() - started:.2f}s")
+    print(f"CMake analyzer-module configure/build/test passed in {time.monotonic() - started:.2f}s")
 
 
 if __name__ == "__main__":

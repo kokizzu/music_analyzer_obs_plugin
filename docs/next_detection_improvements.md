@@ -817,6 +817,38 @@ internal suite, seven window-setting cases, the source-manifest tests, Android
 project checks, and Windows x64/Wine self-tests passed. See
 `docs/analyzer_source_modules.md` for the manifest contract and limits.
 
+## Analyzer source-name mapping translation unit (2026-12-17)
+
+Moved case-insensitive name matching, Auto input-mode inference, single-family
+source hints, and monophonic Other-track qualification unchanged from
+`src/analyzer.cpp` into `src/analyzer_input_mode.cpp`. The ordered source
+manifest and Make, CMake, Android, and Windows build lists now compile and link
+the module independently. Added characterization for case-insensitive bass
+clarinet/Bassoon priority, ambiguous multi-family names, string stems, and
+generic/missing names.
+
+The focused baseline and post-split `make -s test-analyzer-internal` runs passed
+1,040 and 1,045 checks respectively. The post-split source-manifest test passed
+24 checks and confirmed 123 migrated consumers; Make target listing, Android
+project checks, the Linux Make plugin link, both direct drum/root harnesses,
+the CMake OBS plugin build/window test, and both Android debug APK variants
+(all four configured ABIs) passed. The Windows x64 portable build and Wine
+self-tests passed for both apps, including Basic Pitch inference at A4
+confidence 0.604. CMake emitted only the existing warnings from vendored beat
+tracker and renderer code.
+
+The related Make rules were grouped by workflow into
+`make/sections/analyzer-021.mk` (analyzer source objects) and
+`make/sections/analyzer-022.mk` (corpus harnesses and their test targets),
+bringing all three affected modules below 10 KiB. The new grouped build targets
+are `build-analyzer-source-modules` and `build-analyzer-corpus-harnesses`.
+
+The broad `make -s test-analyzer-cases` build and link completed, but its test
+process was interrupted after 5:37 at full CPU use to avoid extending a
+redundant long run; it produced no pass/fail result. The focused analyzer
+internal coverage and all build-path checks completed. No CI or manual testing
+was used, and no whole-project clean-build speedup is claimed.
+
 ## OBS audio callback host shim (2026-12-16)
 
 `make -s test-obs-audio-callback` compiles the production `src/plugin.cpp`
