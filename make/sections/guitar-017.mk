@@ -27,6 +27,10 @@ test-spheres-inspector: tests/test_inspect_spheres_dataset.py tests/inspect_sphe
 test-guitarset-inspector: tests/test_inspect_guitarset_dataset.py tests/inspect_guitarset_dataset.py tests/generate_guitarset_fixture.py
 	$(PYTHON) tests/test_inspect_guitarset_dataset.py
 
+.PHONY: test-guitarset-instructed-chords
+test-guitarset-instructed-chords: tests/test_guitarset_instructed_chords.py tests/prepare_guitarset_manifest.py scripts/evaluate_guitarset_instructed_chords.py
+	$(PYTHON) tests/test_guitarset_instructed_chords.py
+
 test-urmp-inspector: tests/test_inspect_urmp_dataset.py tests/inspect_urmp_dataset.py
 	$(PYTHON) tests/test_inspect_urmp_dataset.py
 

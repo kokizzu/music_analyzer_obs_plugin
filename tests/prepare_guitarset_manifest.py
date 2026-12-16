@@ -143,6 +143,36 @@ def value_to_midi(value):
     return None
 
 
+def metadata_is_empty(value):
+    if value is None:
+        return True
+    if isinstance(value, str):
+        return not value.strip()
+    if isinstance(value, dict):
+        return all(metadata_is_empty(item) for item in value.values())
+    if isinstance(value, list):
+        return all(metadata_is_empty(item) for item in value)
+    return False
+
+
+def chord_annotation_kind(annotation):
+    metadata = annotation.get("annotation_metadata", {})
+    if not isinstance(metadata, dict):
+        return "unknown"
+
+    source = str(metadata.get("data_source", "")).strip().lower()
+    rules = str(metadata.get("annotation_rules", "")).strip().lower()
+    if "semi-automatic chord transcription" in source and "manual verification" in source:
+        return "performed"
+    if "derived from" in rules and "note transcription" in rules:
+        return "performed"
+    if metadata_is_empty(metadata):
+        # In GuitarSet v1.1 the blank-metadata chord stream is the lead-sheet
+        # progression supplied to the player (the instructed chord annotation).
+        return "instructed"
+    return "unknown"
+
+
 def parse_jams(path):
     with open(path, "r", encoding="utf-8") as jams_file:
         payload = json.load(jams_file)
@@ -180,7 +210,7 @@ def parse_jams(path):
                 duration = float(row.get("duration", 0.0))
                 if duration <= 0.0:
                     continue
-                chords.append((start, start + duration, value))
+                chords.append((start, start + duration, value, chord_annotation_kind(annotation)))
     return notes, chords
 
 
@@ -190,7 +220,7 @@ def write_manifest(root, output_path):
     os.makedirs(os.path.dirname(output_path), exist_ok=True)
     written = 0
     with open(output_path, "w", encoding="utf-8") as output:
-        output.write("# GuitarSet analyzer manifest v1\n")
+        output.write("# GuitarSet analyzer manifest v2\n")
         for excerpt_id, jams_path in sorted(annotations.items()):
             audio_path = selected_audio(audio.get(excerpt_id, []))
             if not audio_path:
@@ -204,8 +234,12 @@ def write_manifest(root, output_path):
             output.write(f"AUDIO\t{excerpt_id}\t{audio_path}\n")
             for start, end, midi in notes:
                 output.write(f"NOTE\t{excerpt_id}\t{start:.6f}\t{end:.6f}\t{midi}\n")
-            for start, end, label in chords:
+            for start, end, label, kind in chords:
                 output.write(f"CHORD\t{excerpt_id}\t{start:.6f}\t{end:.6f}\t{label}\n")
+                if kind in ("instructed", "performed"):
+                    output.write(
+                        f"CHORD_{kind.upper()}\t{excerpt_id}\t{start:.6f}\t{end:.6f}\t{label}\n"
+                    )
             written += 1
     return written
 

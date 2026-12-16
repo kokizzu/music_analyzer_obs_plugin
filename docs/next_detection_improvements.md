@@ -406,7 +406,7 @@ group had separately passed nine checks in the normal GCC 13 build. Avoid
 repeating the full GCC 11 `-g` case-suite build; use focused targets or omit
 debug symbols if a broader sanitizer run becomes necessary.
 
-# Human-grounded chord progression data (2026-12-15)
+# Human-grounded chord progression data (2026-12-15; updated 2026-12-16)
 
 The local `build/` filename inventory and the mounted
 `/media/kyz/sshflashtor/InstrumentSamples/` corpus inventory found no RWC,
@@ -415,25 +415,41 @@ MAESTRO progression hypotheses used above are generated from annotated MIDI
 pitch sets; they are useful for note-derived stability and timing checks, but
 they do not validate whether a chord symbol matches what a listener hears.
 
-RWC-MDB Popular is the best next candidate: the AIST resource index identifies
-manually annotated chord names contributed by Taemin Cho and Juan P. Bello, and
-the current RWC chord annotation README describes start/end/chord rows at 10 ms
-resolution. The AIST usage notes restrict its annotations to research, require
-compliance with the RWC database pledge, and prohibit unauthorized
-redistribution. See the [AIST RWC annotation page](https://staff.aist.go.jp/m.goto/RWC-MDB/AIST-Annotation/)
-and the [RWC chord annotation format](https://github.com/rwc-music/rwc-annotations/blob/main/01_annotations_preprocessed/chords/README.md).
+At the 2026-12-15 review, RWC-MDB Popular was the best next candidate: the AIST
+resource index identifies manually annotated chord names contributed by Taemin
+Cho and Juan P. Bello, with start/end/chord rows at 10 ms resolution. The 2026
+RWC 2.0 release now publishes the audio under CC BY-NC 4.0 and the public
+annotation repository includes RWC-P chord labels. RWC-P remains a broader
+full-mix follow-up; no RWC assets were downloaded for this checkpoint. See the
+[RWC 2.0 audio release](https://zenodo.org/records/18656623),
+[RWC 2.0 annotations](https://github.com/rwc-music/rwc-annotations), and
+[chord row format](https://github.com/rwc-music/rwc-annotations/blob/main/01_annotations_preprocessed/chords/README.md).
 The [Isophonics Beatles references](https://isophonics.net/content/reference-annotations-beatles)
 are an independent alternative; their documentation describes annotation
 syntax, transcription/verification, and confidence information.
 
-No corpus was downloaded because this checkout lacks the matching audio and the
-RWC package has a research pledge and redistribution constraints. Before
-scoring or changing chord detection, obtain authorized audio and annotations,
-verify recording/version alignment, map annotation syntax to the analyzer's
-chord vocabulary, and report exact-chord, root/quality, coverage, and transition
-scores on song-held-out recordings. Keep corpus assets outside Git. Until then,
-the 16-sequence MIDI-derived progression report remains a diagnostic baseline,
-not a human-listening accuracy claim.
+GuitarSet's cached microphone audio and JAMS annotations provide a bounded
+human-instructed chord reference. The importer separates the instructed
+lead-sheet stream from the performed stream, which is semi-automatically
+derived from note annotations. `make evaluate-guitarset-instructed-chords`
+analyzes 20 excerpts and scores each candidate-window center against the
+instructed stream; chord audio and annotations remain on the mounted sample
+volume. The latest run evaluated 70 windows across 20 excerpts: the first
+listed chord matched 15/70 labels (21.43%), any displayed alias matched 52/70
+(74.29%), and the first-listed root matched 26/70 (37.14%). The evaluator maps
+the corpus's half-diminished symbol to the analyzer's `m7b5` spelling, so all
+70 reference qualities are covered.
+These are distinct diagnostics because the analyzer exposes aliases joined
+with `=`; the any-alias score is an upper bound, not a single-choice prediction.
+This is single-guitar performance data, not full-mix pop-chord accuracy, and no
+detector change was made from this sample.
+
+RWC-P, Isophonics, and Billboard remain useful for full-song or full-mix chord
+evaluation. RWC 2.0 now releases audio under CC BY-NC 4.0 and its annotation
+repository includes RWC-P chord labels at 10 ms resolution; that release was
+not downloaded or evaluated here. Verify the selected release terms before
+future use and keep corpus assets outside Git. The 16-sequence MIDI-derived
+progression report remains a separate stability diagnostic.
 
 # Full-mix drum discrimination refresh (2026-12-14)
 
