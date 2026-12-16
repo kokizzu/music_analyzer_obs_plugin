@@ -730,6 +730,32 @@ cases). The Basic Pitch result-timing, fusion and worker targets passed, as did
 the standalone idle contract and six pipeline diagnostic tests. These cover
 retained PCM, worker context, result age, idle invalidation and skip accounting.
 
+## Layout-aware WASAPI downmix (2026-12-16)
+
+For multichannel WASAPI formats with a recognized `WAVEFORMATEXTENSIBLE`
+speaker mask, mono coefficients follow speaker positions: front left/right use
+1.0, center uses √2, LFE uses 0, and surround/top positions use √0.5 before
+normalization. This keeps center content prominent, excludes the effects-only
+LFE channel, and keeps the absolute coefficient sum at one for full-scale
+peak safety. Unknown, unsupported, or channel-count-mismatched masks retain
+equal-channel averaging. Coefficients are prepared at device open and stored in
+a channel-sized vector, so packet processing has no allocations or per-frame
+division.
+
+The portable 5.1 regression checks normalized weights, center retention, LFE
+exclusion, and equal-average fallback. `make -s measure-stereo-downmix` compares
+the legacy float-division loop with equal-weight and 5.1 weighted loops using
+4,000 synthetic 480-frame packets per run and seven alternating runs. The
+final measured medians were 2.457 µs/packet for legacy averaging, 2.061 µs for
+equal weights (-16.11%), and 2.042 µs for 5.1 weights (-16.90%). This isolated
+loop benchmark does not model device decoding or a physical endpoint.
+
+`make -s test-stereo-downmix test-standalone-pcm-ingestion
+test-sdl-capture-backlog test-sdl-capture-recovery` passed; the Linux standalone
+build, Windows x64 cross-build, PE/import verification, Wine self-tests, and
+Basic Pitch self-tests also passed. Wine does not verify a physical WASAPI
+driver or endpoint.
+
 ## Analyzer window-planning translation unit (2026-12-16)
 
 The source manifest now supports ordered independent analyzer translation

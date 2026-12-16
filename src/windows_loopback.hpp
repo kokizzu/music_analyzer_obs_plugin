@@ -7,6 +7,7 @@
 #include <functiondiscoverykeys_devpkey.h>
 #include <ks.h>
 #include <ksmedia.h>
+#include "stereo_downmix.hpp"
 #include <atomic>
 #include <chrono>
 #include <algorithm>
@@ -99,6 +100,9 @@ class WindowsLoopback {
 	IAudioClient *client_ = nullptr;
 	IAudioCaptureClient *capture_ = nullptr;
 	WAVEFORMATEX *format_ = nullptr;
+	uint32_t speaker_mask_ = 0;
+	bool speaker_layout_known_ = false;
+	std::vector<float> mono_weights_;
 	bool com_ = false;
 	bool input_ = false;
 	HANDLE ready_ = nullptr;
@@ -185,6 +189,9 @@ public:
 		if (enumerator_) enumerator_->Release();
 		if (format_) CoTaskMemFree(format_);
 		capture_ = nullptr; client_ = nullptr; device_ = nullptr; enumerator_ = nullptr; format_ = nullptr;
+		speaker_mask_ = 0;
+		speaker_layout_known_ = false;
+		mono_weights_.clear();
 		channel_stride_ = 0;
 		endpoint_role_ = eMultimedia;
 		device_id_.clear();
@@ -335,6 +342,7 @@ public:
 		WORD tag = format_->wFormatTag;
 		if (tag == WAVE_FORMAT_EXTENSIBLE && format_->cbSize >= 22) {
 			auto ext = reinterpret_cast<WAVEFORMATEXTENSIBLE *>(format_);
+			speaker_mask_ = ext->dwChannelMask;
 			if (IsEqualGUID(ext->SubFormat, KSDATAFORMAT_SUBTYPE_IEEE_FLOAT)) tag = WAVE_FORMAT_IEEE_FLOAT;
 			else if (IsEqualGUID(ext->SubFormat, KSDATAFORMAT_SUBTYPE_PCM)) tag = WAVE_FORMAT_PCM;
 		}
@@ -345,6 +353,9 @@ public:
 			!format_->nChannels || !format_->nBlockAlign ||
 			format_->nBlockAlign % format_->nChannels != 0)
 			return check(AUDCLNT_E_UNSUPPORTED_FORMAT, "expected float32/PCM16/PCM24/PCM32");
+		mono_weights_.resize(format_->nChannels);
+		speaker_layout_known_ = mao::fill_mono_downmix_weights(format_->nChannels, speaker_mask_,
+			mono_weights_.data(), mono_weights_.size());
 		channel_stride_ = format_->nBlockAlign / format_->nChannels;
 		const UINT32 minimum_sample_bytes = format_->wBitsPerSample / 8;
 		if (channel_stride_ < minimum_sample_bytes || (floating_ && channel_stride_ < sizeof(float)))
@@ -369,8 +380,9 @@ public:
 		sample_rate = format_->nSamplesPerSec;
 		endpoint_dirty_ = false;
 		next_endpoint_check_ = std::chrono::steady_clock::now() + kEndpointPollInterval;
-		std::fprintf(stderr, "WASAPI opened: input=%d endpoint=%ls rate=%u channels=%u bits=%u stride=%u buffer_frames=%u\n",
-			input_, device_id_.c_str(), sample_rate, format_->nChannels, format_->wBitsPerSample, channel_stride_, capacity);
+		std::fprintf(stderr, "WASAPI opened: input=%d endpoint=%ls rate=%u channels=%u bits=%u stride=%u speaker_mask=0x%08lx downmix=%s buffer_frames=%u\n",
+			input_, device_id_.c_str(), sample_rate, format_->nChannels, format_->wBitsPerSample, channel_stride_,
+			static_cast<unsigned long>(speaker_mask_), speaker_layout_known_ ? "speaker-layout" : "average-fallback", capacity);
 		std::fprintf(stderr, "WASAPI %s: %lu Hz, %u channels\n", input_ ? "native input" : "speaker loopback", static_cast<unsigned long>(sample_rate), format_->nChannels);
 		return true;
 	}
@@ -480,7 +492,7 @@ public:
 						}
 						channel_squares_[ch] += static_cast<double>(value) * value;
 						channel_peaks_[ch] = std::max(channel_peaks_[ch], std::fabs(value));
-						mono += value / format_->nChannels;
+						mono += value * mono_weights_[ch];
 					}
 				}
 				samples_[frame] = std::isfinite(mono) ? mono : 0.0f;

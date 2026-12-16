@@ -13,9 +13,13 @@ actual Windows device; Wine verification does not establish TEYUN compatibility.
 
 The worker retains at most 250 ms of mono audio. If analysis falls behind, it
 discards the oldest samples and logs the exact number dropped. Per-channel RMS
-and peak measurements are recorded with `--debug-audio` before averaging the
+and peak measurements are recorded with `--debug-audio` before mixing the
 channels; compare these with the main-thread heartbeat RMS to identify possible
-phase cancellation.
+phase cancellation. When WASAPI provides a recognized `WAVEFORMATEXTENSIBLE`
+speaker mask, the worker uses normalized layout weights: center gets extra
+weight, surrounds get reduced weight, and LFE is omitted. Unknown or mismatched
+layouts retain equal-channel averaging. Coefficients are prepared when opening
+the device, so packet processing does not allocate or recalculate them.
 
 Verbose diagnostic logging is off by default; use `--debug-audio` to opt in.
 Startup, device changes, recovery, warnings, errors, and shutdown remain logged.
@@ -30,7 +34,10 @@ Verification targets:
 
 - `make test-capture-queue`: ordering and bounded-overflow behavior.
 - `make test-sdl-capture-backlog`: 250 ms SDL queue budget and slow-consumer reset policy.
-- `make test-stereo-downmix`: mono, in-phase, anti-phase, and isolated-channel conversion.
+- `make test-stereo-downmix`: mono/stereo edge cases, 5.1 center and LFE handling,
+  normalized speaker weights, and unknown-layout fallback.
+- `make measure-stereo-downmix`: compare the old equal-average loop with the
+  precomputed equal-weight and 5.1 mixing loops on synthetic 48 kHz packets.
 - `make test-windows-native-capture`: Wine native input packet delivery,
   failed-name selection, preserved fallback rate, and close/reopen lifecycle.
 - `make package-windows-standalone`: both Windows executable self-tests.

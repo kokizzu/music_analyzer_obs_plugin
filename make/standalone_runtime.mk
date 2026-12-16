@@ -4,9 +4,9 @@
 run-standalone: $(STANDALONE_BIN) scripts/run_with_duration.sh
 	$(RUN_WITH_DURATION) standalone $(STANDALONE_BIN)
 
-$(BUILD_DIR)/standalone.o $(BUILD_DIR)/standalone_bass_guitar.o: src/runtime_ini.hpp src/windows_input_capture.hpp src/windows_loopback.hpp src/capture_queue.hpp
+$(BUILD_DIR)/standalone.o $(BUILD_DIR)/standalone_bass_guitar.o: src/runtime_ini.hpp src/windows_input_capture.hpp src/windows_loopback.hpp src/stereo_downmix.hpp src/capture_queue.hpp
 
-$(BUILD_DIR)/standalone_basic_pitch.o: src/standalone.cpp src/analyzer.hpp src/visualizer_renderer.hpp src/runtime_ini.hpp src/standalone_diagnostics.hpp src/standalone_latency.hpp src/standalone_pcm_ingest.hpp src/windows_input_capture.hpp src/windows_loopback.hpp src/capture_queue.hpp src/windows_hardware_control.hpp $(APP_ICON_HEADER) $(SDL2_DEP) scripts/run_with_duration.sh FORCE | $(BUILD_DIR)
+$(BUILD_DIR)/standalone_basic_pitch.o: src/standalone.cpp src/analyzer.hpp src/visualizer_renderer.hpp src/runtime_ini.hpp src/standalone_diagnostics.hpp src/standalone_latency.hpp src/standalone_pcm_ingest.hpp src/windows_input_capture.hpp src/windows_loopback.hpp src/stereo_downmix.hpp src/capture_queue.hpp src/windows_hardware_control.hpp $(APP_ICON_HEADER) $(SDL2_DEP) scripts/run_with_duration.sh FORCE | $(BUILD_DIR)
 	$(SHELL) scripts/run_with_duration.sh standalone_basic_pitch_compile $(CXX) $(CXXFLAGS) $(SDL2_CFLAGS) -DMAO_ENABLE_BASIC_PITCH -DMAO_STANDALONE_WITH_SDL=1 -DMAO_STANDALONE_VERSION=\"$(STANDALONE_VERSION)\" -Isrc -c $< -o $@
 
 $(BUILD_DIR)/music-analyzer-standalone-basic-pitch: $(ANALYZER_TEST_OBJ) $(RENDERER_OBJ) $(BUILD_DIR)/standalone_basic_pitch.o scripts/run_with_duration.sh
@@ -84,6 +84,13 @@ $(BUILD_DIR)/stereo_downmix_tests: tests/stereo_downmix.cpp src/stereo_downmix.h
 .PHONY: test-stereo-downmix
 test-stereo-downmix: $(BUILD_DIR)/stereo_downmix_tests
 	$(BUILD_DIR)/stereo_downmix_tests
+
+$(BUILD_DIR)/stereo_downmix_benchmark: tests/stereo_downmix_benchmark.cpp src/stereo_downmix.hpp | $(BUILD_DIR)
+	$(CXX) $(CXXFLAGS) -Isrc $< -o $@
+
+.PHONY: measure-stereo-downmix
+measure-stereo-downmix: $(BUILD_DIR)/stereo_downmix_benchmark
+	$(BUILD_DIR)/stereo_downmix_benchmark
 
 .PHONY: verify-verbose-audio-logs test-quiet-audio-default test-quiet-audio-runtime
 verify-verbose-audio-logs: test-quiet-audio-runtime scripts/verify_verbose_audio_logs.py

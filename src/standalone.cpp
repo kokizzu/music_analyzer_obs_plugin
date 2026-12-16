@@ -2905,6 +2905,7 @@ int run_standalone(int argc, char **argv)
 						const double count = static_cast<double>(mono_capture.size());
 						const char *downmix_label = downmix_mode == mao::StereoDownmixMode::SelectLeft ? "left" :
 							downmix_mode == mao::StereoDownmixMode::SelectRight ? "right" :
+							downmix_mode == mao::StereoDownmixMode::LayoutWeighted ? "speaker-layout" :
 							downmix_mode == mao::StereoDownmixMode::Mono ? "mono" : "average";
 						std::fprintf(stderr, "SDL block: t=%u device=%u queued_bytes=%u wanted=%u got=%u remaining=%u frames=%zu channels=%u downmix=%s min=%.9f max=%.9f mean=%.9f rms=%.9f zeros=%u invalid=%u clipped=%u\n",
 							SDL_GetTicks(), session.capture, queued, wanted, got, SDL_GetQueuedAudioSize(session.capture),
