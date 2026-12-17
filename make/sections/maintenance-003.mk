@@ -48,3 +48,24 @@ verify-prune-stale-build-temporaries: scripts/prune_stale_build_temporaries.py
 
 test-prune-stale-build-temporaries: tests/test_prune_stale_build_temporaries.py scripts/prune_stale_build_temporaries.py
 	$(PYTHON) tests/test_prune_stale_build_temporaries.py
+
+SHARED_TOOLCHAIN_ROOT ?= $(HOME)/go/src/.local/share/toolchains
+SHARED_TOOLCHAIN_PLAN ?= $(HOME)/.local/state/codex/music_analyzer_obs_plugin-shared-toolchains.json
+.PHONY: plan-share-build-toolchains apply-share-build-toolchains verify-share-build-toolchains rollback-share-build-toolchains test-share-build-toolchains test-shared-wine-prefixes
+plan-share-build-toolchains: scripts/migrate_shared_build_toolchains.py
+	$(PYTHON) scripts/migrate_shared_build_toolchains.py plan --repo-root "$(CURDIR)" --shared-root "$(SHARED_TOOLCHAIN_ROOT)" --manifest "$(SHARED_TOOLCHAIN_PLAN)"
+
+apply-share-build-toolchains: scripts/migrate_shared_build_toolchains.py
+	$(PYTHON) scripts/migrate_shared_build_toolchains.py apply --repo-root "$(CURDIR)" --shared-root "$(SHARED_TOOLCHAIN_ROOT)" --manifest "$(SHARED_TOOLCHAIN_PLAN)"
+
+verify-share-build-toolchains: scripts/migrate_shared_build_toolchains.py
+	$(PYTHON) scripts/migrate_shared_build_toolchains.py verify --repo-root "$(CURDIR)" --shared-root "$(SHARED_TOOLCHAIN_ROOT)" --manifest "$(SHARED_TOOLCHAIN_PLAN)"
+
+rollback-share-build-toolchains: scripts/migrate_shared_build_toolchains.py
+	$(PYTHON) scripts/migrate_shared_build_toolchains.py rollback --repo-root "$(CURDIR)" --shared-root "$(SHARED_TOOLCHAIN_ROOT)" --manifest "$(SHARED_TOOLCHAIN_PLAN)"
+
+test-share-build-toolchains: tests/test_migrate_shared_build_toolchains.py scripts/migrate_shared_build_toolchains.py
+	$(PYTHON) tests/test_migrate_shared_build_toolchains.py
+
+test-shared-wine-prefixes: scripts/test_runtime_ini_windows.py
+	$(PYTHON) scripts/test_runtime_ini_windows.py
