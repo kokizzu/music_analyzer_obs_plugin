@@ -49,7 +49,9 @@ REAL_GOAL_FIXTURE_PREP_TARGETS := \
 	prepare-real-goal-guitarset-fixture \
 	prepare-real-goal-maestro-fixture \
 	prepare-real-goal-egmd-fixture
-DRUM_SAMPLE_SOURCE_DIR ?= /media/kyz/sshflashtor/DrumSamples
+DRUM_SAMPLE_STORE ?= /media/kyz/sshflashtor/DrumSamples
+DRUM_SAMPLE_STORE_LINK ?= $(BUILD_DIR)/DrumSamples
+DRUM_SAMPLE_SOURCE_DIR ?= $(DRUM_SAMPLE_STORE)
 DRUM_SAMPLE_BUILD_DIR ?= $(BUILD_DIR)/drum_samples
 DRUM_SAMPLE_LIMIT ?= 160
 DRUM_SAMPLE_SELECTION ?= spread

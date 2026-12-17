@@ -86,11 +86,15 @@ Large downloaded archives use the external store configured by:
 ```sh
 make configure-instrument-sample-store
 make inspect-instrument-sample-store
+make configure-drum-sample-store
+make inspect-drum-sample-store
 make inspect-sample-build-migration
-make migrate-sample-build-directories
+make plan-externalize-sample-build-directories
+# Review the saved plan before applying its exact paths.
+make apply-externalize-sample-build-directories
 ```
 
-`build/InstrumentSamples` is a safe link to `/media/kyz/sshflashtor/InstrumentSamples`. The migration target moves every build-level sample/corpus and audio-fixture directory into `/media/kyz/sshflashtor/InstrumentSamples/build-cache/`, byte-verifies it, then replaces the old build directory with a symlink. Android, Gradle, dependencies, and generic build outputs stay local. `MUSIC_ANALYZER_DATASET_ROOT` defaults to the external store for real-data preflights.
+`build/InstrumentSamples` and `build/DrumSamples` are links to `/media/kyz/sshflashtor/InstrumentSamples` and `/media/kyz/sshflashtor/DrumSamples`. The sample-build plan covers only recognized sample/corpus fixture directories. Applying it checks the exact reviewed source and destination contents, then either deduplicates a byte-identical external copy or copies and verifies the missing destination before replacing the build directory with a symlink. Android, Gradle, dependencies, reports, and generic build outputs stay local. `MUSIC_ANALYZER_DATASET_ROOT` defaults to the external InstrumentSamples store for real-data preflights.
 
 For an approved long-running corpus pipeline, launch it independently of the interactive session and inspect its bounded Make log with:
 
