@@ -33,3 +33,18 @@ plan-externalize-sample-build-directories: scripts/migrate_sample_build_director
 
 apply-externalize-sample-build-directories: scripts/migrate_sample_build_directories.py
 	$(PYTHON) scripts/migrate_sample_build_directories.py --build "$(BUILD_DIR)" --store "$(INSTRUMENT_SAMPLE_STORE)" --apply-plan "$(SAMPLE_BUILD_MIGRATION_PLAN)"
+
+BUILD_TEMP_PRUNE_PLAN ?= $(HOME)/.local/state/codex/music_analyzer_obs_plugin-build-temp-prune.json
+BUILD_TEMP_MIN_AGE_DAYS ?= 30
+.PHONY: plan-prune-stale-build-temporaries apply-prune-stale-build-temporaries verify-prune-stale-build-temporaries test-prune-stale-build-temporaries
+plan-prune-stale-build-temporaries: scripts/prune_stale_build_temporaries.py
+	$(PYTHON) scripts/prune_stale_build_temporaries.py plan --build "$(BUILD_DIR)" --manifest "$(BUILD_TEMP_PRUNE_PLAN)" --minimum-age-days "$(BUILD_TEMP_MIN_AGE_DAYS)"
+
+apply-prune-stale-build-temporaries: scripts/prune_stale_build_temporaries.py
+	$(PYTHON) scripts/prune_stale_build_temporaries.py apply --build "$(BUILD_DIR)" --manifest "$(BUILD_TEMP_PRUNE_PLAN)"
+
+verify-prune-stale-build-temporaries: scripts/prune_stale_build_temporaries.py
+	$(PYTHON) scripts/prune_stale_build_temporaries.py verify --build "$(BUILD_DIR)" --manifest "$(BUILD_TEMP_PRUNE_PLAN)"
+
+test-prune-stale-build-temporaries: tests/test_prune_stale_build_temporaries.py scripts/prune_stale_build_temporaries.py
+	$(PYTHON) tests/test_prune_stale_build_temporaries.py

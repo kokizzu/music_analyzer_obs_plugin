@@ -96,6 +96,8 @@ make apply-externalize-sample-build-directories
 
 `build/InstrumentSamples` and `build/DrumSamples` are links to `/media/kyz/sshflashtor/InstrumentSamples` and `/media/kyz/sshflashtor/DrumSamples`. The sample-build plan covers only recognized sample/corpus fixture directories. Applying it checks the exact reviewed source and destination contents, then either deduplicates a byte-identical external copy or copies and verifies the missing destination before replacing the build directory with a symlink. Android, Gradle, dependencies, reports, and generic build outputs stay local. `MUSIC_ANALYZER_DATASET_ROOT` defaults to the external InstrumentSamples store for real-data preflights.
 
+To clean abandoned top-level atomic-write temporaries from `build/`, use `make plan-prune-stale-build-temporaries`, review every listed path, then run `make apply-prune-stale-build-temporaries` and `make verify-prune-stale-build-temporaries`. The plan considers only regular `*.PID.tmp` files at least 30 days old whose owner PID is no longer active; apply rechecks the exact saved file identities before removing them. This workflow does not remove other build outputs.
+
 For an approved long-running corpus pipeline, launch it independently of the interactive session and inspect its bounded Make log with:
 
 ```sh
