@@ -100,6 +100,8 @@ To clean abandoned top-level atomic-write temporaries from `build/`, use `make p
 
 Shared local toolchains live under `/home/kyz/go/src/.local/share/toolchains`. Use `make plan-share-build-toolchains`, review every source and destination, then `make apply-share-build-toolchains` and `make verify-share-build-toolchains`; `make rollback-share-build-toolchains` restores the original paths if verification fails. `make test-shared-wine-prefixes` runs the existing Windows configuration regression through the relocated Wine prefix. Another Android project can reuse the SDK with `make android-complete ANDROID_SDK_ROOT=/home/kyz/go/src/.local/share/toolchains/android-sdk`. The versioned SDL and ONNX Runtime trees are available under `windows-dependencies/` for projects that use those exact releases. Wine itself is installed system-wide; the three mutable Music Analyzer prefixes remain isolated under `wine-prefixes/music_analyzer_obs_plugin/` because they include this project's Wine state and host mappings. Other projects should create a separate prefix under `wine-prefixes/<project>/`.
 
+In this checkout, run `make android-link-shared-sdk` to create `build/android-sdk` as a link to the shared SDK, then `make android-check-shared-sdk` to verify it. The link target is idempotent and refuses to replace an existing directory or a link to a different SDK.
+
 For an approved long-running corpus pipeline, launch it independently of the interactive session and inspect its bounded Make log with:
 
 ```sh

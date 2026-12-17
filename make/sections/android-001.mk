@@ -17,6 +17,13 @@ standalone-bass-guitar: $(BASS_GUITAR_STANDALONE_BIN)
 setup-android: scripts/setup_android.sh
 	BUILD_DIR="$(CURDIR)/$(BUILD_DIR)" ANDROID_SDK_ROOT="$(ANDROID_SDK_ROOT)" ANDROID_GRADLE_VERSION="$(ANDROID_GRADLE_VERSION)" $(SHELL) scripts/setup_android.sh
 
+.PHONY: android-link-shared-sdk android-check-shared-sdk
+android-link-shared-sdk: scripts/configure_instrument_sample_store.py
+	$(PYTHON) scripts/configure_instrument_sample_store.py --link "$(ANDROID_SDK_LOCAL_LINK)" --target "$(SHARED_ANDROID_SDK_ROOT)" --label android_sdk
+
+android-check-shared-sdk: scripts/configure_instrument_sample_store.py
+	$(PYTHON) scripts/configure_instrument_sample_store.py --status --link "$(ANDROID_SDK_LOCAL_LINK)" --target "$(SHARED_ANDROID_SDK_ROOT)" --label android_sdk
+
 setup-android-emulator: setup-android scripts/setup_android_emulator.sh
 	BUILD_DIR="$(CURDIR)/$(BUILD_DIR)" ANDROID_SDK_ROOT="$(ANDROID_SDK_ROOT)" ANDROID_AVD_HOME="$(ANDROID_AVD_HOME)" ANDROID_EMULATOR_API="$(ANDROID_EMULATOR_API)" ANDROID_EMULATOR_ABI="$(ANDROID_EMULATOR_ABI)" ANDROID_EMULATOR_IMAGE="$(ANDROID_EMULATOR_IMAGE)" ANDROID_AVD_NAME="$(ANDROID_AVD_NAME)" $(SHELL) scripts/setup_android_emulator.sh
 

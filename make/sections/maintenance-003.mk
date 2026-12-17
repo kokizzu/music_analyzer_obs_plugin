@@ -26,6 +26,10 @@ inspect-drum-sample-store: scripts/configure_instrument_sample_store.py
 configure-drum-sample-store: scripts/configure_instrument_sample_store.py
 	$(PYTHON) scripts/configure_instrument_sample_store.py --link "$(DRUM_SAMPLE_STORE_LINK)" --target "$(DRUM_SAMPLE_STORE)"
 
+.PHONY: test-configure-instrument-sample-store
+test-configure-instrument-sample-store: tests/test_configure_instrument_sample_store.py scripts/configure_instrument_sample_store.py
+	$(PYTHON) tests/test_configure_instrument_sample_store.py
+
 SAMPLE_BUILD_MIGRATION_PLAN ?= /home/kyz/.local/state/codex/01a115bb-b6d1-7762-b090-d086f78535a1__sample-build-migration.json
 .PHONY: plan-externalize-sample-build-directories apply-externalize-sample-build-directories
 plan-externalize-sample-build-directories: scripts/migrate_sample_build_directories.py

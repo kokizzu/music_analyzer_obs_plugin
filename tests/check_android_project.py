@@ -123,6 +123,9 @@ def main():
     require("android-complete:" in makefile, "Makefile android-complete target missing")
     require("android-bass-guitar:" in makefile, "Makefile android-bass-guitar target missing")
     require("ANDROID_SDK_ROOT" in makefile, "Makefile Android SDK root missing")
+    require("android-link-shared-sdk:" in makefile and "android-check-shared-sdk:" in makefile and
+            "SHARED_ANDROID_SDK_ROOT" in makefile and "scripts/configure_instrument_sample_store.py" in makefile,
+            "Makefile must expose guarded shared Android SDK link and verification targets")
     require("ANDROID_AVD_HOME" in makefile, "Makefile Android AVD home missing")
     require("ANDROID_GRADLE_VERSION" in makefile, "Makefile Android Gradle version missing")
     require("nativeSetManualRoot" in native_api and "nativeSetManualRoot" in bridge and
