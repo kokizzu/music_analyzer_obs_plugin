@@ -33,6 +33,27 @@ extract_zip() {
 	"$PYTHON" -m zipfile -e "$zip_file" "$destination"
 }
 
+download_file() {
+	destination=$1
+	url=$2
+	if [ -s "$destination" ]; then
+		return 0
+	fi
+	download_tmp=$(mktemp "$DOWNLOAD_DIR/.download.XXXXXX")
+	if ! "$CURL" -fL --retry 3 -o "$download_tmp" "$url"; then
+		rm -f "$download_tmp"
+		return 1
+	fi
+	if ln "$download_tmp" "$destination" 2>/dev/null; then
+		:
+	elif [ ! -s "$destination" ]; then
+		rm -f "$download_tmp"
+		printf '%s\n' "setup-android: could not publish downloaded file at $destination" >&2
+		return 1
+	fi
+	rm -f "$download_tmp"
+}
+
 android_sdk_packages_installed() {
 	[ -x "$ANDROID_SDK_ROOT/platform-tools/adb" ] &&
 		[ -f "$ANDROID_SDK_ROOT/platforms/android-$ANDROID_COMPILE_SDK/android.jar" ] &&
@@ -46,6 +67,12 @@ require_command "$PYTHON"
 require_command "$CURL"
 
 mkdir -p "$ANDROID_SDK_ROOT" "$GRADLE_DIR" "$DOWNLOAD_DIR"
+RUN_TMP_DIR=$(mktemp -d "$BUILD_DIR/.android-setup.XXXXXX")
+cleanup_run_tmp() {
+	rm -rf "$RUN_TMP_DIR"
+}
+trap cleanup_run_tmp EXIT
+trap 'exit 1' HUP INT TERM
 
 java_major_version() {
 	if ! command -v "$1" >/dev/null 2>&1; then
@@ -90,12 +117,10 @@ setup_java() {
 	esac
 
 	jdk_archive="$DOWNLOAD_DIR/temurin-jdk17-linux-${jdk_arch}.tar.gz"
-	jdk_tmp="$DOWNLOAD_DIR/jdk"
-	rm -rf "$jdk_tmp"
+	jdk_tmp="$RUN_TMP_DIR/jdk"
 	mkdir -p "$jdk_tmp"
 	if [ ! -f "$jdk_archive" ]; then
-		"$CURL" -fL --retry 3 \
-			-o "$jdk_archive" \
+		download_file "$jdk_archive" \
 			"https://api.adoptium.net/v3/binary/latest/17/ga/linux/${jdk_arch}/jdk/hotspot/normal/eclipse"
 	fi
 	"$TAR" -xzf "$jdk_archive" -C "$jdk_tmp"
@@ -122,12 +147,10 @@ setup_java
 
 if [ ! -x "$CMDLINE_ROOT/bin/sdkmanager" ]; then
 	cmdline_zip="$DOWNLOAD_DIR/commandlinetools-linux-${ANDROID_CMDLINE_TOOLS_VERSION}.zip"
-	cmdline_tmp="$DOWNLOAD_DIR/cmdline-tools"
-	rm -rf "$cmdline_tmp"
+	cmdline_tmp="$RUN_TMP_DIR/cmdline-tools"
 	mkdir -p "$cmdline_tmp"
 	if [ ! -f "$cmdline_zip" ]; then
-		"$CURL" -fL --retry 3 \
-			-o "$cmdline_zip" \
+		download_file "$cmdline_zip" \
 			"https://dl.google.com/android/repository/commandlinetools-linux-${ANDROID_CMDLINE_TOOLS_VERSION}_latest.zip"
 	fi
 	extract_zip "$cmdline_zip" "$cmdline_tmp"
@@ -160,12 +183,10 @@ fi
 
 if [ ! -x "$GRADLE_HOME/bin/gradle" ]; then
 	gradle_zip="$DOWNLOAD_DIR/gradle-${ANDROID_GRADLE_VERSION}-bin.zip"
-	gradle_tmp="$DOWNLOAD_DIR/gradle"
-	rm -rf "$gradle_tmp"
+	gradle_tmp="$RUN_TMP_DIR/gradle"
 	mkdir -p "$gradle_tmp"
 	if [ ! -f "$gradle_zip" ]; then
-		"$CURL" -fL --retry 3 \
-			-o "$gradle_zip" \
+		download_file "$gradle_zip" \
 			"https://services.gradle.org/distributions/gradle-${ANDROID_GRADLE_VERSION}-bin.zip"
 	fi
 	extract_zip "$gradle_zip" "$gradle_tmp"

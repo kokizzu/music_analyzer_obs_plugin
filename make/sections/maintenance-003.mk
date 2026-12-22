@@ -71,5 +71,28 @@ rollback-share-build-toolchains: scripts/migrate_shared_build_toolchains.py
 test-share-build-toolchains: tests/test_migrate_shared_build_toolchains.py scripts/migrate_shared_build_toolchains.py
 	$(PYTHON) tests/test_migrate_shared_build_toolchains.py
 
+SHARED_ANDROID_SUPPORT_PLAN ?= $(BUILD_DIR)/.shared-android-build-support-plan.json
+.PHONY: plan-share-android-build-support apply-share-android-build-support verify-share-android-build-support rollback-share-android-build-support plan-cleanup-share-android-build-support cleanup-share-android-build-support test-share-android-build-support
+plan-share-android-build-support: scripts/migrate_shared_android_build_support.py
+	$(PYTHON) scripts/migrate_shared_android_build_support.py plan --repo-root "$(CURDIR)" --shared-root "$(SHARED_TOOLCHAIN_ROOT)" --manifest "$(SHARED_ANDROID_SUPPORT_PLAN)"
+
+apply-share-android-build-support: scripts/migrate_shared_android_build_support.py
+	$(PYTHON) scripts/migrate_shared_android_build_support.py apply --repo-root "$(CURDIR)" --shared-root "$(SHARED_TOOLCHAIN_ROOT)" --manifest "$(SHARED_ANDROID_SUPPORT_PLAN)"
+
+verify-share-android-build-support: scripts/migrate_shared_android_build_support.py
+	$(PYTHON) scripts/migrate_shared_android_build_support.py verify --repo-root "$(CURDIR)" --shared-root "$(SHARED_TOOLCHAIN_ROOT)" --manifest "$(SHARED_ANDROID_SUPPORT_PLAN)"
+
+rollback-share-android-build-support: scripts/migrate_shared_android_build_support.py
+	$(PYTHON) scripts/migrate_shared_android_build_support.py rollback --repo-root "$(CURDIR)" --shared-root "$(SHARED_TOOLCHAIN_ROOT)" --manifest "$(SHARED_ANDROID_SUPPORT_PLAN)"
+
+plan-cleanup-share-android-build-support: scripts/migrate_shared_android_build_support.py
+	$(PYTHON) scripts/migrate_shared_android_build_support.py plan-cleanup --repo-root "$(CURDIR)" --shared-root "$(SHARED_TOOLCHAIN_ROOT)" --manifest "$(SHARED_ANDROID_SUPPORT_PLAN)"
+
+cleanup-share-android-build-support: scripts/migrate_shared_android_build_support.py
+	$(PYTHON) scripts/migrate_shared_android_build_support.py cleanup --repo-root "$(CURDIR)" --shared-root "$(SHARED_TOOLCHAIN_ROOT)" --manifest "$(SHARED_ANDROID_SUPPORT_PLAN)"
+
+test-share-android-build-support: tests/test_migrate_shared_android_build_support.py scripts/migrate_shared_android_build_support.py
+	$(PYTHON) tests/test_migrate_shared_android_build_support.py
+
 test-shared-wine-prefixes: scripts/test_runtime_ini_windows.py
 	$(PYTHON) scripts/test_runtime_ini_windows.py

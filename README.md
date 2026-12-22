@@ -41,6 +41,11 @@ make setup-android
 make android
 ```
 
+The Android SDK, Gradle distribution, Android download archives, and Gradle user
+cache use the shared local toolchain store at `~/go/src/.local/share/toolchains`.
+The existing build paths and `~/.gradle` remain symlinked to that store so other
+projects using the same account can reuse the assets.
+
 ## Documentation
 
 - [Real-audio detection accuracy](docs/detection_accuracy_report.md) — current, reproducible `accurate / total` coverage for the full-mix note corpus.
