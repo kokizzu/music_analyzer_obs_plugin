@@ -12,10 +12,41 @@ no annotated-hit loss; cached-data screens alone remain exploratory.
 | Three-second BPM | Phase/octave and backbeat trials rejected. Exact arithmetic caching preserves 3,000 scorer cases, including the 64/65-peak cache boundary. A necessary-condition early veto matches 250,000 generated selector cases and is integrated locally. | Additional accuracy gain remains unproven. |
 | BPM lock and recovery | Deterministic same-engine replay measures cold lock, live tempo change, silence clear and relock in 50 ms hops. The 100→140 BPM transition now displays 139.9 BPM at nine seconds and stays above the display floor for 30/30 following hops. | The sustained transition regression is resolved. Three-second annotated real-audio accuracy remains poor; the 2026-12-17 current-source replay found no passing group. |
 | Native timbre | Pure native 100 ms cepstral extractor and two-stage bounded forest; native inference matches 2,940 capture cases. Local integrated replay removes 81 wrong Voice cells; full single-note audit removes 1,107 with no correct Voice losses. | Clean primary replay has no held-out gain, so integration is not promoted. |
+| Optional source separation | DeFormer offers 12 instrument-family stems, but its published cSDR is not downstream note/row accuracy. The prior Demucs timbre probe exceeded the live cutoff and returned no useful hint. | Keep DeFormer as an offline research candidate until a paired labeled replay proves analyzer gains, license terms are acceptable, and runtime cost is measured. |
 | Chord ambiguity | Defining-tone/chroma reranking introduces three wrong labels; rejected. Strict source-agreement alternative produces no gains; rejected. | No new chord rule is promoted. Existing progression scores use MIDI-derived chord hypotheses; obtain human chord-symbol labels paired with audio before tuning. |
 | Key/mode | Optional causal 24-candidate profile estimate, with confidence margin, relative-major/minor ambiguity, and source/silence resets. All 24 synthetic profile transpositions pass; integrated C/G major progressions pass, while A minor is withheld as ambiguous against C major. | No human-labeled key spans have been evaluated. Confidence is a heuristic ranking signal, not a probability; do not treat synthetic coverage as real-song accuracy. |
 | Drum discrimination | Current full-mix baseline: MDB 144/192 events (75.00% recall, 56.03% precision), 72.83% false-positive windows; STAR 38/56 events (67.86% recall, 80.85% precision), 31.25% false-positive windows. A weak low-band Rim rule now improves precision and F1 across MDB, STAR and BabySlakh without losing labeled hits. | MDB remains above the 70% false-positive-window cap. The earlier soft Kick / Tom-body rule remains rejected because it lost two BabySlakh Kick hits. |
 | Sustained playback | Complete throughput and paced replay with 100 ms windows / 50 ms hops, timing, CPU, RSS, deadlines, transitions and reversals. MIDI-supported duration scoring measured on MAPS. | Broader labelled duration coverage remains useful. |
+
+## DeFormer source-separation candidate
+
+Do not connect DeFormer to the normal live analyzer based on its separation
+scores alone. The [official release](https://github.com/facebookresearch/DeFormer)
+separates a stereo mixture into 12 instrument-family stems. Its smallest
+released checkpoint has 46 million parameters; inference uses 44.1 kHz stereo
+audio in four-second windows with overlap-add, and the published evaluation
+uses an NVIDIA H100. The [code and weights are CC-BY-NC 4.0](https://huggingface.co/facebook/DeFormer).
+These constraints do not fit the current bounded 50 ms path, and the license
+must be acceptable before bundling or distributing either code or weights.
+
+The [paper](https://arxiv.org/abs/2612.27220) reports source-separation cSDR,
+not note detection, instrument row assignment, or chord accuracy. A future
+experiment should run only as an opt-in offline/sidecar path and must:
+
+- compare the current mixture result, DeFormer-separated stems, and clean stem
+  references on the same representative saved recordings with aligned note
+  labels;
+- report per-row note precision/recall/F1, cross-row false cells, octave errors,
+  and chord metrics where reference labels exist; do not promote on cSDR alone;
+- measure end-to-end latency, throughput, peak memory, and the four-second
+  window delay on the intended machine; apply the 150 ms cutoff to any live
+  feature, and keep slower runs in an explicitly delayed offline workflow;
+- preserve all current correct detections and pass the existing held-out
+  controls before proposing any feature flag or default-path change.
+
+Until that evidence exists, keep the current native fallback and live path
+unchanged. This is a distinct candidate from the rejected Demucs timbre probe;
+re-evaluate it only with the paired accuracy data and measured runtime above.
 
 Commands:
 
