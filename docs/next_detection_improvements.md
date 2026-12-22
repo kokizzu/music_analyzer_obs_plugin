@@ -88,7 +88,9 @@ the unsupported environment above is not retried. `make
 prepare-separator-deformer-checkpoint` promotes a staged file only after
 verifying the expected SHA-256. The plan/apply scratch-cleanup targets remove
 only a reviewed private tree whose inventory fingerprint still matches. These
-targets do not change the live analyzer or install Python packages.
+targets also include a plan/apply cleanup for a project-root core dump with a
+matching file-identity fingerprint. They do not change the live analyzer or
+install Python packages.
 
 Commands:
 

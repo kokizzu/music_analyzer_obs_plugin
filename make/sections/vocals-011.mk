@@ -9,8 +9,9 @@ DEFORMER_REPETITIONS ?= 7
 DEFORMER_TIMEOUT_SECONDS ?= 180
 DEFORMER_SCRATCH ?=
 DEFORMER_SCRATCH_INVENTORY_SHA256 ?=
+DEFORMER_CORE_DUMP_FINGERPRINT ?=
 
-.PHONY: prepare-separator-deformer-checkpoint check-separator-deformer-script measure-separator-deformer-window plan-cleanup-separator-deformer-scratch cleanup-separator-deformer-scratch
+.PHONY: prepare-separator-deformer-checkpoint check-separator-deformer-script measure-separator-deformer-window plan-cleanup-separator-deformer-scratch cleanup-separator-deformer-scratch plan-cleanup-separator-deformer-core-dump cleanup-separator-deformer-core-dump
 prepare-separator-deformer-checkpoint: scripts/measure_deformer_window.py
 	.separator-venv/bin/python scripts/measure_deformer_window.py --promote-from "$(DEFORMER_CHECKPOINT_STAGE)" --promote-to "$(DEFORMER_CHECKPOINT)" --expected-sha256 "$(DEFORMER_CHECKPOINT_SHA256)"
 
@@ -25,3 +26,9 @@ plan-cleanup-separator-deformer-scratch: scripts/measure_deformer_window.py
 
 cleanup-separator-deformer-scratch: scripts/measure_deformer_window.py
 	.separator-venv/bin/python scripts/measure_deformer_window.py --cleanup-scratch "$(DEFORMER_SCRATCH)" --expected-inventory-sha256 "$(DEFORMER_SCRATCH_INVENTORY_SHA256)"
+
+plan-cleanup-separator-deformer-core-dump: scripts/measure_deformer_window.py
+	.separator-venv/bin/python scripts/measure_deformer_window.py --plan-cleanup-core-dump
+
+cleanup-separator-deformer-core-dump: scripts/measure_deformer_window.py
+	.separator-venv/bin/python scripts/measure_deformer_window.py --cleanup-core-dump --expected-core-dump-fingerprint "$(DEFORMER_CORE_DUMP_FINGERPRINT)"

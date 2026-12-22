@@ -71,6 +71,33 @@ def cleanup_scratch(path: str, expected_fingerprint: str) -> int:
     return 0
 
 
+def core_dump_manifest() -> tuple[Path, int, str, str]:
+    path = Path(__file__).resolve().parents[1] / "core"
+    if path.is_symlink():
+        raise ValueError(f"refusing to handle a symlink as a core dump: {path}")
+    info = path.lstat()
+    if not stat.S_ISREG(info.st_mode):
+        raise ValueError(f"expected a regular core dump: {path}")
+    fingerprint_input = f"{info.st_dev}:{info.st_ino}:{info.st_size}:{info.st_mtime_ns}:{info.st_ctime_ns}"
+    fingerprint = hashlib.sha256(fingerprint_input.encode()).hexdigest()
+    return path, info.st_size, str(info.st_mtime_ns), fingerprint
+
+
+def plan_core_dump_cleanup() -> int:
+    path, size, modified_ns, fingerprint = core_dump_manifest()
+    print(f"DeFormer core cleanup plan\tpath={path}\tbytes={size}\tmtime_ns={modified_ns}\tfingerprint={fingerprint}")
+    return 0
+
+
+def cleanup_core_dump(expected_fingerprint: str) -> int:
+    path, size, _modified_ns, fingerprint = core_dump_manifest()
+    if not expected_fingerprint or fingerprint != expected_fingerprint:
+        raise ValueError(f"core dump changed; expected {expected_fingerprint}, found {fingerprint}")
+    path.unlink()
+    print(f"DeFormer core cleanup\tpath={path}\tremoved_bytes={size}\tfingerprint={fingerprint}")
+    return 0
+
+
 def promote_checkpoint(source: Path, destination: Path, expected_sha256: str) -> int:
     if not source.is_file():
         raise FileNotFoundError(f"staged checkpoint does not exist: {source}")
@@ -219,7 +246,14 @@ def main() -> int:
     parser.add_argument("--plan-cleanup-scratch", default=None, help="list one private task-owned scratch tree")
     parser.add_argument("--cleanup-scratch", default=None, help="remove one planned private task-owned scratch tree")
     parser.add_argument("--expected-inventory-sha256", default="", help="required plan fingerprint for scratch cleanup")
+    parser.add_argument("--plan-cleanup-core-dump", action="store_true", help="inspect the exact project-root core dump")
+    parser.add_argument("--cleanup-core-dump", action="store_true", help="remove the reviewed project-root core dump")
+    parser.add_argument("--expected-core-dump-fingerprint", default="", help="required identity from the core cleanup plan")
     args = parser.parse_args()
+    if args.plan_cleanup_core_dump:
+        return plan_core_dump_cleanup()
+    if args.cleanup_core_dump:
+        return cleanup_core_dump(args.expected_core_dump_fingerprint)
     if args.plan_cleanup_scratch is not None:
         return plan_scratch_cleanup(args.plan_cleanup_scratch)
     if args.cleanup_scratch is not None:
