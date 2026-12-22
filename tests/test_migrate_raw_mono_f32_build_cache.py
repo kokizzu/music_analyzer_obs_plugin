@@ -95,6 +95,32 @@ class RawMonoF32MigrationTest(unittest.TestCase):
             self.assertTrue(source.is_symlink())
             self.assertEqual(source.read_bytes(), b"mono data")
             self.assertEqual(MIGRATE.verify_manifest(manifest_path, build, store, cleanup_path), 0)
+            directory_plan = root / "empty-directory-plan.json"
+            self.assertEqual(MIGRATE.plan_empty_backup_directories(manifest_path, cleanup_path, directory_plan, build, store), 0)
+            self.assertEqual(MIGRATE.prune_empty_backup_directories(manifest_path, cleanup_path, directory_plan, build, store), 0)
+            self.assertFalse((build / MIGRATE.BACKUP_DIRECTORY_NAME).exists())
+
+    def test_empty_directory_cleanup_preserves_unreviewed_file(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            build, store = self.roots(root)
+            source = build / "nested" / "one.f32"
+            source.parent.mkdir()
+            source.write_bytes(b"mono data")
+            _, manifest_path, cleanup_path = self.make_plan(build, store, root)
+            MIGRATE.apply_manifest(manifest_path, build, store)
+            MIGRATE.plan_cleanup(manifest_path, cleanup_path, build, store)
+            MIGRATE.cleanup_backups(manifest_path, cleanup_path, build, store)
+            backup_root = build / MIGRATE.BACKUP_DIRECTORY_NAME
+            unreviewed = backup_root / "keep.txt"
+            unreviewed.write_text("keep", encoding="utf-8")
+            directory_plan = root / "empty-directory-plan.json"
+
+            MIGRATE.plan_empty_backup_directories(manifest_path, cleanup_path, directory_plan, build, store)
+            MIGRATE.prune_empty_backup_directories(manifest_path, cleanup_path, directory_plan, build, store)
+
+            self.assertEqual(unreviewed.read_text(encoding="utf-8"), "keep")
+            self.assertFalse((backup_root / "nested").exists())
 
     def test_plan_refuses_existing_destination_cache(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:

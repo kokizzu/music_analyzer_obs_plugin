@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import errno
 import hashlib
 import json
 import os
@@ -532,6 +533,132 @@ def cleanup_backups(manifest_path: Path, cleanup_path: Path, build: Path, store:
     return 0
 
 
+def planned_backup_directories(manifest: dict[str, object]) -> list[Path]:
+    root = Path(str(manifest["build"])) / BACKUP_DIRECTORY_NAME
+    directories: set[Path] = set()
+    for item in manifest["items"]:
+        current = backup_path(manifest, item).parent
+        while current == root or root in current.parents:
+            directories.add(current)
+            if current == root:
+                break
+            current = current.parent
+    return sorted(directories, key=lambda item: (len(item.parts), str(item)), reverse=True)
+
+
+def empty_directory_plan_id(plan_id: str, paths: list[str]) -> str:
+    payload = {"version": 1, "plan_id": plan_id, "directories": paths}
+    return hashlib.sha256(json_bytes(payload)).hexdigest()
+
+
+def plan_empty_backup_directories(
+    manifest_path: Path,
+    cleanup_path: Path,
+    directory_plan_path: Path,
+    build: Path,
+    store: Path,
+) -> int:
+    manifest = load_manifest(manifest_path, build, store)
+    states = cleanup_state_by_relative(cleanup_path, manifest)
+    expected_relatives = {str(item["relative"]) for item in manifest["items"]}
+    if set(states) != expected_relatives or any(state != "complete" for state in states.values()):
+        raise RuntimeError("rollback files must be fully cleaned before pruning their directories")
+    for item in manifest["items"]:
+        if lexical_exists(backup_path(manifest, item)):
+            raise RuntimeError(f"rollback file still exists: {backup_path(manifest, item)}")
+
+    paths = []
+    for directory in planned_backup_directories(manifest):
+        if not lexical_exists(directory):
+            continue
+        if directory.is_symlink() or not directory.is_dir():
+            raise RuntimeError(f"backup directory path is unsafe: {directory}")
+        paths.append(str(directory))
+    plan = {
+        "version": 1,
+        "plan_id": manifest["plan_id"],
+        "directory_plan_id": empty_directory_plan_id(str(manifest["plan_id"]), paths),
+        "items": [{"path": path, "state": "planned"} for path in paths],
+    }
+    write_new_json(directory_plan_path, plan)
+    print(f"raw_mono_f32: empty_directory_plan={directory_plan_path} exact_directories={len(paths)}")
+    if paths:
+        print(f"raw_mono_f32: first_directory={paths[0]} last_directory={paths[-1]}")
+    return 0
+
+
+def prune_empty_backup_directories(
+    manifest_path: Path,
+    cleanup_path: Path,
+    directory_plan_path: Path,
+    build: Path,
+    store: Path,
+) -> int:
+    manifest = load_manifest(manifest_path, build, store)
+    states = cleanup_state_by_relative(cleanup_path, manifest)
+    expected_relatives = {str(item["relative"]) for item in manifest["items"]}
+    if set(states) != expected_relatives or any(state != "complete" for state in states.values()):
+        raise RuntimeError("rollback files must be fully cleaned before pruning their directories")
+    plan = json.loads(directory_plan_path.read_text(encoding="utf-8"))
+    if plan.get("version") != 1 or plan.get("plan_id") != manifest.get("plan_id"):
+        raise RuntimeError("directory plan does not match the migration plan")
+    entries = plan.get("items")
+    if not isinstance(entries, list):
+        raise RuntimeError("directory plan has no reviewed paths")
+    allowed = {str(path) for path in planned_backup_directories(manifest)}
+    paths = []
+    seen: set[str] = set()
+    for entry in entries:
+        if not isinstance(entry, dict) or not isinstance(entry.get("path"), str):
+            raise RuntimeError("directory plan contains an invalid entry")
+        path = entry["path"]
+        if path not in allowed or path in seen or entry.get("state") not in {"planned", "deleting", "complete", "retained"}:
+            raise RuntimeError(f"invalid or duplicate directory cleanup path: {path}")
+        seen.add(path)
+        paths.append(path)
+    if plan.get("directory_plan_id") != empty_directory_plan_id(str(manifest["plan_id"]), paths):
+        raise RuntimeError("directory selection differs from its recorded plan id")
+
+    for entry in entries:
+        path = Path(entry["path"])
+        exists = lexical_exists(path)
+        if entry["state"] == "complete":
+            if exists:
+                raise RuntimeError(f"completed directory cleanup path still exists: {path}")
+        elif entry["state"] == "retained":
+            if not exists or path.is_symlink() or not path.is_dir():
+                raise RuntimeError(f"retained directory changed since cleanup: {path}")
+        elif exists and (path.is_symlink() or not path.is_dir()):
+            raise RuntimeError(f"planned path is no longer a real directory: {path}")
+        elif not exists and entry["state"] == "planned":
+            raise RuntimeError(f"planned directory disappeared before cleanup: {path}")
+
+    for entry in entries:
+        if entry["state"] == "planned":
+            entry["state"] = "deleting"
+    atomic_write_json(directory_plan_path, plan)
+    for entry in entries:
+        if entry["state"] in {"complete", "retained"}:
+            continue
+        path = Path(entry["path"])
+        if lexical_exists(path):
+            try:
+                path.rmdir()
+            except OSError as error:
+                if error.errno not in {errno.ENOTEMPTY, errno.EEXIST}:
+                    raise
+                entry["state"] = "retained"
+            else:
+                entry["state"] = "complete"
+        else:
+            entry["state"] = "complete"
+        atomic_write_json(directory_plan_path, plan)
+    removed = sum(entry["state"] == "complete" for entry in entries)
+    retained = sum(entry["state"] == "retained" for entry in entries)
+    print(f"raw_mono_f32: backup_directories_removed={removed} retained_nonempty={retained}")
+    return 0
+
+
 def require_sshfs_store(store: Path) -> None:
     if not SSHFS_MOUNT.is_mount():
         raise RuntimeError(f"expected SSHFS mount is not mounted: {SSHFS_MOUNT}")
@@ -541,11 +668,12 @@ def require_sshfs_store(store: Path) -> None:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=("plan", "apply", "verify", "rollback", "plan-cleanup", "cleanup"))
+    parser.add_argument("command", choices=("plan", "apply", "verify", "rollback", "plan-cleanup", "cleanup", "plan-empty-directories", "prune-empty-directories"))
     parser.add_argument("--build", type=Path, required=True)
     parser.add_argument("--store", type=Path, required=True)
     parser.add_argument("--manifest", type=Path, required=True)
     parser.add_argument("--cleanup-manifest", type=Path, required=True)
+    parser.add_argument("--directory-manifest", type=Path)
     parser.add_argument("--require-sshfs-mount", action="store_true")
     args = parser.parse_args()
 
@@ -566,6 +694,14 @@ def main() -> int:
             return rollback_manifest(args.manifest, args.build, args.store)
         if args.command == "plan-cleanup":
             return plan_cleanup(args.manifest, args.cleanup_manifest, args.build, args.store)
+        if args.command == "plan-empty-directories":
+            if args.directory_manifest is None:
+                raise RuntimeError("--directory-manifest is required for directory planning")
+            return plan_empty_backup_directories(args.manifest, args.cleanup_manifest, args.directory_manifest, args.build, args.store)
+        if args.command == "prune-empty-directories":
+            if args.directory_manifest is None:
+                raise RuntimeError("--directory-manifest is required for directory cleanup")
+            return prune_empty_backup_directories(args.manifest, args.cleanup_manifest, args.directory_manifest, args.build, args.store)
         return cleanup_backups(args.manifest, args.cleanup_manifest, args.build, args.store)
     except (OSError, RuntimeError, ValueError, KeyError, json.JSONDecodeError) as error:
         print(f"raw_mono_f32: error: {error}", file=sys.stderr)

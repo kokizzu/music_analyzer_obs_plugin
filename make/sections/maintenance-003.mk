@@ -40,7 +40,8 @@ apply-externalize-sample-build-directories: scripts/migrate_sample_build_directo
 
 RAW_MONO_F32_MIGRATION_PLAN ?= $(BUILD_DIR)/.raw-mono-f32-migration-plan.json
 RAW_MONO_F32_CLEANUP_PLAN ?= $(BUILD_DIR)/.raw-mono-f32-cleanup-plan.json
-.PHONY: plan-externalize-raw-mono-f32 apply-externalize-raw-mono-f32 verify-externalized-raw-mono-f32 rollback-externalized-raw-mono-f32 plan-cleanup-raw-mono-f32 cleanup-raw-mono-f32 test-raw-mono-f32-migration
+RAW_MONO_F32_EMPTY_DIR_PLAN ?= $(BUILD_DIR)/.raw-mono-f32-empty-dir-plan.json
+.PHONY: plan-externalize-raw-mono-f32 apply-externalize-raw-mono-f32 verify-externalized-raw-mono-f32 rollback-externalized-raw-mono-f32 plan-cleanup-raw-mono-f32 cleanup-raw-mono-f32 plan-prune-empty-raw-mono-f32-backup-dirs prune-empty-raw-mono-f32-backup-dirs test-raw-mono-f32-migration
 plan-externalize-raw-mono-f32: scripts/migrate_raw_mono_f32_build_cache.py
 	$(PYTHON) scripts/migrate_raw_mono_f32_build_cache.py plan --build "$(BUILD_DIR)" --store "$(INSTRUMENT_SAMPLE_STORE)" --manifest "$(RAW_MONO_F32_MIGRATION_PLAN)" --cleanup-manifest "$(RAW_MONO_F32_CLEANUP_PLAN)" --require-sshfs-mount
 
@@ -58,6 +59,12 @@ plan-cleanup-raw-mono-f32: scripts/migrate_raw_mono_f32_build_cache.py
 
 cleanup-raw-mono-f32: scripts/migrate_raw_mono_f32_build_cache.py
 	$(PYTHON) scripts/migrate_raw_mono_f32_build_cache.py cleanup --build "$(BUILD_DIR)" --store "$(INSTRUMENT_SAMPLE_STORE)" --manifest "$(RAW_MONO_F32_MIGRATION_PLAN)" --cleanup-manifest "$(RAW_MONO_F32_CLEANUP_PLAN)" --require-sshfs-mount
+
+plan-prune-empty-raw-mono-f32-backup-dirs: scripts/migrate_raw_mono_f32_build_cache.py
+	$(PYTHON) scripts/migrate_raw_mono_f32_build_cache.py plan-empty-directories --build "$(BUILD_DIR)" --store "$(INSTRUMENT_SAMPLE_STORE)" --manifest "$(RAW_MONO_F32_MIGRATION_PLAN)" --cleanup-manifest "$(RAW_MONO_F32_CLEANUP_PLAN)" --directory-manifest "$(RAW_MONO_F32_EMPTY_DIR_PLAN)"
+
+prune-empty-raw-mono-f32-backup-dirs: scripts/migrate_raw_mono_f32_build_cache.py
+	$(PYTHON) scripts/migrate_raw_mono_f32_build_cache.py prune-empty-directories --build "$(BUILD_DIR)" --store "$(INSTRUMENT_SAMPLE_STORE)" --manifest "$(RAW_MONO_F32_MIGRATION_PLAN)" --cleanup-manifest "$(RAW_MONO_F32_CLEANUP_PLAN)" --directory-manifest "$(RAW_MONO_F32_EMPTY_DIR_PLAN)"
 
 test-raw-mono-f32-migration: tests/test_migrate_raw_mono_f32_build_cache.py scripts/migrate_raw_mono_f32_build_cache.py
 	$(PYTHON) tests/test_migrate_raw_mono_f32_build_cache.py
