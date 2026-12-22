@@ -92,6 +92,22 @@ verify-prune-stale-build-temporaries: scripts/prune_stale_build_temporaries.py
 test-prune-stale-build-temporaries: tests/test_prune_stale_build_temporaries.py scripts/prune_stale_build_temporaries.py
 	$(PYTHON) tests/test_prune_stale_build_temporaries.py
 
+REVIEWED_BUILD_PRUNE_PLAN ?= $(BUILD_DIR)/.reviewed-build-prune-plan.json
+REVIEWED_BUILD_PRUNE_PATH ?=
+.PHONY: plan-prune-reviewed-build-file apply-prune-reviewed-build-file verify-prune-reviewed-build-file test-prune-reviewed-build-file
+plan-prune-reviewed-build-file: scripts/prune_reviewed_build_file.py
+	@test -n "$(REVIEWED_BUILD_PRUNE_PATH)"
+	$(PYTHON) scripts/prune_reviewed_build_file.py plan --build "$(BUILD_DIR)" --manifest "$(REVIEWED_BUILD_PRUNE_PLAN)" --path "$(REVIEWED_BUILD_PRUNE_PATH)"
+
+apply-prune-reviewed-build-file: scripts/prune_reviewed_build_file.py
+	$(PYTHON) scripts/prune_reviewed_build_file.py apply --build "$(BUILD_DIR)" --manifest "$(REVIEWED_BUILD_PRUNE_PLAN)"
+
+verify-prune-reviewed-build-file: scripts/prune_reviewed_build_file.py
+	$(PYTHON) scripts/prune_reviewed_build_file.py verify --build "$(BUILD_DIR)" --manifest "$(REVIEWED_BUILD_PRUNE_PLAN)"
+
+test-prune-reviewed-build-file: tests/test_prune_reviewed_build_file.py scripts/prune_reviewed_build_file.py
+	$(PYTHON) tests/test_prune_reviewed_build_file.py
+
 SHARED_TOOLCHAIN_ROOT ?= $(HOME)/go/src/.local/share/toolchains
 SHARED_TOOLCHAIN_PLAN ?= $(HOME)/.local/state/codex/music_analyzer_obs_plugin-shared-toolchains.json
 .PHONY: plan-share-build-toolchains apply-share-build-toolchains verify-share-build-toolchains rollback-share-build-toolchains test-share-build-toolchains test-shared-wine-prefixes
