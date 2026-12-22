@@ -109,6 +109,7 @@ include make/sections/drums-019.mk
 include make/sections/guitar-019.mk
 include make/sections/vocals-009.mk
 include make/sections/vocals-010.mk
+include make/sections/vocals-011.mk
 include make/sections/corpora-019.mk
 include make/sections/analyzer-015.mk
 include make/sections/drums-020.mk

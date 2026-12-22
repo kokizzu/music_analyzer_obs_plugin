@@ -48,6 +48,48 @@ Until that evidence exists, keep the current native fallback and live path
 unchanged. This is a distinct candidate from the rejected Demucs timbre probe;
 re-evaluate it only with the paired accuracy data and measured runtime above.
 
+## DeFormer-S local runtime probe (2026-12-23)
+
+The official DeFormer repository at commit
+`479901744958475bca09d0c1e52ae088752fb056` and its 184,163,829-byte
+`deformer_s.pt` checkpoint were used. The checkpoint matched the publisher's
+SHA-256 `b29e871046261030f0d8a589d7d5f6db57b5779897cd9c0c4ede0c9f18dd2718`
+and is stored under `$(INSTRUMENT_SAMPLE_STORE)/DeFormer/`. No user audio was
+needed: the measurement script creates a deterministic stereo four-second
+input. The project environment is Python 3.12.3 with Torch 2.2.2+ROCm 5.6,
+while DeFormer declares Torch 2.6 or newer.
+
+No completed inference latency was obtained. The automatic ROCm run exited
+with status 139 after 4.4 seconds, preceded by `amdgpu.ids: No such file or
+directory`. An explicit CPU run loaded the model and was still inside
+`scaled_dot_product_attention` on the first four-second window after 2:26
+wall time (16 Torch threads); it was stopped there. The run provides only a
+lower bound of more than 146 seconds for that CPU window. It has no completed
+cold-window, p50, p95, or memory result. Do not treat it as an exact latency
+measurement or retry the same CPU/ROCm setup; rerun only after the supported
+Torch/accelerator runtime is available and functioning. The incomplete CPU
+result is already far outside the sequential 50 ms hop budget.
+
+A 50 ms hop means 20 complete four-second windows per second, or 80 seconds of
+audio context processed per second. Sequential batch-size-one inference needs
+an average window time at or under 50 ms; batching could change individual
+call latency but must still sustain 20 windows per second and adds output
+delay. The released model has a fixed four-second architectural window. Its
+whole-song separator defaults to 50% overlap (a two-second hop); a 50 ms hop
+would require 98.75% overlap. The model has no incremental streaming forward
+path, so a larger context cannot be enabled by simply increasing the input
+window. These results leave DeFormer as an offline candidate on this machine.
+
+The reproducible probe is `make measure-separator-deformer-window
+DEFORMER_SOURCE=/path/to/DeFormer`; it bounds the run to 180 seconds by
+default. Run `make check-separator-deformer-script` for a no-model CLI syntax
+check. It refuses Torch versions below 2.6 before probing the accelerator, so
+the unsupported environment above is not retried. `make
+prepare-separator-deformer-checkpoint` promotes a staged file only after
+verifying the expected SHA-256. The plan/apply scratch-cleanup targets remove
+only a reviewed private tree whose inventory fingerprint still matches. These
+targets do not change the live analyzer or install Python packages.
+
 Commands:
 
 ```sh
