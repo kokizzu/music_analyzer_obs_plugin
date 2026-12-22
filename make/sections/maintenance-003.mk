@@ -38,6 +38,38 @@ plan-externalize-sample-build-directories: scripts/migrate_sample_build_director
 apply-externalize-sample-build-directories: scripts/migrate_sample_build_directories.py
 	$(PYTHON) scripts/migrate_sample_build_directories.py --build "$(BUILD_DIR)" --store "$(INSTRUMENT_SAMPLE_STORE)" --apply-plan "$(SAMPLE_BUILD_MIGRATION_PLAN)"
 
+RAW_MONO_F32_MIGRATION_PLAN ?= $(BUILD_DIR)/.raw-mono-f32-migration-plan.json
+RAW_MONO_F32_CLEANUP_PLAN ?= $(BUILD_DIR)/.raw-mono-f32-cleanup-plan.json
+.PHONY: plan-externalize-raw-mono-f32 apply-externalize-raw-mono-f32 verify-externalized-raw-mono-f32 rollback-externalized-raw-mono-f32 plan-cleanup-raw-mono-f32 cleanup-raw-mono-f32 test-raw-mono-f32-migration
+plan-externalize-raw-mono-f32: scripts/migrate_raw_mono_f32_build_cache.py
+	$(PYTHON) scripts/migrate_raw_mono_f32_build_cache.py plan --build "$(BUILD_DIR)" --store "$(INSTRUMENT_SAMPLE_STORE)" --manifest "$(RAW_MONO_F32_MIGRATION_PLAN)" --cleanup-manifest "$(RAW_MONO_F32_CLEANUP_PLAN)" --require-sshfs-mount
+
+apply-externalize-raw-mono-f32: scripts/migrate_raw_mono_f32_build_cache.py
+	$(PYTHON) scripts/migrate_raw_mono_f32_build_cache.py apply --build "$(BUILD_DIR)" --store "$(INSTRUMENT_SAMPLE_STORE)" --manifest "$(RAW_MONO_F32_MIGRATION_PLAN)" --cleanup-manifest "$(RAW_MONO_F32_CLEANUP_PLAN)" --require-sshfs-mount
+
+verify-externalized-raw-mono-f32: scripts/migrate_raw_mono_f32_build_cache.py
+	$(PYTHON) scripts/migrate_raw_mono_f32_build_cache.py verify --build "$(BUILD_DIR)" --store "$(INSTRUMENT_SAMPLE_STORE)" --manifest "$(RAW_MONO_F32_MIGRATION_PLAN)" --cleanup-manifest "$(RAW_MONO_F32_CLEANUP_PLAN)" --require-sshfs-mount
+
+rollback-externalized-raw-mono-f32: scripts/migrate_raw_mono_f32_build_cache.py
+	$(PYTHON) scripts/migrate_raw_mono_f32_build_cache.py rollback --build "$(BUILD_DIR)" --store "$(INSTRUMENT_SAMPLE_STORE)" --manifest "$(RAW_MONO_F32_MIGRATION_PLAN)" --cleanup-manifest "$(RAW_MONO_F32_CLEANUP_PLAN)"
+
+plan-cleanup-raw-mono-f32: scripts/migrate_raw_mono_f32_build_cache.py
+	$(PYTHON) scripts/migrate_raw_mono_f32_build_cache.py plan-cleanup --build "$(BUILD_DIR)" --store "$(INSTRUMENT_SAMPLE_STORE)" --manifest "$(RAW_MONO_F32_MIGRATION_PLAN)" --cleanup-manifest "$(RAW_MONO_F32_CLEANUP_PLAN)" --require-sshfs-mount
+
+cleanup-raw-mono-f32: scripts/migrate_raw_mono_f32_build_cache.py
+	$(PYTHON) scripts/migrate_raw_mono_f32_build_cache.py cleanup --build "$(BUILD_DIR)" --store "$(INSTRUMENT_SAMPLE_STORE)" --manifest "$(RAW_MONO_F32_MIGRATION_PLAN)" --cleanup-manifest "$(RAW_MONO_F32_CLEANUP_PLAN)" --require-sshfs-mount
+
+test-raw-mono-f32-migration: tests/test_migrate_raw_mono_f32_build_cache.py scripts/migrate_raw_mono_f32_build_cache.py
+	$(PYTHON) tests/test_migrate_raw_mono_f32_build_cache.py
+
+RAW_MONO_F32_REPLAY_BASELINE ?= $(BUILD_DIR)/.raw-mono-f32-replay-baseline.json
+.PHONY: record-raw-mono-f32-replay-baseline verify-raw-mono-f32-replay
+record-raw-mono-f32-replay-baseline: scripts/verify_raw_mono_f32_replay.py
+	$(PYTHON) scripts/verify_raw_mono_f32_replay.py --phase record --baseline "$(RAW_MONO_F32_REPLAY_BASELINE)"
+
+verify-raw-mono-f32-replay: scripts/verify_raw_mono_f32_replay.py
+	$(PYTHON) scripts/verify_raw_mono_f32_replay.py --phase verify --baseline "$(RAW_MONO_F32_REPLAY_BASELINE)"
+
 BUILD_TEMP_PRUNE_PLAN ?= $(HOME)/.local/state/codex/music_analyzer_obs_plugin-build-temp-prune.json
 BUILD_TEMP_MIN_AGE_DAYS ?= 30
 .PHONY: plan-prune-stale-build-temporaries apply-prune-stale-build-temporaries verify-prune-stale-build-temporaries test-prune-stale-build-temporaries
